@@ -483,9 +483,11 @@ test("uncertain results stay separate, compare in display order and map only ver
       demand: { id: "d", revision: 2, fields: { city: "上海", area: "宝山" } },
     },
     journeys: { cases: [] },
+    lastSearch: { messageId: "current" },
     propertyCards: {
+      messageId: "current",
       items: [b, a],
-      applied: { city: "上海", district: "示例区" },
+      applied: { city: "上海", district: "" },
     },
   };
   const point = { longitude: 121, latitude: 31, verified: false };
@@ -500,7 +502,10 @@ test("uncertain results stay separate, compare in display order and map only ver
               attributes: { gcj02: point },
             },
           };
-        if (action === "catalogSearch") assert.equal(input.district, "示例区");
+        if (action === "catalogSearch" || action === "listings") {
+          assert.equal(input.district, "");
+          assert.equal(input.searchMessageId, "current");
+        }
         return {
           result:
             action === "catalogSearch" ? { list: [], pending: [a, b], total: 0 } : { list: [] },

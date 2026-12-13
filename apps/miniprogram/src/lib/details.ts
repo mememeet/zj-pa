@@ -337,7 +337,10 @@ export class Details {
       if (searchCity)
         await this.search({
           city: searchCity,
-          district: search?.applied?.district || area || "",
+          district: search?.applied?.district ?? area ?? "",
+          ...(search && this.thread.lastSearch?.messageId === search.messageId
+            ? { searchMessageId: search.messageId }
+            : {}),
           query: search?.query || "",
         });
     }
@@ -370,6 +373,7 @@ export class Details {
       this.read<{ list: Listing[] }>("business", "listings", {
         city: values.city,
         district: values.district || "",
+        ...(values.searchMessageId ? { searchMessageId: values.searchMessageId } : {}),
         ...(demand ? { demand: demand.id } : {}),
       }),
     ]);

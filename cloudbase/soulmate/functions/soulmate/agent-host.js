@@ -1,3 +1,4 @@
+const { parseTurn, previousFields } = require("./buyer-search");
 const { metroEvidence } = require("./metro");
 const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
@@ -166,6 +167,7 @@ function createAgentHost({
     if (!lib.anjiaTools(state.assistant.role, job.source).some((t) => t.name === name))
       throw new PublicError("当前任务不能使用这个工具。");
     let result;
+    let attemptedSearch;
     try {
       if (
         job.source === "chat" &&
@@ -199,6 +201,7 @@ function createAgentHost({
           })),
           metro: metroEvidence(state, scope.jobId),
           displayedFilters: state.propertyCards?.applied,
+          currentSearch: state.lastSearch,
           displayedProperties: displayedItems(state).map(
             ({ cover_file_id, preview_file_id, media, focus_id, ...facts }) => ({
               ...facts,
@@ -302,16 +305,29 @@ function createAgentHost({
             };
       } else if (name === "find_properties") {
         const patch = profilePatch(state, scope.jobId, profile);
-        const common = {
+        const turn = parseTurn(state, scope.jobId);
+        const fields = {
+          ...(state.lastSearch?.fields ?? previousFields(state)),
+          ...patch,
           city: input.city,
-          district: input.district || "",
+        };
+        if (input.district) fields.area = input.district;
+        const search = turn?.search ?? {
+          fields,
+          kind: state.lastSearch?.kind || "",
+          districts: input.district ? [] : state.lastSearch?.districts || [],
+        };
+        attemptedSearch = search;
+        const common = {
+          city: search.fields.city,
+          district: search.fields.area || "",
           ...(state.business.demand ? { demand: state.business.demand.id } : {}),
         };
         const action = {
           assistantId: scope.assistantId,
           channel: "catalog",
           action: "catalogSearch",
-          input: { ...common, query: input.query || "", limit: 12 },
+          input: { ...common, query: turn ? "" : input.query || "", limit: 12 },
         };
         const published = {
           assistantId: scope.assistantId,
@@ -319,8 +335,8 @@ function createAgentHost({
           action: "listings",
           input: common,
         };
-        await prepareBusiness(owner, "businessRead", action, crypto.randomUUID(), patch);
-        await prepareBusiness(owner, "businessRead", published, crypto.randomUUID(), patch);
+        await prepareBusiness(owner, "businessRead", action, crypto.randomUUID(), search);
+        await prepareBusiness(owner, "businessRead", published, crypto.randomUUID(), search);
         const [catalog, listings] = await Promise.all([
           call(owner, "businessRead", action),
           call(owner, "businessRead", published),
@@ -336,10 +352,15 @@ function createAgentHost({
           target_price_wan,
         } = action.input;
         result = {
+          search,
           applied: {
             city,
             district,
-            bedrooms,
+            kind: action.input.kind,
+            districts: action.input.districts,
+            room_options: action.input.room_options,
+            min_price_wan: action.input.min_price_wan,
+            bedrooms: action.input.room_options ? undefined : bedrooms,
             max_price_wan,
             min_area_sqm,
             max_area_sqm,
@@ -478,6 +499,7 @@ function createAgentHost({
         ok: false,
         error: error instanceof PublicError ? error.message : "房源查询暂时失败，请稍后再试。",
         requiresCorrection: true,
+        ...(attemptedSearch ? { search: attemptedSearch } : {}),
       };
       await call(owner, "stepFail", { ...scope, executionId, result });
       return result;

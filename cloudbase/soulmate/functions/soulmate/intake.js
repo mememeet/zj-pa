@@ -1,3 +1,4 @@
+const { criteria, parseTurn, previousFields } = require("./buyer-search");
 const { sellerReply } = require("./seller-home");
 
 function turnText(state, runId) {
@@ -14,13 +15,9 @@ function allowsIntake(text) {
 function lookupReady(state, runId, profile, requestQuote) {
   const source = turnText(state, runId);
   const patch = profilePatch(state, runId, profile);
-  const demand = state.business?.demand;
-  const changes = state.assistant.buyer_changes;
-  const existing = {
-    ...demand?.fields,
-    ...(demand?.id && changes?.id === demand.id ? changes.fields : {}),
-  };
+  const existing = previousFields(state);
   const fields = { ...existing, ...patch };
+  if (parseTurn(state, runId)) return true;
   if (profile?.deferSearch === true) return false;
   // Keep the current card order for scoped follow-ups, including when the
   // same message fills the last missing criterion.
@@ -93,31 +90,14 @@ function intakeReply(raw, state, runId) {
     if (!allowsIntake(turnText(state, runId))) delete reply.home;
     return sellerReply(reply, state, runId);
   }
-  const patch = profilePatch(state, runId, profile);
+  const intent = state.assistant.role === "buyer" && parseTurn(state, runId);
+  const patch = profilePatch(
+    state,
+    runId,
+    intent && !profile?.temporary ? intent.profile : profile,
+  );
   delete reply.home;
   if (Object.keys(patch).length) reply.profilePatch = patch;
   return reply;
-}
-function criteria(fields) {
-  const budget = fields.budget?.match(/([0-9]+(?:[.][0-9]+)?)\s*万/);
-  const size = fields.size?.match(/([0-9]+(?:[.][0-9]+)?)\s*(?:平|㎡|m²)/i);
-  const rooms = fields.rooms?.match(/^([一二两三四五六七八九1-9])/);
-  const result = {};
-  if (rooms)
-    result.bedrooms =
-      Number(rooms[1]) || "一二三四五六七八九".indexOf(rooms[1].replace("两", "二")) + 1;
-  if (budget && /左右|大约|约/.test(fields.budget)) result.target_price_wan = Number(budget[1]);
-  else if (budget && !/左右|以上|起步|至少|到|至|[-~]/.test(fields.budget))
-    result.max_price_wan = Number(budget[1]);
-  if (size)
-    result[
-      /至少|起步|以上|不小于/.test(fields.size)
-        ? "min_area_sqm"
-        : /以内|以下|不超过/.test(fields.size)
-          ? "max_area_sqm"
-          : "target_area_sqm"
-    ] = Number(size[1]);
-  if (fields.area && fields.area !== "不限") result.district = fields.area.replace(/区$/, "");
-  return result;
 }
 module.exports = { intakeReply, profilePatch, criteria, lookupReady };

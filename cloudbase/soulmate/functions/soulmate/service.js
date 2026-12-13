@@ -255,7 +255,7 @@ function createService({
       });
     }
   }
-  async function prepareBusiness(owner, op, arg, fingerprint, patch = {}) {
+  async function prepareBusiness(owner, op, arg, fingerprint, search) {
     const state = await rpc(owner, "state", { assistantId: id(arg.assistantId) });
     const { channel, action } = arg;
     const read = reads[channel]?.has(action);
@@ -266,6 +266,19 @@ function createService({
     );
     let filters = {};
     if (action === "listings" || (channel === "catalog" && action !== "catalogDetail")) {
+      if (arg.input.searchMessageId) {
+        requireValue(
+          state.lastSearch?.messageId === arg.input.searchMessageId,
+          "搜索条件已更新，请重新查看结果。",
+        );
+        search = state.lastSearch;
+      }
+      if (search) {
+        arg.input.city = search.fields.city;
+        arg.input.district = criteria(search.fields).district || "";
+        arg.input.kind = search.kind;
+        if (state.business?.demand) arg.input.demand = state.business.demand.id;
+      }
       const selected = arg.input.demand
         ? state.business?.demand?.id === arg.input.demand
           ? state.business.demand
@@ -282,9 +295,14 @@ function createService({
       const fields = {
         ...selected?.fields,
         ...(selected && changes?.id === selected.id ? changes.fields : {}),
-        ...patch,
       };
-      filters = criteria(fields);
+      filters = criteria(search?.fields ?? fields);
+      if (filters.room_options) filters.bedrooms = filters.room_options[0];
+      if (search) {
+        filters._resolved = true;
+        if (search.kind) filters.kind = search.kind;
+        if (search.districts?.length) filters.districts = search.districts;
+      }
     }
     if (channel === "business") {
       requireValue(
@@ -360,6 +378,8 @@ function createService({
         };
       }
       arg.input = normalize(action, arg.input);
+      for (const key of ["_resolved", "room_options", "districts", "min_price_wan"])
+        if (filters[key] !== undefined) arg.input[key] = filters[key];
       arg.input._fingerprint = fingerprint;
     }
     if (op === "business") {

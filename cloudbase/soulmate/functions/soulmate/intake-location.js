@@ -28,4 +28,4 @@ function locationPrefix(text) {
 function knownBlock(old, text) {
   return blocks[(old.city || "") + (old.area || "").replace(/区$/, "")]?.split(" ").includes(text);
 }
-module.exports = { locationPrefix, knownBlock };
+module.exports = { locationPrefix, knownBlock, districts, blocks };

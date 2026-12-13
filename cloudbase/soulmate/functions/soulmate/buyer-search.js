@@ -1,0 +1,259 @@
+const { districts, blocks } = require("./intake-location");
+
+const numbers = "零一二三四五六七八九";
+function number(raw) {
+  if (!raw) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw);
+  let sum = 0,
+    value = 0;
+  for (const token of raw.replaceAll("两", "二")) {
+    const unit = { 十: 10, 百: 100, 千: 1000 }[token];
+    if (unit) {
+      sum += (value || 1) * unit;
+      value = 0;
+    } else value = 10 * value + numbers.indexOf(token);
+  }
+  return sum + value;
+}
+const amount = /[零一二两三四五六七八九十百千]+|\d+(?:\.\d+)?/gu;
+const budget =
+  /(?:至少|最多|约|不超过|上限)?(?:[零一二两三四五六七八九十百千\d.]+万?(?:到|至|[-~～—]))?[零一二两三四五六七八九十百千\d.]+万(?:元)?(?:左右|上下|以上|以内|以下)?/u;
+const size =
+  /(?:至少|最多|约|不超过|不小于)?(?:[零一二两三四五六七八九十百千\d.]+平?(?:到|至|[-~～—]))?[零一二两三四五六七八九十百千\d.]+(?:平(?:方米|米)?|㎡|m²)(?:左右|上下|以上|以内|以下)?/iu;
+const rooms =
+  /[一二两三四五六七八九1-9](?:房|室|居)?(?:或者|或|、|和|\/|到|至)[一二两三四五六七八九1-9](?:房|室|居)(?:[一二两三123]厅)?|[一二两三四五六七八九1-9](?:房|室|居)(?:[一二两三123]厅)?/u;
+function range(text, low, high, target, approximate) {
+  const [a, b] = (text?.match(amount) || []).map(number);
+  if (!a) return {};
+  if (b && /到|至|[-~～—]/.test(text)) return { [low]: Math.min(a, b), [high]: Math.max(a, b) };
+  if (/至少|以上|起步|不小于|不低于/.test(text)) return { [low]: a };
+  if (/以内|以下|不超过|最多|上限/.test(text)) return { [high]: a };
+  return { [/左右|大约|约|上下/.test(text) || approximate ? target : high]: a };
+}
+function criteria(fields) {
+  const result = {
+    ...range(fields.budget, "min_price_wan", "max_price_wan", "target_price_wan", false),
+    ...range(fields.size, "min_area_sqm", "max_area_sqm", "target_area_sqm", true),
+  };
+  const layout = fields.rooms?.match(rooms)?.[0]?.split(/[房室居][一二两三123]厅/)[0];
+  const counts = [...new Set((layout?.match(amount) || []).map(number))];
+  if (counts.length === 1) result.bedrooms = counts[0];
+  if (counts.length > 1) result.room_options = counts;
+  if (fields.area && !/不限|待确认|不考虑/.test(fields.area))
+    result.district = fields.area.split(/附近|[，,、]/)[0].replace(/区$/, "");
+  return result;
+}
+
+function selection(text, previous) {
+  const n = text.match(/^(?:选|选择|第)?([123一二三])(?:项|个|吧)?[。！]?$/u);
+  if (!n) return text;
+  const options = [...previous.matchAll(/(?:^|\n)\s*([123])[.、．)）]\s*([^\n]+)/gu)];
+  const choice = options.find((o) => Number(o[1]) === number(n[1]))?.[2];
+  if (!choice || options.length < 2 || !/放宽|扩大|调整|重查|再查|不限|再搜|改为/.test(choice))
+    return "";
+  return choice;
+}
+const clears = {
+  rooms: /(?:户型|房型|几房|房间数)(?:都)?不限|不限(?:制)?(?:户型|房型)|不(?:再)?考虑户型/,
+  size: /面积不限|不限(?:制)?面积|不(?:再)?考虑面积/,
+  budget: /(?:预算|价格|总价)不限|不限(?:制)?(?:预算|价格|总价)|不(?:再)?考虑(?:预算|价格)/,
+  area: /(?:区域|地段|位置)不限|不限(?:制)?(?:区域|地段)|全市|整个上海/,
+  commute: /不限(?:通勤|地铁)|(?:通勤|地铁)(?:距离)?不限|不(?:再)?考虑(?:通勤|地铁)|不用靠近地铁/,
+  preferences: /不(?:再)?考虑学区|学区不限|不限学区/,
+};
+function previousFields(state) {
+  const saved = state.business?.demand;
+  const changes = state.assistant.buyer_changes;
+  const fields = {
+    ...saved?.fields,
+    ...(saved?.id && changes?.id === saved.id ? changes.fields : {}),
+  };
+  return Object.fromEntries(
+    ["city", "area", "rooms", "size", "budget", "commute", "preferences"]
+      .filter((key) => typeof fields[key] === "string")
+      .map((key) => [key, fields[key]]),
+  );
+}
+function districtOf(city, block) {
+  const key = Object.keys(blocks).find(
+    (k) => k.startsWith(city) && blocks[k].split(" ").includes(block),
+  );
+  return key?.slice(city.length);
+}
+function readLocation(text, oldCity) {
+  const place = text.replace(/(?:通勤|离|距离|上班|地铁站)[^，。\n]*/gu, "");
+  const city = Object.keys(districts).find((c) => place.includes(c)) || oldCity;
+  const areas = (districts[city] || "")
+    .split(" ")
+    .filter((d) => d && place.includes(d) && !(d === "浦东" && place.includes("浦东新区")))
+    .sort((a, b) => place.indexOf(a) - place.indexOf(b));
+  const block = Object.entries(blocks)
+    .filter(([k]) => k.startsWith(city))
+    .flatMap(([, v]) => v.split(" "))
+    .find((b) => place.includes(b));
+  return { city, areas, block };
+}
+function parseTurn(state, runId) {
+  const id = state.runs?.find((r) => r.id === runId)?.message_id;
+  if (!id) return null;
+  const index = state.messages.findIndex((m) => m.id === id && m.kind === "user");
+  if (index < 0) return null;
+  const original = state.messages[index].body.trim();
+  const previous =
+    state.messages.slice(0, index).findLast((m) => m.kind === "assistant")?.body || "";
+  const text = selection(original, previous);
+  if (
+    !text ||
+    text.length > 600 ||
+    /不要查|先不查|不用查|别查|别搜|不找了|暂不|不搜|暂停|办理|流程|政策|手续|资格|材料|如何|怎么|为什么|配套有哪些|共享|委托|提交|预约|交易|税费|首付|贷款|注意什么|有什么区别|推荐理由|这里面|这几[个套项]|这[些套]|这批|第[一二三123][个套]|对比|对口哪|图片|户型图|哪[个里]近|通勤到/.test(
+      text,
+    )
+  )
+    return null;
+  const prior = state.lastSearch;
+  const old = { ...(prior?.fields ?? previousFields(state)) };
+  if (old.area) old.area = criteria(old).district;
+  const { city, areas, block } = readLocation(text, old.city);
+  if (!city) return null;
+  const patch = {};
+  if (text.includes(city)) patch.city = city;
+  if (areas.length === 1) patch.area = areas[0];
+  for (const [key, re] of Object.entries({
+    budget,
+    size,
+    rooms,
+    commute:
+      /(?:地铁站?|通勤)(?:距离)?(?:放宽到|改成|调整到)?[零一二两三四五六七八九十百千\d.]+(?:公里|米)(?:以内|内)?/u,
+    preferences: /(?:要有|有|带|最好有)学区/u,
+  })) {
+    const match = text.match(re);
+    if (match) patch[key] = match[0];
+  }
+  if (
+    /不(?:要|看|考虑)[一二两三四1-4][房室居]|不要新房|不看新房|不考虑新房|不要二手房|不看二手房|不考虑二手房/.test(
+      text,
+    )
+  )
+    return null;
+  const optOut = text.match(/不考虑通勤|通勤不限|不考虑地铁/);
+  if (optOut) patch.commute = optOut[0];
+  const reset = /重新找|重置|之前.*(?:不要|不算)|清空(?:所有|全部|条件)|从头找/.test(text);
+  const broad =
+    /扩大|放宽|放松|周边区域|邻近区域|附近区域/.test(text) ||
+    (text !== original && /调整/.test(text));
+  const explicit =
+    /其他(?:的)?(?:条件)?不变|其他照旧|保持|保留|还是|只改|换成|改成|改到|改为|也看|再看|再加|增加/.test(
+      text,
+    );
+  const bothKinds = /新房.*二手房|二手房.*新房/.test(text);
+  const kind = /二手房/.test(text)
+    ? "resale_listing"
+    : /新房|新楼盘/.test(text)
+      ? "new_home_product"
+      : "";
+  const namedPlace = patch.city || areas.length || block;
+  const browse =
+    namedPlace &&
+    /房子|新房|二手房|楼盘|房源|有哪些[一二两三四1-4][房室居]/.test(text) &&
+    !explicit &&
+    !broad;
+  const normalized = text.replace(/(?:去掉|取消|清除|清空|不要再限制)(?:对)?/g, "不限");
+  const clearScope = /不限(?:外环|环线)|不考虑环线|环线不限/.test(normalized);
+  const removed = Object.keys(clears).filter((k) => clears[k].test(normalized));
+  const hasCriteria =
+    patch.rooms || patch.size || patch.budget || patch.commute || patch.preferences;
+  const fragment = text.replace(/[。！]$/, "");
+  const locationOnly =
+    areas.some((d) => fragment === d || fragment === d + "区") ||
+    fragment === block ||
+    fragment === city;
+  const fieldOnly =
+    Object.values(patch).includes(fragment) || ["新房", "二手房"].includes(fragment);
+  const changed =
+    removed.length ||
+    clearScope ||
+    broad ||
+    reset ||
+    text !== original ||
+    /再查|重查|再搜|重新查|重新搜/.test(text) ||
+    (explicit && (hasCriteria || namedPlace || kind)) ||
+    (prior && namedPlace && /看看|只看|改看|换到/.test(text)) ||
+    (prior && (locationOnly || fieldOnly)) ||
+    (prior &&
+      (hasCriteria || kind) &&
+      /可以|都行|换|加|找|看|调整|预算|面积|以后|只要|如果|假如|假设/.test(text));
+  const form =
+    patch.size && patch.budget && (namedPlace || prior) && /找房条件|：|[到至~～—-]|或/.test(text);
+  if (
+    !browse &&
+    !form &&
+    !changed &&
+    !(namedPlace && /找|看|查|搜/.test(text) && (kind || patch.budget))
+  )
+    return null;
+  if (!prior && !old.city && !namedPlace) return null;
+  if (/^(?:如果|假设|假如)/.test(text) && !/看|找|查|买到/.test(text)) return null;
+  const clear = reset || browse || (patch.city && old.city !== patch.city);
+  const expanding = !clear && (broad || /也看|再加|增加/.test(text));
+  const fields = { ...(clear ? {} : old), city, ...patch };
+  let districtsList = clear || areas.length || block ? [] : prior?.districts || [];
+  if (locationOnly && fragment === city) {
+    districtsList = [];
+    delete fields.area;
+  }
+  if (areas.length > 1 || (expanding && areas.length)) {
+    const previousAreas = old.area
+      ? [districtOf(city, old.area) || old.area]
+      : prior?.districts || [];
+    districtsList = [...new Set([...(expanding ? previousAreas : []), ...areas])];
+    delete fields.area;
+  }
+  if (block && !districtsList.length) fields.area = block;
+  if (broad && !areas.length && !block) {
+    if (/预算|面积|地铁|通勤/.test(text)) {
+      if (/预算/.test(text) && !patch.budget) {
+        const { min_price_wan: min, max_price_wan: max } = criteria(old);
+        // Allow lower-priced homes without silently exceeding a ceiling.
+        if (min && max) fields.budget = max + "万以内";
+        else if (min) delete fields.budget;
+      }
+      if (/面积/.test(text) && !patch.size) delete fields.size;
+      if (/地铁|通勤/.test(text) && !patch.commute) delete fields.commute;
+    } else if (districtOf(city, old.area)) fields.area = districtOf(city, old.area);
+    else if (city === "上海" && old.area === "宝山" && !/全市/.test(text)) {
+      districtsList = ["宝山", "普陀", "虹口"];
+      delete fields.area;
+    } else {
+      delete fields.area;
+      districtsList = [];
+    }
+  }
+  for (const key of removed) {
+    delete fields[key];
+    if (key === "area") districtsList = [];
+  }
+  if (!fields.area || old.area !== fields.area) delete fields.scope;
+  const scope = text.match(/(?:内环|中环|外环)(?:以)?[内外]|附近/u);
+  if (scope && !broad)
+    fields.scope = text.match(/(?:内环|中环|外环)(?:以)?[内外]/)?.[0] || scope[0];
+  if (patch.area && !scope && !explicit) delete fields.scope;
+  if (clearScope) delete fields.scope;
+  const search = {
+    fields,
+    districts: districtsList,
+    kind: bothKinds ? "" : kind || (clear ? "" : prior?.kind || ""),
+  };
+  const permanent =
+    /以后|今后|长期|更新我的需求|保存到我的需求/.test(original) ||
+    /^(?:我的)?(?:预算|面积|户型)?改(?:成|到|为)[^，。]*?(?:万|平|房)[。！]?$/.test(original) ||
+    (!prior && patch.budget && optOut && !browse);
+  const exploratory = /如果|假设|假如|暂时|本次|这次|先看看|朋友|同事|客户/.test(original);
+  if (permanent && !exploratory) {
+    for (const key of removed) if (!patch[key]) patch[key] = original.match(clears[key])?.[0];
+  }
+  const temporary =
+    exploratory ||
+    (!permanent && (prior || state.business?.demand?.id || changed || text !== original));
+  return { search, profile: temporary ? { temporary: true } : patch };
+}
+module.exports = { criteria, parseTurn, previousFields };

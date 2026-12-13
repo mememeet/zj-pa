@@ -1,3 +1,4 @@
+const { parseTurn } = require("./buyer-search");
 const { guideAnswer, resolveGuide } = require("./project-guide");
 const { displayedItems, pickProperty } = require("./property-visuals");
 const { profilePatch, lookupReady } = require("./intake");
@@ -138,7 +139,20 @@ function nextQuestion(role, f) {
   return "你希望什么时候卖出这套房？";
 }
 function lookupText(result) {
-  if (result?.ok === false || result?.deferred) return "这次没查到结果，请稍后重试。";
+  const text = describeResults(result);
+  if (!result?.search || result.ok === false || result.notice) return text;
+  const { fields, districts, kind } = result.search;
+  const region = fields.area || districts.join("、") || fields.city + "全市";
+  const type = kind === "new_home_product" ? "新房" : kind === "resale_listing" ? "二手房" : "";
+  const summary = [region + type, fields.rooms, fields.size, fields.budget]
+    .filter(Boolean)
+    .join("，");
+  return `本次查找：${summary}。
+${text}`;
+}
+function describeResults(result) {
+  if (result?.ok === false) return result.error || "房源查询暂时失败，请稍后重试。";
+  if (result?.deferred) return "你想先看哪个城市的房源？";
   const counts = [];
   if (result?.notice) return "匹配资料较多，可以在找房需求里查看。";
   const refs = result?.reference?.total ?? result?.reference?.list?.length;
@@ -167,12 +181,29 @@ function lookupText(result) {
       "房的项目资料。起价是项目参考价，具体户型总价和在售情况待核实。"
     );
   }
-  if (counts.length) return `查到${counts.join("和")}。${refs ? "实际在售情况待核实。" : ""}`;
+  if (counts.length) {
+    const fields = result.search?.fields;
+    const verify = [
+      fields?.scope && "环线或位置",
+      fields?.commute && "通勤距离",
+      fields?.preferences && "配套信息",
+    ].filter(Boolean);
+    return (
+      `查到${counts.join("和")}。${refs ? "实际在售情况待核实。" : ""}` +
+      (pending.length ? `另有${pending.length}条资料待核实。` : "") +
+      (verify.length ? verify.join("、") + "还需单独核实。" : "")
+    );
+  }
   if (pending.length) {
     const missing = new Set();
     for (const row of pending) {
-      if (result.applied?.bedrooms && !row.bedrooms) missing.add("户型");
-      if (result.applied?.max_price_wan && !row.price_min_wan) missing.add("价格");
+      if ((result.applied?.bedrooms || result.applied?.room_options) && !row.bedrooms)
+        missing.add("户型");
+      if (
+        (result.applied?.max_price_wan && !row.price_min_wan) ||
+        (result.applied?.min_price_wan && !(row.price_min_wan >= result.applied.min_price_wan))
+      )
+        missing.add("价格");
       if (
         (result.applied?.min_area_sqm && !row.area_max_sqm) ||
         (result.applied?.max_area_sqm && !row.area_min_sqm)
@@ -180,6 +211,27 @@ function lookupText(result) {
         missing.add("面积");
     }
     return `${result.applied?.district || result.applied?.city || "当地"}有${pending.length}条资料可以先看，${[...missing].join("、") || "部分条件"}还需核实。`;
+  }
+  if (refs === 0 && listings === 0 && result.search) {
+    const { fields, districts } = result.search;
+    const options = [];
+    if (fields.area === "宝山" && fields.city === "上海")
+      options.push("扩大到邻近区域（普陀、虹口）");
+    else if (fields.area || districts.length) options.push("扩大到全市");
+    if (result.applied.min_area_sqm || result.applied.max_area_sqm) options.push("面积不限");
+    if (fields.rooms) options.push("户型不限");
+    if (result.applied.min_price_wan || result.applied.max_price_wan) options.push("预算不限");
+    if (options.length < 2) options.push("再查一次");
+    return (
+      "目前没有匹配的房源。" +
+      (options.length > 1
+        ? "可以选一个方向再查：" +
+          options
+            .slice(0, 3)
+            .map((s, i) => "\n" + (i + 1) + ". " + s)
+            .join("")
+        : "")
+    );
   }
   if (refs === 0 && listings === 0)
     return result.applied?.district
@@ -284,6 +336,20 @@ function quickIntake({ job, context }) {
       readKey: visualKey,
       answer: { reply: "" },
     };
+  const turn = role === "buyer" && parseTurn(state, job.id);
+  if (turn) {
+    const { city, area } = turn.search.fields;
+    return {
+      direct: true,
+      payload: { profile: turn.profile },
+      search: { city, district: area || "", requestQuote: text },
+      answer: {
+        reply: "",
+        title: [city, area, turn.search.kind === "new_home_product" ? "新房" : "找房"].join(""),
+        summaryTopic: "properties",
+      },
+    };
+  }
   if (text.length > 120 || /\d{7}|[{}<>@]/u.test(text)) return null;
   const old =
     (role === "buyer"
