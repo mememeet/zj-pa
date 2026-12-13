@@ -1,3 +1,4 @@
+const { displayedItems, propertyOrder } = require("./property-visuals");
 // The rules route questions to reviewed fields. Unknowns and compound requests
 // remain with the agent, which has access to the same project evidence.
 const topics = [
@@ -39,33 +40,56 @@ const topics = [
 ];
 function resolveGuide(text, state, guides) {
   if (!text || !guides?.length) return;
-  const matches = (s) => guides.filter((g) => g.aliases.some((a) => s.includes(a)));
+  const matches = (s) =>
+    guides.filter((g) => [g.name, ...g.aliases].some((a) => a && s.includes(a)));
   const named = matches(text);
-  const ordinals = [...text.matchAll(/第([一二三123])(?:个|套|项|处|家)/gu)];
-  if (named.length > 1 || ordinals.length > 1) return;
-  if (ordinals.length) {
-    const ord = ("一二三123".indexOf(ordinals[0][1]) % 3) + 1;
-    const card = state.propertyCards?.items.find((i) => i.ord === ord);
+  const ord = propertyOrder(text);
+  if (named.length > 1 || ord === null) return;
+  const items = displayedItems(state);
+  if (ord) {
+    const card = items.find((item) => item.ord === ord);
     return guides.find(
       (g) => card && g.item_key === card.key && (!named.length || named.includes(g)),
     );
   }
   if (named.length) return named[0];
-  if (
-    !/^(那|这|它|还有|再问|请问|这个|物业|交付|交房|车位|充电|有多少|有几|容积|绿化|地库|层高|户型|地铁|学校|对口|开发商|哪家|总户数|楼间距|装修|厨房|主卧|电梯|阳台)/.test(
-      text,
-    )
-  )
-    return;
-  const last = [...state.messages].reverse().find((m) => m.kind === "assistant");
+  const last = state.messages.findLast((m) => m.kind === "assistant");
   const previous = matches(last?.body || "");
-  if (previous.length === 1) return previous[0];
+  if (previous.length > 1) return;
+  const selected = items.find((i) => i.focus_id) || (items.length === 1 ? items[0] : undefined);
+  if (previous.length) {
+    if (selected && previous[0].item_key !== selected.key) return;
+    if (
+      items.some(
+        (i) =>
+          i.key !== previous[0].item_key && i.title && last.body.includes(i.title.split(" · ")[0]),
+      )
+    )
+      return;
+    return previous[0];
+  }
+  return selected && guides.find((g) => g.item_key === selected.key);
+}
+
+// A known topic in a longer request is insufficient. Only answer from the
+// guide when every part is a subject, field, or simple factual qualifier.
+function simpleFact(text, guide) {
+  let rest = text;
+  for (const name of [guide.name, ...(guide.aliases || [])].sort((a, b) => b.length - a.length))
+    rest = rest.replace(name, "");
+  rest = rest.replace(/第[一二两三123](?:个|套|项|处|家|款|间|座|盘)/gu, "");
+  for (const [, topic] of topics) rest = rest.replace(new RegExp(topic.source, "gu"), "");
+  return !rest.replace(
+    /(?:这个|那个|这套|那套|它|项目|楼盘|小区|这里|请问|再问|想知道|想看|看看|看下|一下|还有|有多少|多少|什么|时候|哪里|在哪|何时|哪家|哪种|哪些|几种|几平|几卫|几层|几套|几个|多大|多高|有没有|是|有|能看|和|及|跟|与|的|呢|吗|啊|那|这|图|照片|示意|分布|总数|面积|朝向|约|\d{2,3}(?:\.\d+)?\s*(?:平米?|㎡)|[\s，、。！？,?！])/gu,
+    "",
+  );
 }
 function guideAnswer(text, guide) {
   if (
     !guide ||
     !text ||
     text.length > 82 ||
+    !simpleFact(text, guide) ||
     /预约|联系|帮我找|查查|找房|委托|申请|提交|发给|挂牌|我的|不想|不要|暂时|对比|比较|哪个好|值不值|最新政策|首付|贷款|税费|中介费|备案|合同条款|[0-9]{7}|在售|库存|还有房|实拍|视频|外观图/.test(
       text,
     )
@@ -92,7 +116,10 @@ function guideAnswer(text, guide) {
     !/户型|房型|几室|几房/.test(text)
   )
     keys = keys.filter((k) => k !== "户型");
-  if (keys.includes("学区") && !facts["学区"])
+  // A count of parking spaces and an accessible entrance provide no
+  // evidence about accessible parking spaces.
+  if (keys.includes("无障碍") && keys.includes("车位")) return;
+  if (keys.includes("学区") && !facts["学区"] && keys.length === 1)
     return {
       view: "facts",
       reply: guide.name + "暂无可核实的对口学校资料。请按具体门牌核对当年区教育部门公示。",
@@ -188,7 +215,7 @@ function guideAnswer(text, guide) {
       ].includes(k)
     )
       return value;
-    return k + "为" + value;
+    return k + (/^(?:以|按|待|暂无|尚未)/.test(value) ? "" : "为") + value;
   });
   if (
     !keys.some((k) => facts[k]) &&

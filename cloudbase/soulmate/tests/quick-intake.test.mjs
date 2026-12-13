@@ -17,11 +17,7 @@ test("only unambiguous private intake can use the short path", async () => {
     messages: [{ id: "m", kind: "user", body: "三房、100平" }],
   };
   const job = { source: "chat", id: "r" };
-  const plan = (raw) =>
-    quickIntake({ job, context: { connection: {}, state } }, async () => {
-      assert.ok(raw);
-      return raw;
-    });
+  const plan = () => quickIntake({ job, context: { connection: {}, state } });
   assert.deepEqual((await plan()).payload.profile, { rooms: "三房", size: "100平" });
   state.messages[0].body = "深圳市南山区，两房，85平，预算600万。帮我查一下房源？";
   const original = state.messages[0].body;
@@ -53,12 +49,11 @@ test("only unambiguous private intake can use the short path", async () => {
   });
   assert.equal(combined.search.city, "深圳");
   state.messages[0].body = "杭州西湖，三房，450万左右";
-  assert.equal(
-    (await plan('{"city":"杭州","area":"西湖","rooms":"三房","budget":"450万左右"}')).direct,
-    false,
-  );
+  const approximate = await plan();
+  assert.equal(approximate.direct, true);
+  assert.equal(approximate.payload.profile.budget, "450万左右");
   state.messages[0].body = "上海房贷";
-  assert.equal(await plan("{}"), null);
+  assert.equal(await plan(), null);
   state.messages[0].body = "三房、100平";
   state.business.demand = { handoff: { id: "s" } };
   assert.equal(await plan(), null);
@@ -81,14 +76,7 @@ test("only unambiguous private intake can use the short path", async () => {
     assert.equal(await plan(), null);
   }
   state.messages[0].body = "我想在上海买三房";
-  for (const raw of [
-    "{}",
-    "bad",
-    '{"city":"上海","budget":"400万"}',
-    '{"temporary":true,"city":"上海"}',
-    '{"city":"上海","search":"看看有哪些房源"}',
-  ])
-    assert.equal(await plan(raw), null);
+  assert.equal(await plan(), null);
   state.assistant.role = "broker";
   state.business.broker = { status: "pending" };
   assert.equal(await plan(), null);
@@ -108,7 +96,7 @@ test("only unambiguous private intake can use the short path", async () => {
     "面积改成100平，没装修",
   ]) {
     state.messages[0].body = body;
-    assert.equal(await plan("{}"), null);
+    assert.equal(await plan(), null);
   }
   state.messages[0].body = "建筑面积更正为94.5平方米，南北通透、精装修";
   assert.deepEqual((await plan()).payload.home, {
@@ -127,9 +115,7 @@ test("short turns share audited lookup, atomic private writes and broker review 
   const { db, rpc } = await database();
   t.after(() => db.close());
   const box = secretBox(Buffer.alloc(32, 3).toString("base64"));
-  let calls = 0,
-    expected,
-    lookups = 0,
+  let lookups = 0,
     offline = false;
   const service = createService({
     rpc: (user, op, arg, ...args) => {
@@ -141,12 +127,7 @@ test("short turns share audited lookup, atomic private writes and broker review 
     },
     box,
     runtime: () => import("../.build/function/agent-runtime.mjs"),
-    complete: async (_s, _k, m) => {
-      calls++;
-      assert.equal(m.length, 2);
-      assert.ok(expected);
-      return JSON.stringify(expected);
-    },
+    complete: async () => assert.fail("unexpected extraction"),
   });
   async function setup(role) {
     const owner = `speed-${role}`;
@@ -162,14 +143,11 @@ test("short turns share audited lookup, atomic private writes and broker review 
       secret: box.seal("fixture"),
       assistantIds: [assistantId],
     });
-    return async (text, data) => {
-      const before = calls;
-      expected = data;
+    return async (text) => {
       const result = await service.dispatch(owner, {
         op: "send",
         input: { assistantId, text, assets: [] },
       });
-      assert.equal(calls - before, data ? 1 : 0);
       assert.equal(result.proposals.length, 0);
       assert.equal(result.runs.at(-1).status, "completed");
       return result;
@@ -199,7 +177,8 @@ test("short turns share audited lookup, atomic private writes and broker review 
   assert.equal(body.size, "108平");
   assert.equal(body.features, "朝南，去年刚装修");
   assert.equal(body.netWan, 500);
-  await sell("楼下有个很大的花园", { features: "楼下有个很大的花园" });
+  const garden = await sell("楼下有个很大的花园");
+  assert.ok(garden.journeys.drafts[0].body.features.endsWith("楼下有个很大的花园"));
   assert.ok(!body.askingWan);
   const serve = await setup("broker");
   await serve("上海浦东");

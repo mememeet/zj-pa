@@ -22,6 +22,7 @@ function sellerReply(reply, state, runId) {
     if (
       typeof value !== "string" ||
       !value.trim() ||
+      /\d{7,}/.test(value) ||
       value.length > (key === "features" ? 400 : 80) ||
       !source.includes(value.trim())
     )

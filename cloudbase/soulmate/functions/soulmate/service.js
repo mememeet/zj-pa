@@ -3,7 +3,7 @@ const { reviewedHome, homes } = require("./seller-home");
 const crypto = require("node:crypto");
 const { normalize, PublicError } = require("./business");
 const { endpoint } = require("./provider");
-const { instructions } = require("./soulmate.prompt");
+const { instructions } = require("./soulmate.prompt.ts");
 const { parseReply } = require("./reply");
 
 const roles = new Set(["buyer", "seller", "broker"]);

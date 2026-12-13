@@ -1,10 +1,10 @@
-const { viewFor, describeProperty, selectPictures } = require("./property-visuals");
+const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
 const { quickIntake, lookupText } = require("./quick-intake");
 const crypto = require("node:crypto");
 const { PublicError } = require("./business");
 const { summarizeProposal } = require("./proposal");
-const { taskInstructions, chatInstructions, withMaterials } = require("./agent.prompt");
+const { taskInstructions, chatInstructions, withMaterials } = require("./agent.prompt.ts");
 const { parseReply } = require("./reply");
 const failure = "执行暂未完成，请检查连接后重试。";
 const bound = (value, max = 24000) => {
@@ -42,20 +42,9 @@ function isShowingQuestion(text, state) {
     state.proposals?.some((p) => p.status === "pending")
   )
     return false;
-  if (
-    text.length > 220 ||
-    !/看房|带看/.test(text) ||
-    !/怎么准备|如何准备|准备什么|准备哪些|注意什么|注意事项|检查清单|准备清单|怎么检查|如何检查/.test(
-      text,
-    )
-  )
-    return false;
-  const request = text.replace(
-    /(?:不要|不用|无需|不需要|别)(?:发布房源|联系任何人|联系经纪人|预约看房)/g,
-    "",
-  );
-  return !/改为|更正|更新|保存|记住|提交|删除|预约|安排|邀请|取消|签约|咨询记录|委托|共享|发布|联系|发给|转发|帮我约|税费|合同|贷款|价格|报价|证件|定金|首付|付款|匹配|查房|上次|之前|刚才|这套房的|[0-9]+(?:万|平|室|房)/.test(
-    request,
+  if (state.propertyCards?.items?.length || text.length > 90) return false;
+  return /^(?:请问|我想问下)?(?:在[\p{Script=Han}]{2,6})?(?:第一次|首次)?(?:看房|带看)(?:前|时)?(?:怎么准备|如何准备|准备什么|准备哪些|注意什么|注意事项|检查清单|准备清单|怎么检查|如何检查)[呢啊吗？?。]*$/u.test(
+    text,
   );
 }
 function currentCaseData(data = {}) {
@@ -200,13 +189,16 @@ function createAgentHost({
       } else if (name === "inspect_anjia")
         result = {
           role: state.assistant.role,
-          projectEvidence: context.guides?.map(({ name, facts, citation }) => ({
+          projectEvidence: context.guides?.map(({ name, facts, citation, item_key, units }) => ({
             name,
+            ...(state.assistant.role === "buyer" ? { key: item_key } : {}),
+            units,
             facts,
             citation,
           })),
-          displayedProperties: state.propertyCards?.items?.map(
-            ({ cover_file_id, media, focus_id, ...facts }) => ({
+          displayedFilters: state.propertyCards?.applied,
+          displayedProperties: displayedItems(state).map(
+            ({ cover_file_id, preview_file_id, media, focus_id, ...facts }) => ({
               ...facts,
               selected: !!focus_id,
               mediaTypes: [...new Set((media || []).map((x) => x.kind))],
@@ -498,7 +490,9 @@ function createAgentHost({
           " 你可以补充信息后再试，或从事项详情继续。";
       const response = intakeReply(reply, state, scope.jobId);
       if (metadata.lookupFailed && response.profilePatch && !failures.blocked)
-        response.text = "找房条件已保存。房源查询暂时没成功，可以点下方的需求卡重试。";
+        response.text = metadata.direct
+          ? "找房条件已保存。房源查询暂时没成功，可以点下方的需求卡重试。"
+          : `${response.text}\n本次房源查询未成功，条件已保留。`;
       return call(owner, "jobFinish", { ...scope, ...response });
     }
     return call(owner, "jobFinish", {
@@ -546,12 +540,9 @@ function createAgentHost({
     try {
       const loaded = await info(owner, scope);
       if (mode === "cloud" && complete) {
-        const connection = loaded.context.connection;
-        const plan = await quickIntake(loaded, (messages) =>
-          complete(connection.settings, box.open(connection.secret), messages),
-        );
+        const plan = quickIntake(loaded);
         if (plan) {
-          const executionId = (plan.direct ? "direct-" : "extract-") + scope.attemptId;
+          const executionId = "direct-" + scope.attemptId;
           await tool(owner, scope, "inspect_anjia", plan.payload, executionId);
           if (plan.readKey) {
             const detail = await tool(
@@ -590,6 +581,7 @@ function createAgentHost({
           }
           return await finish(owner, scope, JSON.stringify(plan.answer), {
             ...plan.payload,
+            direct: true,
             lookupFailed,
           });
         }

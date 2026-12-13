@@ -21,19 +21,44 @@ function viewFor(text) {
   }
   return views.find(([re]) => re.test(text))?.[1] || "overview";
 }
+// The card snapshot records the last read even when a single turn compared
+// multiple homes. That is not a user selection.
+function displayedItems(state) {
+  const items = state.propertyCards?.items || [];
+  const focus = items.find((item) => item.focus_id);
+  if (!focus) return items;
+  const run = state.runs?.find((r) => r.message_id === focus.focus_id);
+  const reads = state.steps?.filter(
+    (step) => step.job_id === run?.id && step.tool_name === "read_property",
+  );
+  if (reads?.length === 1) return items;
+  return items.map(({ focus_id, focus_kind, ...item }) => item);
+}
+
+const ordinal = /第([一二两三四五六七八九十百0-9]+)(?:个|套|项|处|家|款|间|座|盘)/gu;
+function propertyOrder(text) {
+  const numbers = [...text.matchAll(ordinal)];
+  if (!numbers.length) return;
+  if (numbers.length !== 1) return null;
+  const value = numbers[0][1].replace("两", "二");
+  return /^[一二三123]$/.test(value) ? ("一二三123".indexOf(value) % 3) + 1 : null;
+}
+
 function pickProperty(text, items) {
   if (!items?.length || !text || text.length > 64) return;
   const named = items.filter((x) => x.title && text.includes(x.title.split(" · ")[0]));
-  const ord = text.match(/第([一二三123])(?:个|套|项|处|家)/u);
-  if (named.length > 1 || (ord && named.length)) return;
-  if ((text.match(/第[一二三123](?:个|套|项|处|家)/gu) || []).length > 1) return;
+  const ord = propertyOrder(text);
+  if (ord === null || named.length > 1 || (ord && named.length)) return;
+  if (/怎么走|离哪|哪[个套]|有多远|多长时间|要多久/.test(text)) return;
+  if (viewFor(text) === "overview" && !/介绍|详情|说说|资料/.test(text)) return;
+  if (/地铁|厨房|车库|卧室|客厅/.test(text) && !/图|实拍|照片|视频|相册|看/.test(text)) return;
   const chosen = ord
-    ? items.find((x) => x.ord === ("一二三123".indexOf(ord[1]) % 3) + 1)
+    ? items.find((x) => x.ord === ord)
     : named[0] || items.find((x) => x.focus_id) || (items.length === 1 ? items[0] : undefined);
   if (!chosen) return;
   const rest = text
     .replace(chosen.title?.split(" · ")[0] || "", "")
-    .replace(/第[一二三123](?:个|套|项|处|家)/u, "")
+    .replace(ordinal, "")
     .replace(
       /(?:这个|这套|这个项目|这家|它|项目|楼盘|房子|的|请|可以|想|我|给|帮|再|一下|一张|看看|看|打开|发|有|吗|呢|哪里|在哪|怎么走|什么样|介绍|详情|详细|说说|资料|来|图片|照片|看图|相册|厨房|主卧|卧室|客厅|车库|地库|样板间|实拍|实景|户型图?|房型图?|位置|区位图?|周边|地图|地铁|楼栋(?:分布)?图?|沙盘图?|总平图?|视频|外立面|图|[\s，。！？?、,])/gu,
       "",
@@ -107,4 +132,11 @@ function describeProperty(detail) {
         : "点图可放大查看。")
   );
 }
-module.exports = { viewFor, pickProperty, selectPictures, describeProperty };
+module.exports = {
+  displayedItems,
+  propertyOrder,
+  viewFor,
+  pickProperty,
+  selectPictures,
+  describeProperty,
+};

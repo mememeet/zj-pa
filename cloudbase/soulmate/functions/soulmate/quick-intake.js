@@ -1,15 +1,14 @@
 const { guideAnswer, resolveGuide } = require("./project-guide");
-const { pickProperty } = require("./property-visuals");
+const { displayedItems, pickProperty } = require("./property-visuals");
 const { profilePatch, lookupReady } = require("./intake");
 const { homes, sellerReply } = require("./seller-home");
-const { extractionMessages } = require("./quick-intake.prompt");
 
 const { locationPrefix, knownBlock } = require("./intake-location");
 const layout = /^[一二两三四五六七八九1-9][房室](?:[零一二两三四0-4]厅)?(?:[一二两三四1-4]卫)?$/u;
 
 // Preserve the quoted values, including separators between consecutive features.
 const feature =
-  /^(?:南北通透|朝(?:南|东|西|北|东南|西南)|双阳台|有电梯|采光(?:好|很好)|(?:今年|去年|前年|20\d\d年)?(?:刚刚?|新近)?(?:精装(?:修)?|简装(?:修)?|装修(?:过|好|完)?|翻新(?:过)?))$/u;
+  /^(?:(?:楼下|小区里|小区内|门口)有(?:一?个)?(?:很大|很小|大|小)?的?(?:花园|公园|露台|阳台|院子)|南北通透|朝(?:南|东|西|北|东南|西南)|双阳台|有电梯|采光(?:好|很好)|(?:今年|去年|前年|20\d\d年)?(?:刚刚?|新近)?(?:精装(?:修)?|简装(?:修)?|装修(?:过|好|完)?|翻新(?:过)?))$/u;
 function brokerAnswer(text) {
   const source = text.replace(/。$/, "");
   const identity = source.match(
@@ -43,7 +42,7 @@ function structuredAnswer(role, text, old) {
     let start = parts.length;
     while (start > 0 && feature.test(parts[start - 1])) start--;
     if (start < parts.length) {
-      if (old.features) return null;
+      if (old.features && !/^(楼下|小区里|小区内|门口)有/.test(parts[start])) return null;
       const features = parts.splice(start);
       fields.features = text.slice(
         text.indexOf(features[0]),
@@ -84,7 +83,7 @@ function structuredAnswer(role, text, old) {
       value = part.replace(/^\D+/u, "");
     } else if (
       role === "buyer" &&
-      /^(?:(?:总价预算|预算|总价)(?:是|为|改成|改为|调整到|更正为)?)?[1-9]\d{0,5}(?:\.\d+)?万元?$/u.test(
+      /^(?:(?:总价预算|预算|总价)(?:是|为|改成|改为|调整到|更正为)?)?[1-9]\d{0,5}(?:\.\d+)?万元?(?:左右)?$/u.test(
         part,
       )
     ) {
@@ -180,7 +179,7 @@ function lookupText(result) {
       : "当前资料里暂时没有匹配的房源。要调整找房条件吗？";
   return "房源查询暂时没有返回完整结果，请稍后再试。";
 }
-async function quickIntake({ job, context }, extract) {
+function quickIntake({ job, context }) {
   if (job.source !== "chat" || job.checkpoint || !context.connection) return null;
   const state = context.state,
     { role } = state.assistant;
@@ -193,28 +192,30 @@ async function quickIntake({ job, context }, extract) {
     state.steps?.some((s) => s.job_id === job.id)
   )
     return null;
-  const questionId = state.runs.find((r) => r.id === job.id)?.message_id;
-  const question = state.messages
-    .find((m) => m.kind === "user" && m.id === questionId)
-    ?.body?.trim();
-  const selectedGuide = resolveGuide(question, state, context.guides);
-  const answer = guideAnswer(question, selectedGuide);
+  const id = state.runs.find((r) => r.id === job.id)?.message_id;
+  const index = state.messages.findIndex((m) => m.id === id && m.kind === "user");
+  const text = state.messages[index]?.body?.trim();
+  if (!text) return null;
+  const history = state.messages.slice(0, index);
+  const previous = history.findLast((m) => m.kind === "assistant")?.body || "";
+  const selectedGuide = resolveGuide(text, { ...state, messages: history }, context.guides);
+  const answer = guideAnswer(text, selectedGuide);
   if (answer) {
     return {
       direct: true,
       payload: {},
       readKey: role === "buyer" ? selectedGuide.item_key : undefined,
       guideView: answer.view,
-      wantsPicture: /图|照片|相册|示意/.test(question),
+      wantsPicture: /图|照片|相册|示意/.test(text),
       answer: { reply: answer.reply },
     };
   }
   if (
     selectedGuide?.item_key &&
     role === "buyer" &&
-    /图|照片|样板间|相册|实景|实拍/.test(question) &&
-    pickProperty(question, [{ title: selectedGuide.name, key: selectedGuide.item_key, ord: 1 }]) &&
-    !/第[一二三123]/.test(question)
+    /图|照片|样板间|相册|实景|实拍/.test(text) &&
+    pickProperty(text, [{ title: selectedGuide.name, key: selectedGuide.item_key, ord: 1 }]) &&
+    !/第[一二三123]/.test(text)
   )
     return {
       direct: true,
@@ -234,16 +235,11 @@ async function quickIntake({ job, context }, extract) {
   if (role === "buyer" && (business.demand?.handoff?.id || state.assistant.buyer_changes?.id))
     return null;
   if (role === "broker" && business.broker?.status) return null;
-  const id = state.runs.find((r) => r.id === job.id)?.message_id;
-  const index = state.messages.findIndex((m) => m.id === id && m.kind === "user");
-  const text = state.messages[index]?.body?.trim();
   if (
     role === "broker" &&
-    text &&
-    text.length <= 52 &&
-    /入驻|服务资料|经纪人|审核/.test(text) &&
-    /准备|哪些资料|怎么提交|如何提交|需要什么/.test(text) &&
-    !/我叫|公司是|我是|我的姓名|帮我提交|代我|直接提交|费用|取消|被拒|为何|为什么/.test(text)
+    /^(?:经纪人)?(?:入驻|申请入驻|服务资料|入驻审核)(?:要|需要)?(?:准备|提供|提交)?(?:哪些|什么)资料(?:[，,、]?(?:怎么|如何)提交审核)?[呢吗？?。]*$/u.test(
+      text,
+    )
   ) {
     const fields = business.brokerDraft || {};
     const missing = [
@@ -272,7 +268,7 @@ async function quickIntake({ job, context }, extract) {
       payload: {},
       answer: { reply: "这次没有可按序号查看的房源。告诉我项目名称，或先查一批房源吧。" },
     };
-  const visualKey = role === "buyer" && pickProperty(text, state.propertyCards?.items);
+  const visualKey = role === "buyer" && pickProperty(text, displayedItems(state));
   if (visualKey)
     return {
       direct: true,
@@ -280,16 +276,7 @@ async function quickIntake({ job, context }, extract) {
       readKey: visualKey,
       answer: { reply: "" },
     };
-  if (
-    !text ||
-    text.length > 120 ||
-    /\d{7}|[{}<>@]|https?:|记住|删除|取消|先不|暂不|别查|不要|只是|假设|如果|比如|举例|朋友|客户|别人|另一|第二套|换一套|分享|共享|委托|咨询|预约|带看|看房|签约|发布|上架|比较|对比|授权|申请|证件|身份证/u.test(
-      text,
-    )
-  )
-    return null;
-  if (role !== "broker" && /提交|审核|经纪人|挂牌(?!价)/u.test(text)) return null;
-  if (role === "broker" && /帮我提交|替我提交|代我|直接提交/u.test(text)) return null;
+  if (text.length > 120 || /\d{7}|[{}<>@]/u.test(text)) return null;
   const old =
     (role === "buyer"
       ? business.demand?.fields
@@ -310,6 +297,7 @@ async function quickIntake({ job, context }, extract) {
     const place = query && locationPrefix(query[1]);
     if (
       place &&
+      (!byRooms || !old.rooms || old.rooms === byRooms[2]) &&
       (!old.city || (old.city === place.city && (!old.area || old.area === place.area)))
     ) {
       return {
@@ -328,81 +316,58 @@ async function quickIntake({ job, context }, extract) {
       };
     }
   }
-  const previous =
-    state.messages.slice(0, index).findLast((m) => m.kind === "assistant")?.body || "";
   // A procedure question can be answered from the persisted application state alone.
   const guide =
     role === "broker" &&
+    (/提交|服务资料|审核/.test(text) ||
+      previous === nextQuestion(role, old) ||
+      /核验资料|提交审核/.test(previous)) &&
     /^(?:(?:姓名|名字)和(?:公司|机构)(?:还要|需要)(?:再填|重填)吗[？?，,])?(?:我|下一步|然后)?(?:现在)?(?:要|该)?(?:怎么|如何|在哪里|在哪|点哪里|点什么)(?:操作|点击?|提交)?(?:服务资料|资料|审核|按钮)?[呢啊]?[？?。]?$/.test(
       text,
     );
+  // A quoted fragment doesn't establish intake intent. Only consume a turn when
+  // the entire utterance has a known meaning. Let the agent handle the rest once.
+  const input = guide ? {} : structuredAnswer(role, text, old);
+  if (!input) return null;
+  // A bare amount or district may be an answer to a question about some
+  // other property. After an interruption, let the agent resolve the subject.
   if (
     !guide &&
-    (/估价|税费|贷款|首付|房价|政策|分析|推荐|流程|行情|均价|走势|成交|资格|值得|为什么|区别|原因|你好|谢谢/.test(
-      text,
-    ) ||
-      (role !== "broker" &&
-        /[?？]|吗|呢/.test(text) &&
-        !(role === "buyer" && /查|找|合适|匹配|看看/.test(text))))
+    !input.search &&
+    history.some((m) => m.kind === "user") &&
+    previous !== nextQuestion(role, old) &&
+    !/改成|改为|调整到|更正为|说错|填错|写错|记错/.test(text)
   )
     return null;
-  const direct = guide ? { guide: true } : structuredAnswer(role, text, old);
-  let input = direct;
-  if (!direct) {
-    const raw = await extract(extractionMessages(role, old, previous, text));
-    try {
-      input = JSON.parse(raw.trim().replace(/^```\w*\s*|\s*```$/gu, ""));
-    } catch {
-      return null;
-    }
-  }
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  let fields,
-    payload,
-    search,
-    guidanceOnly = false;
+  let fields, payload, search;
   if (role === "seller") {
-    if (
-      Object.keys(input).some(
-        (k) =>
-          ![
-            "city",
-            "area",
-            "block",
-            "community",
-            "rooms",
-            "size",
-            "features",
-            "amount",
-            "priceKind",
-          ].includes(k),
-      )
-    )
-      return null;
-    if (Object.values(input).some((v) => typeof v !== "string" || !v.trim() || !text.includes(v)))
-      return null;
     const home = sellerReply({ home: input }, state, job.id).sellerHome;
     if (!home) return null;
     fields = { ...old, ...home.data };
     payload = { home: input };
   } else {
     const { search: quote, ...values } = input;
-    guidanceOnly = role === "broker" && input.guide === true && Object.keys(input).length === 1;
     const profile = profilePatch(state, job.id, values);
     if (
-      !guidanceOnly &&
+      !guide &&
       (!Object.keys(profile).length || Object.keys(profile).length !== Object.keys(values).length)
-    )
-      return null;
-    if (
-      quote !== undefined &&
-      (role !== "buyer" || typeof quote !== "string" || !text.includes(quote))
     )
       return null;
     fields = { ...old, ...profile };
     payload = { profile };
     if (role === "buyer" && fields.city && lookupReady(state, job.id, profile, quote))
       search = { city: fields.city, ...(quote ? { requestQuote: quote } : {}) };
+  }
+  let reply =
+    guide && fields.city && fields.area && fields.name && fields.organization
+      ? "点下方「补充核验资料」就能继续。姓名和机构不用重填，补好凭据、同意服务约定后，点「提交审核」。"
+      : nextQuestion(role, fields);
+  if (!guide && !search) {
+    if (role === "buyer" && state.propertyCards?.items?.length) return null;
+    if (previous.includes(reply)) {
+      if (role !== "seller" || !input.features) return null;
+      reply = `这套房的特点还包括${input.features}。`;
+    }
   }
   const title = [
     fields.city,
@@ -416,12 +381,9 @@ async function quickIntake({ job, context }, extract) {
   return {
     payload,
     search,
-    direct: !!direct,
+    direct: true,
     answer: {
-      reply:
-        guidanceOnly && fields.city && fields.area && fields.name && fields.organization
-          ? "点下方「补充核验资料」就能继续。姓名和机构不用重填，补好凭据、同意服务约定后，点「提交审核」。"
-          : nextQuestion(role, fields),
+      reply,
       title,
       summaryTopic: role === "broker" ? "service" : "requirements",
     },
