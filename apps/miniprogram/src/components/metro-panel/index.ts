@@ -5,6 +5,8 @@ import { routeView } from "../../lib/metro";
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
+    overview: { type: Boolean, value: false },
+    initialIndex: { type: Number, value: -1 },
     assistantId: { type: String, value: "" },
     items: { type: Array, value: [] },
     destination: { type: String, value: "" },
@@ -25,13 +27,20 @@ Component({
     origin: "",
   },
   observers: {
-    "items,destination": function (items: MetroItem[], destination: string) {
-      if (!items.length) return;
+    "items,destination,overview,initialIndex": function (
+      items: MetroItem[],
+      destination: string,
+      overview: boolean,
+    ) {
       this._version = (this._version || 0) + 1;
       this._plan = null;
-      const expanded = items.length === 1 || !!destination;
+      const expanded = overview || items.length === 1 || !!destination;
       this.setData({
         expanded,
+        source: "",
+        legs: [],
+        lines: [],
+        selected: -1,
         dirty: false,
         query: destination,
         error: "",
@@ -41,7 +50,7 @@ Component({
         rows: [],
         loading: false,
       });
-      if (expanded) void this.load(destination);
+      if (expanded && items.length) void this.load(destination);
     },
   },
   lifetimes: {
@@ -78,9 +87,17 @@ Component({
       const city = items[0]?.city;
       const version = ++this._version;
       const origin = this.data.origin.trim();
-      const stations = items.map((item) => origin || (item.city === city ? item.station : ""));
+      const stations = items.map(
+        (item) => origin || (item.city === city ? item.station || "" : ""),
+      );
       this.setData({ loading: true, error: "", dirty: false });
       const fallback = { rows: items.map((_, index) => ({ index })), source: "", imported: "" };
+      const { overview, initialIndex } = this.properties;
+      if (overview && items.every((item, i) => item.marker || !stations[i])) {
+        this._plan = fallback;
+        this.setData({ ...routeView(items, fallback, initialIndex, true), loading: false });
+        return;
+      }
       try {
         const plan = await call<Plan>("metroRoutes", {
           city,
@@ -97,16 +114,16 @@ Component({
               : "未匹配到目的站，请填写完整地铁站名。"
             : "";
         this.setData({
-          ...routeView(items, plan),
+          ...routeView(items, plan, initialIndex, overview),
           error,
           source: `${plan.source} · ${plan.imported} 导入`,
           end: plan.end?.name || "",
         });
       } catch {
         if (version === this._version) {
-          this._plan = null;
+          this._plan = overview ? fallback : null;
           this.setData({
-            ...routeView(items, fallback),
+            ...routeView(items, fallback, initialIndex, overview),
             source: "",
             end: "",
             error: "地铁资料暂不可用，请稍后重试。",
@@ -117,12 +134,19 @@ Component({
       }
     },
     choose(e: WechatMiniprogram.BaseEvent) {
+      this.focusRow(Number(e.currentTarget.dataset.index));
+    },
+    openDetail(e: WechatMiniprogram.BaseEvent) {
+      this.triggerEvent("detail", { index: Number(e.currentTarget.dataset.index) });
+    },
+    focusRow(index: number) {
       if (this._plan)
         this.setData(
           routeView(
             this.properties.items as MetroItem[],
             this._plan,
-            Number(e.currentTarget.dataset.index),
+            index,
+            this.properties.overview,
           ),
         );
     },
@@ -142,7 +166,10 @@ Component({
       }
     },
     async openMap() {
-      const pins = this.data.pins as { id: number; title: string }[];
+      const pins = this.data.pins as { id: number; title: string; indices: number[] }[];
+      const focused =
+        this.properties.overview && pins.find((p) => p.indices.includes(this.data.selected));
+      if (focused) return this.showPin(focused.id);
       if (!pins.length) return;
       let pin = pins[this.data.end && pins.length > 1 ? 1 : 0];
       if (!this.data.end && pins.length > 1) {
@@ -156,6 +183,16 @@ Component({
       this.showPin(pin.id);
     },
     locate(e: WechatMiniprogram.CustomEvent<{ markerId: number }>) {
+      if (this.properties.overview) {
+        const pin = (this.data.pins as { id: number; indices: number[] }[]).find(
+          (x) => x.id === e.detail.markerId,
+        );
+        if (pin?.indices.length) {
+          const current = pin.indices.indexOf(this.data.selected);
+          this.focusRow(pin.indices[(current + 1) % pin.indices.length]);
+        }
+        return;
+      }
       this.showPin(e.detail.markerId);
     },
     showPin(id: number) {

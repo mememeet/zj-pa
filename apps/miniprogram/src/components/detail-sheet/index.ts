@@ -41,6 +41,8 @@ Component({
     shareText: "",
     copied: false,
     canBack: false,
+    albumOpen: false,
+    mapFocus: -1,
     photoTabs: [] as string[],
     photoGroup: "全部",
     gallery: [] as import("../../lib/details").Row[],
@@ -83,6 +85,7 @@ Component({
       const generation = (this._generation || 0) + 1;
       this._generation = generation;
       this._stack = [];
+      this._mapFocus = -1;
       this._navigating = false;
       this.setData({
         transition: "",
@@ -136,7 +139,7 @@ Component({
         }
         view.boot = b;
         if (
-          kind === "properties" ||
+          ["properties", "propertyMap", "album", "listing", "compare"].includes(kind) ||
           view.thread?.lastSearch?.messageId !== t?.lastSearch?.messageId ||
           view.thread?.business.demand?.revision !== t?.business.demand?.revision
         ) {
@@ -196,9 +199,10 @@ Component({
           const saved = wx.getStorageSync(`soulmate:filter:${this.properties.assistantId}`);
           if (saved?.city) await view.search(saved);
         }
-        await view.load(kind, id);
+        await view.load(kind === "album" ? "listing" : kind, id);
         if (generation !== this._generation || view !== this._view) return;
         this.paint();
+        if (kind === "album") this.setData({ albumOpen: true });
         const scrollTop = back ? this._positions[this.pageKey()] || 0 : 0;
         this.setData({
           scrollTop,
@@ -222,7 +226,7 @@ Component({
       const photoTabs = galleryTabs(gallery);
       const rows = (view as Details).rows.filter((x) => x.kind !== "image" || x === gallery[0]);
       const routeItems = (
-        view.kind === "compare"
+        view.kind === "compare" || view.kind === "propertyMap"
           ? (view as Details).compared()
           : view.kind === "listing" && view.detail && !view.id.startsWith("published:")
             ? [view.detail]
@@ -230,7 +234,10 @@ Component({
       ).map((item: import("@rakazo/contracts/soulmate-client").CatalogItem) => {
         const v = propertyView(item);
         return {
+          ord: v.ord,
           title: v.title,
+          price: v.price,
+          tier: v.tier,
           station: v.station || "",
           city: item.city || view.filters?.city || view.thread?.propertyCards?.applied?.city || "",
           marker: v.marker || null,
@@ -247,8 +254,10 @@ Component({
           view.kind === "properties" &&
           view.catalog.length + view.pending.length + view.similar.length > 1,
         routeItems,
+        mapFocus: this._mapFocus,
         destination: view.thread?.propertyCards?.metroTarget || "",
         gallery,
+        albumOpen: false,
         photoTabs,
         photoGroup: "全部",
         rows,
@@ -291,7 +300,7 @@ Component({
                 {
                   label: "匹配情况",
                   values: items.map(
-                    (x) => [x.tier, x.note].filter(Boolean).join(" · ") || "待核实",
+                    (x) => [x.tier, x.note || x.basis].filter(Boolean).join(" · ") || "待核实",
                   ),
                 },
               ]
@@ -605,6 +614,45 @@ Component({
         expandedChecklist: this.data.expandedChecklist === key ? "" : key,
       });
     },
+    async selectedMap() {
+      if (this.data.busy || this._navigating || !this._view.selection.size) return;
+      this._mapFocus = -1;
+      await this._view.navigate("propertyMap");
+    },
+    async mapDetail(e: WechatMiniprogram.CustomEvent<{ index: number }>) {
+      if (this._navigating || this._view.kind !== "propertyMap") return;
+      const item = (this._view as Details).compared()[e.detail.index];
+      if (!item) return;
+      this._mapFocus = e.detail.index;
+      await this._view.navigate("listing", item.key);
+    },
+    toggleAlbum() {
+      this.setData({ albumOpen: !this.data.albumOpen, photoGroup: "全部" });
+    },
+    async openAlbum(e: WechatMiniprogram.BaseEvent) {
+      if (this.data.busy || this._navigating) return;
+      const row = (this._view as Details).rows.find((r) => r.key === e.currentTarget.dataset.key);
+      if (row?.kind === "property" && row.propertyKey)
+        await this._view.navigate("album", row.propertyKey);
+    },
+    failedCover(e: WechatMiniprogram.BaseEvent) {
+      const key = e.currentTarget.dataset.key;
+      if (this._view.kind === "compare") {
+        this.setData({
+          compareTitles: this.data.compareTitles.map((x: { key: string; image?: string }) =>
+            x.key === key && x.image === e.currentTarget.dataset.url ? { ...x, image: "" } : x,
+          ),
+        });
+        return;
+      }
+      const row = (this._view as Details).rows.find((r) => r.key === key);
+      if (row && row.image === e.currentTarget.dataset.url) {
+        row.image = undefined;
+        this.setData({
+          rows: this.data.rows.map((x: Row) => (x.key === key ? { ...x, image: "" } : x)),
+        });
+      }
+    },
     chooseGroup(e: WechatMiniprogram.BaseEvent) {
       this.setData({ photoGroup: e.currentTarget.dataset.group });
     },
@@ -628,6 +676,7 @@ Component({
         current:
           this.data.gallery.find((x: Row) => x.image === e.currentTarget.dataset.url)?.original ||
           e.currentTarget.dataset.url,
+        fail: () => toast(Error("原图暂时无法打开，请稍后再试。")),
         urls: this.data.gallery
           .filter((x: Row) => this.data.photoGroup === "全部" || x.group === this.data.photoGroup)
           .map((x: Row) => x.original || x.image!),

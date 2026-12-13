@@ -102,7 +102,7 @@ function getService() {
   });
   return service;
 }
-const { selectPictures } = require("./property-visuals");
+const { selectPictures, cardPictures } = require("./property-visuals");
 const { catalogSigner, catalogLinks } = require("./catalog-photos");
 const signPhotos = catalogSigner((fileList, attempt) =>
   attempt === 0
@@ -121,11 +121,14 @@ async function attachCovers(data) {
     delete x.media;
   }
   if (data?.propertyHistory) data.propertyHistory = history;
-  for (const [i, x] of cards.entries()) {
+  for (const x of cards) {
     const all = x.media || [];
-    x.photoCount = all.length;
+    const { count, pictures } = cardPictures(x);
+    x.photoCount = count;
     x.focusMedia = x.focus_id ? selectPictures(all, x.focus_kind).slice(0, 12) : [];
-    x.media = all.slice(0, i === 0 ? 3 : 1);
+    x.media = pictures;
+    x.cover_file_id = pictures[0]?.preview_file_id || pictures[0]?.file_id;
+    x.cover_kind = pictures[0]?.kind;
   }
   await signPhotos([
     ...cards.flatMap((x) => [x, ...x.media, ...x.focusMedia]),

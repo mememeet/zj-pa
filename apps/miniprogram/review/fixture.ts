@@ -439,12 +439,16 @@ export function fixtureState(scenario = "buyer") {
       item.kind = "new_home_product";
       item.area_max_sqm = item.area_min_sqm;
     }
-    catalog[0].fit = { tier: "match" };
+    catalog[0].fit = { tier: "match", basis: ["3房面积接近目标", "起价在预算内"] };
     catalog[1].title = "公园里 · 高层";
     delete catalog[1].bedrooms;
-    catalog[1].fit = { tier: "pending", missing: ["户型"] };
+    catalog[1].fit = {
+      tier: "pending",
+      basis: ["面积接近目标", "起价在预算内"],
+      missing: ["户型"],
+    };
     catalog[2].price_min_wan = 495;
-    catalog[2].fit = { tier: "similar", reason: "起价超预算12万" };
+    catalog[2].fit = { tier: "similar", basis: ["3房面积接近目标"], reason: "起价超预算12万" };
   }
   if (intake) {
     buyer.propertyCards = {

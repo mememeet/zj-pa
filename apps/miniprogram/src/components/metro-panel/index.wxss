@@ -15,3 +15,12 @@
 .native{min-height:44px;font-size:13px;display:flex;align-items:center;gap:6px;color:var(--sm-deep);justify-content:center;width:100%;}
 .credits{width:100%;display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:10px;text-align:left;}
 .credits>text:last-child{color:var(--sm-deep);flex:none;}
+
+.map-house,.map-summary,.map-number{display:flex;align-items:center;}
+.map-house{border-radius:12px;padding:0 6px 0 0;}
+.map-summary{text-align:left;font-size:13px;line-height:1.55;padding:9px 0;gap:5px;min-width:0;}
+.house-name{font-size:15px;font-weight:600;overflow-wrap:anywhere;}
+.map-number{min-height:54px;width:44px;flex:none;justify-content:center;}
+.map-number text{text-align:center;font-size:13px;font-weight:600;border-radius:50%;width:26px;line-height:26px;background:var(--sm-mist);color:var(--sm-deep);}
+.chosen .map-number text{color:var(--sm-mist);background:var(--sm-deep);}
+.overview-map{height:244px;}

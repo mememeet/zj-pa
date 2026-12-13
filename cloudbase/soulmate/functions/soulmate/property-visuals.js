@@ -93,6 +93,31 @@ function selectPictures(media, view) {
   if (!view || ["album", "overview"].includes(view)) return media;
   return media.filter((m) => m.kind === view);
 }
+// Prefer one representative photo, the selected layout and the site context.
+// Never infer a floorplan from an unlabelled image or a different project.
+function cardPictures(item) {
+  const seen = new Set();
+  const media = (item.media || []).filter((pic) => {
+    if (!pic.file_id || seen.has(pic.file_id)) return false;
+    seen.add(pic.file_id);
+    return true;
+  });
+  const cover =
+    media.find((pic) => ["actual", "exterior", "rendering"].includes(pic.kind)) ||
+    media.find((pic) => pic.kind !== "floorplan");
+  const size = item.fit?.area;
+  const plan = size
+    ? selectPictures(media, `floorplan:${size}-${item.fit.largest || size}`)[0]
+    : media.find((pic) => pic.kind === "floorplan");
+  const map = media.find((pic) => pic.kind === "location" || pic.kind === "site");
+  const candidates = [
+    cover,
+    plan,
+    map,
+    ...media.filter((pic) => pic.kind !== "floorplan" || !size),
+  ].filter(Boolean);
+  return { count: media.length, pictures: [...new Set(candidates)].slice(0, 3) };
+}
 function describeProperty(detail) {
   if (!detail?.key || detail.ok === false) return "这条资料暂时无法打开，请重新查询。";
   const name = detail.project_name || detail.title;
@@ -138,5 +163,6 @@ module.exports = {
   viewFor,
   pickProperty,
   selectPictures,
+  cardPictures,
   describeProperty,
 };

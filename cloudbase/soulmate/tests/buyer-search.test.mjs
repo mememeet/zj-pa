@@ -207,6 +207,9 @@ test("real database search changes after empty turns, numbered choices, paging a
     groups.similar.map((x) => x.fit.reason),
     ["起价超预算12万", "比目标小14㎡", "比目标大18㎡", "2房，与需求相差1间"],
   );
+  assert.deepEqual(layers.propertyCards.items[0].fit.basis, ["3房面积接近目标", "起价在预算内"]);
+  assert.deepEqual(groups.list[0].fit.basis, layers.propertyCards.items[0].fit.basis);
+  assert.deepEqual(groups.similar[0].fit.basis, ["3房面积接近目标"]);
   assert.deepEqual(groups.list[0].fit.checks, ["地铁距离", "学区"]);
   assert.deepEqual(
     layers.propertyCards.items.map((x) => [x.key, x.fit.tier]),

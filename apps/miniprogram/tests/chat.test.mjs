@@ -495,6 +495,7 @@ test("mixed layouts show only the selected room sizes and load originals on expl
         ],
         media: [{ url: "preview", original: "original" }, { url: "other" }],
       },
+      { key: "second", title: "样例乙", media: [{ url: "preview", original: "second-large" }] },
     ],
   };
   instance.update(t);
@@ -507,8 +508,12 @@ test("mixed layouts show only the selected room sizes and load originals on expl
   });
   assert.equal(viewed.current, "original");
   assert.deepEqual([...viewed.urls], ["original", "other"]);
+  instance.previewPhoto({ currentTarget: { dataset: { id: "r", key: "second", url: "preview" } } });
+  assert.equal(viewed.current, "second-large");
+  assert.deepEqual([...viewed.urls], ["second-large"]);
   instance.hideCover({
     currentTarget: { dataset: { key: "p", url: "preview" } },
   });
   assert.equal(instance.data.messages[1].properties[0].photos[0].url, "original");
+  assert.equal(instance.data.messages[1].properties[1].photos[0].url, "preview");
 });

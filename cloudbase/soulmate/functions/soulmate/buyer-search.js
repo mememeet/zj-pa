@@ -295,6 +295,38 @@ function recommendationRules(fields, search) {
   if (checks.length) rules.checks = checks;
   return rules;
 }
+// Describe only facts checked against this search. A project starting price
+// cannot establish the price of a specific layout.
+function explainMatches(groups, filters) {
+  for (const row of [
+    ...(groups.list || []),
+    ...(groups.pending || []),
+    ...(groups.similar || []),
+  ]) {
+    const fit = row.fit;
+    if (!fit || row.availability) continue;
+    const basis = [];
+    const price = row.price_min_wan ?? row.price_wan;
+    const rooms = filters.room_options || [filters.bedrooms];
+    const goal = filters.target_area_sqm;
+    const size = fit.area;
+    const upper = fit.largest ?? size;
+    const close = goal && size && Math.max(size - goal, goal - upper, 0) <= goal * 0.1;
+    const layout = fit.rooms && rooms.includes(fit.rooms);
+    if (layout && close) basis.push(`${fit.rooms}房面积接近目标`);
+    else if (layout) basis.push(`有${fit.rooms}房`);
+    else if (close) basis.push("面积接近目标");
+    if (
+      price &&
+      filters.max_price_wan &&
+      price <= filters.max_price_wan &&
+      price >= (filters.min_price_wan || 0)
+    )
+      basis.push(row.kind === "new_home_product" ? "起价在预算内" : "参考总价在预算内");
+    if (basis.length) fit.basis = basis;
+  }
+  return groups;
+}
 function splitListings(rows) {
   const similar = [],
     pending = [],
@@ -306,4 +338,11 @@ function splitListings(rows) {
   }
   return { ...rows, list, pending, similar };
 }
-module.exports = { criteria, parseTurn, previousFields, recommendationRules, splitListings };
+module.exports = {
+  criteria,
+  parseTurn,
+  previousFields,
+  recommendationRules,
+  splitListings,
+  explainMatches,
+};

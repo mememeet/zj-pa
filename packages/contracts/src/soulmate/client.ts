@@ -68,6 +68,7 @@ export interface CatalogPhoto {
   note?: string;
 }
 export interface PropertyFit {
+  basis?: string[];
   tier: "match" | "pending" | "similar";
   reason?: string;
   missing?: string[];

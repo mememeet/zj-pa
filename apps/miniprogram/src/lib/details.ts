@@ -35,6 +35,7 @@ export interface Action {
   run: (values: Record<string, string>) => Promise<void>;
 }
 export interface Row {
+  propertyKey?: string;
   key: string;
   kind:
     | "text"
@@ -88,6 +89,7 @@ const titles: Record<string, string> = {
   progress: "安家事项",
   demand: "找房条件",
   properties: "匹配房源",
+  propertyMap: "地图看房",
   listing: "房源详情",
   compare: "房源对比",
   mortgage: "房贷试算",
@@ -680,6 +682,7 @@ export class Details {
       if (!t.journeys.cases.length) this.text("新的安家进展会整理在这里。");
       return;
     }
+    if (this.kind === "propertyMap") return;
     if (["demand", "properties", "listing", "compare", "mortgage"].includes(this.kind))
       return renderBuyer(this, t);
     if (this.kind === "seller") {

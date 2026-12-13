@@ -24,13 +24,13 @@ export function unitArea(u: CatalogUnit) {
   return u.min === u.max ? String(u.min) : u.min + "–" + u.max;
 }
 export function describeFit(fit?: PropertyFit) {
-  if (!fit) return { tier: "", note: "" };
+  if (!fit) return { tier: "", note: "", basis: "" };
   const tier = { match: "基础匹配", pending: "待核实", similar: "相近推荐" }[fit.tier];
   const missing = [...new Set([...(fit.missing || []), ...(fit.checks || [])])];
   const note = [fit.reason, missing.length ? missing.join("、") + "待核实" : ""]
     .filter(Boolean)
     .join(" · ");
-  return { tier, note };
+  return { tier, note, basis: (fit.basis || []).join(" · ") };
 }
 export function propertyView(item: CatalogItem) {
   const a = item.attributes || {};
@@ -83,6 +83,15 @@ export function propertyView(item: CatalogItem) {
     pin.verified === true
       ? { latitude: pin.latitude, longitude: pin.longitude }
       : undefined;
+  const photos = (item.media || [])
+    .filter((x) => x.url)
+    .map((x) => ({ ...x, caption: x.caption || photoLabel(x.kind) }));
+  if (!photos.length && item.cover_url)
+    photos.push({
+      url: item.cover_url,
+      caption: photoLabel(item.cover_kind),
+      kind: item.cover_kind,
+    });
   const fit = describeFit(item.fit);
   if ([price, area, rooms].includes(fit.note)) fit.note = "";
   return {
@@ -100,10 +109,10 @@ export function propertyView(item: CatalogItem) {
     caption: [address, area, rooms].filter(Boolean).join(" · "),
     pending: item.pending,
     ...fit,
-    image: item.cover_url,
-    photos: (item.media || []).filter((x) => x.url),
-    count: item.photoCount || 0,
-    imageLabel: item.media?.[0]?.caption || photoLabel(item.cover_kind),
+    image: photos[0]?.url,
+    photos,
+    count: item.photoCount || photos.length,
+    imageLabel: photos[0]?.caption || photoLabel(item.cover_kind),
   };
 }
 export function searchPresentation(thread: Thread) {

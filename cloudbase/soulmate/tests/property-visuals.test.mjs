@@ -252,3 +252,23 @@ test("a specific floorplan question keeps only the corresponding reviewed sizes 
   assert.deepEqual(select("乙园的户型图"), photos);
   assert.equal(guideAnswer("乙园96平和125平户型图", guide), undefined);
 });
+
+test("card previews pair the selected layout with distinct project and location photos", () => {
+  const media = [
+    { kind: "floorplan", caption: "110㎡", file_id: "other" },
+    { kind: "site", file_id: "map" },
+    { kind: "rendering", file_id: "front" },
+    { kind: "floorplan", caption: "95–98㎡", file_id: "selected" },
+    { kind: "actual", file_id: "front" },
+  ];
+  const card = visuals.cardPictures({ media, fit: { area: 95, largest: 98 } });
+  assert.equal(card.count, 4);
+  assert.deepEqual(
+    card.pictures.map((x) => x.file_id),
+    ["front", "selected", "map"],
+  );
+  assert.deepEqual(
+    visuals.cardPictures({ media, fit: { area: 100 } }).pictures.map((x) => x.file_id),
+    ["front", "map"],
+  );
+});

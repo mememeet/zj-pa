@@ -1,4 +1,4 @@
-const { recommendationRules, splitListings } = require("./buyer-search");
+const { recommendationRules, splitListings, explainMatches } = require("./buyer-search");
 const { chatRoute, localMetro } = require("./metro");
 const { intakeReply, criteria } = require("./intake");
 const { reviewedHome, homes } = require("./seller-home");
@@ -650,8 +650,9 @@ function createService({
       );
     }
     if (op === "businessRead" && arg.action === "listings" && arg.input._match?._tiered)
-      result.result = splitListings(result.result);
+      result.result = explainMatches(splitListings(result.result), arg.input._match);
     if (op === "businessRead" && arg.channel === "catalog") {
+      if (arg.action === "catalogSearch") explainMatches(result.result, arg.input);
       result.result.notice =
         "新房资料表示项目产品，二手房资料表示来源挂牌；具体价格、信息时效和交易状态需进一步核实。";
     }

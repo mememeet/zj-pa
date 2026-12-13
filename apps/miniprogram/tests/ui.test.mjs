@@ -602,7 +602,7 @@ test("similar candidates remain distinct in cards, subsequent pages, detail and 
   await panel.load("properties", "chat");
   assert.equal(panel.catalog.length, 0);
   assert.equal(panel.rows.filter((x) => x.kind === "property").length, 2);
-  assert.ok(panel.rows.some((x) => x.caption?.includes("起价超预算12万")));
+  assert.ok(panel.rows.some((x) => x.value?.includes("起价超预算12万")));
   await panel.search(panel.filters, true);
   assert.equal(panel.similar.length, 2);
   panel.selection.add("b");
@@ -615,4 +615,27 @@ test("similar candidates remain distinct in cards, subsequent pages, detail and 
   assert.match(panel.shareText(), /相近推荐/);
   await panel.load("listing", "b");
   assert.ok(JSON.stringify(panel.rows).includes("起价超预算12万"));
+});
+
+test("map overview keeps distinct links for a shared station, verified project and unknown location", async () => {
+  const { routeView } = await load("lib/metro.ts");
+  const start = { name: "甲站", latitude: 30, longitude: 110 };
+  const items = [
+    { title: "甲" },
+    { title: "乙" },
+    { title: "丙", marker: { latitude: 31, longitude: 111 } },
+    { title: "丁" },
+  ];
+  const map = routeView(
+    items,
+    { rows: [{ index: 0, start }, { index: 1, start }, { index: 2, start }, { index: 3 }] },
+    1,
+    true,
+  );
+  assert.equal(map.selected, 1);
+  assert.equal(map.pins.length, 2);
+  assert.deepEqual([...map.pins[0].indices], [0, 1]);
+  assert.equal(map.rows[1].location, "参考地铁站 · 甲站");
+  assert.equal(map.rows[2].location, "项目位置已核实");
+  assert.equal(map.rows[3].location, "位置待核实");
 });

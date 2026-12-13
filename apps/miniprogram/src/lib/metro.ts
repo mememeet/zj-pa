@@ -4,6 +4,7 @@ export interface Point {
   latitude: number;
 }
 export interface MetroItem {
+  ord?: number;
   title: string;
   city: string;
   station: string;
@@ -43,11 +44,17 @@ function viewport(points: Point[]) {
     scale: Math.max(4, Math.min(15, Math.floor(Math.log2(360 / (256 * span))))),
   };
 }
-export function routeView(items: MetroItem[], plan: Plan, selected?: number) {
+export function routeView(items: MetroItem[], plan: Plan, selected?: number, overview = false) {
   const rows = plan.rows
     .map((row) => ({
       ...row,
       title: items[row.index].title,
+      ord: items[row.index].ord || row.index + 1,
+      location: items[row.index].marker
+        ? "项目位置已核实"
+        : row.start
+          ? "参考地铁站 · " + row.start.name
+          : "位置待核实",
       label:
         row.stops === 0
           ? "同站"
@@ -71,15 +78,24 @@ export function routeView(items: MetroItem[], plan: Plan, selected?: number) {
     to: leg.points[leg.points.length - 1].name,
   }));
   const pins: (Point & {
+    indices: number[];
+    width?: number;
+    height?: number;
+    zIndex?: number;
     id: number;
     title: string;
     callout: { content: string; display: string; padding: number; borderRadius: number };
   })[] = [];
-  const add = (p: Point, label: string, always = true) => {
-    if (pins.some((x) => x.latitude === p.latitude && x.longitude === p.longitude)) return;
+  const add = (p: Point, label: string, always = true, index?: number) => {
+    const existing = pins.find((x) => x.latitude === p.latitude && x.longitude === p.longitude);
+    if (existing) {
+      if (index !== undefined) existing.indices.push(index);
+      return;
+    }
     pins.push({
       ...p,
       id: pins.length + 1,
+      indices: index === undefined ? [] : [index],
       title: label,
       callout: {
         content: label,
@@ -95,8 +111,25 @@ export function routeView(items: MetroItem[], plan: Plan, selected?: number) {
   } else if (!plan.end) {
     for (const row of rows) {
       const item = items[row.index];
-      if (item.marker) add({ ...item.marker, name: item.title }, item.title, items.length === 1);
-      else if (row.start) add(row.start, `地铁 · ${row.start.name}`, items.length === 1);
+      if (item.marker)
+        add({ ...item.marker, name: item.title }, item.title, items.length === 1, row.index);
+      else if (row.start) add(row.start, `地铁 · ${row.start.name}`, items.length === 1, row.index);
+    }
+  }
+  // Show one label at a time so adjacent stations do not cover each other.
+  const focus =
+    selected !== undefined && pins.some((pin) => pin.indices.includes(selected))
+      ? selected
+      : (pins[0]?.indices[0] ?? -1);
+  if (overview) {
+    for (const pin of pins) {
+      const numbers = pin.indices.map((i) => items[i].ord || i + 1).join("、");
+      pin.callout.content = numbers + " · " + pin.title;
+      const active = pin.indices.includes(focus);
+      pin.width = active ? 22 : 15;
+      pin.height = active ? 27 : 19;
+      pin.zIndex = active ? 2 : 1;
+      pin.callout.display = active ? "ALWAYS" : "BYCLICK";
     }
   }
   const lines = (current?.legs || []).map((leg, i) => ({
@@ -106,5 +139,12 @@ export function routeView(items: MetroItem[], plan: Plan, selected?: number) {
     dottedLine: true,
   }));
   const points = lines.length ? lines.flatMap((l) => l.points) : pins;
-  return { rows, selected: current?.index ?? -1, legs, pins, lines, center: viewport(points) };
+  return {
+    rows,
+    selected: overview ? focus : (current?.index ?? -1),
+    legs,
+    pins,
+    lines,
+    center: viewport(points),
+  };
 }

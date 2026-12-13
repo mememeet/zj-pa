@@ -15,21 +15,24 @@
  <view wx:if="{{item.properties[0].photos.length}}" class="photo-strip photos-{{item.properties[0].photos.length}}">
   <view wx:for="{{item.properties[0].photos}}" wx:key="url" wx:for-item="pic" wx:for-index="p" class="photo-tile">
    <image src="{{pic.url}}" mode="aspectFill" data-url="{{pic.url}}" data-id="{{item.id}}" data-key="{{item.properties[0].key}}" bindtap="previewPhoto" binderror="hideCover"/>
-   <text wx:if="{{p===0}}">{{item.properties[0].imageLabel}}</text>
-   <button wx:if="{{p===2 && item.properties[0].count>3}}" data-kind="listing" data-id="{{item.properties[0].key}}" bindtap="open">+{{item.properties[0].count-2}}</button>
+   <text wx:if="{{p===0 || p===1 || item.properties[0].count<=3}}">{{pic.caption}}</text>
+   <button wx:if="{{p===2 && item.properties[0].count>3}}" data-kind="album" data-id="{{item.properties[0].key}}" bindtap="open">全部 {{item.properties[0].count}} 张</button>
   </view>
  </view>
+ <button wx:if="{{item.properties[0].count>item.properties[0].photos.length && item.properties[0].photos.length<3}}" class="more-photos" data-kind="album" data-id="{{item.properties[0].key}}" bindtap="open">查看项目相册 · {{item.properties[0].count}} 张</button>
  <button wx:for="{{item.properties}}" wx:for-item="house" wx:for-index="houseIndex" wx:key="key" class="result" bindtap="open" data-kind="listing" data-id="{{house.key}}" disabled="{{busy}}" hover-class="sm-row-pressed">
-  <view wx:if="{{house.image && (houseIndex>0 || !house.photos.length)}}" class="thumb"><image mode="aspectFill" src="{{house.image}}" data-key="{{house.key}}" data-url="{{house.image}}" binderror="hideCover"/><text>{{house.imageLabel}}</text></view>
+  <view wx:if="{{house.image && (houseIndex>0 || !house.photos.length)}}" class="thumb" data-id="{{item.id}}" data-url="{{house.image}}" data-key="{{house.key}}" catchtap="previewPhoto" role="button" aria-label="预览{{house.title}}图片"><image mode="aspectFill" src="{{house.image}}" data-key="{{house.key}}" data-url="{{house.image}}" binderror="hideCover"/><text>{{house.imageLabel}}</text></view>
   <view class="grow">
    <view class="result-meta">{{house.ord}} · {{house.kind}}{{house.tier?' · '+house.tier:house.pending && house.rooms!=='户型待核实'?' · 待核实':''}}</view>
    <view class="result-name">{{house.title}}</view>
    <view class="result-cost">{{house.price}}<text>{{house.area}} · {{house.rooms}}</text></view>
    <view class="unit-match" wx:if="{{house.match}}">{{house.match}}</view>
+   <view class="unit-match" wx:if="{{house.basis && !house.note}}">{{house.basis}}</view>
    <view class="unit-match" wx:if="{{house.note}}">{{house.note}}</view>
    <view class="result-location">{{house.address}}{{house.station?' · '+house.station:''}}</view>
   </view><sm-icon name="chevron-right" tone="muted" size="15"/>
  </button>
+ <button wx:if="{{item.hasMap}}" class="map-link" data-kind="propertyMap" data-id="chat" bindtap="open" disabled="{{busy}}" hover-class="sm-row-pressed"><sm-icon name="compass" size="17" tone="deep"/><text>地图看房</text><sm-icon name="chevron-right" size="14" tone="muted"/></button>
  <view class="result-actions">
   <button data-kind="properties" data-id="chat" bindtap="open">全部结果</button>
   <button wx:if="{{item.properties.length>1}}" data-kind="compare" data-id="chat" bindtap="open">对比这{{item.properties.length}}项</button>

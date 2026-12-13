@@ -114,8 +114,10 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.rows.push({
         key: `property-${item.key}`,
         kind: "property",
+        propertyKey: item.key,
         label: item.title || item.name || "房源详情",
-        caption: [view.kind, view.caption, view.station, view.note].filter(Boolean).join(" · "),
+        caption: [view.kind, view.caption, view.station].filter(Boolean).join(" · "),
+        value: view.note || view.basis,
         price: view.price,
         image: item.cover_url,
         actionKey: open,
@@ -142,9 +144,11 @@ export function renderBuyer(panel: Details, t: Thread) {
       );
     if (panel.listings.length) panel.heading("已审核挂牌");
     for (const listing of panel.listings) {
-      const { tier, note } = describeFit(listing.fit);
+      const { tier, note, basis } = describeFit(listing.fit);
       panel.link(
-        [listing.title, listing.price_wan + " 万元", tier, note].filter(Boolean).join(" · "),
+        [listing.title, listing.price_wan + " 万元", tier, note || basis]
+          .filter(Boolean)
+          .join(" · "),
         "listing",
         `published:${listing.id}`,
       );
@@ -157,8 +161,8 @@ export function renderBuyer(panel: Details, t: Thread) {
       : null;
     if (published) {
       panel.title = published.title;
-      const { tier, note } = describeFit(published.fit);
-      if (tier) panel.text([tier, note].filter(Boolean).join(" · "));
+      const { tier, note, basis } = describeFit(published.fit);
+      if (tier) panel.text([tier, basis, note].filter(Boolean).join(" · "));
       panel.text([published.city, published.area, published.rooms].filter(Boolean).join(" · "));
       panel.row("price", String(published.price_wan), "万元");
       panel.text(published.facts);
@@ -192,12 +196,18 @@ export function renderBuyer(panel: Details, t: Thread) {
         ...panel.similar,
         ...(t.propertyCards?.items || []),
       ].find((x) => x.key === panel.id);
-      const { tier, note } = describeFit(previous?.fit);
-      if (tier) panel.text([tier, note].filter(Boolean).join(" · "));
+      const { tier, note, basis } = describeFit(previous?.fit);
       const info = propertyView(item as CatalogItem);
       panel.text([info.kind, item.city, info.address].filter(Boolean).join(" · "));
       panel.row("price", info.price);
       panel.text(`${info.area} · ${info.rooms}`);
+      if (tier && (basis || note) && !item.availability && !item.guide?.facts.供应)
+        panel.rows.push({
+          key: "reasons",
+          kind: "summary",
+          label: tier,
+          value: [basis, note].filter(Boolean).join("。"),
+        });
       panel.rows.push({
         kind: info.marker ? "map" : "transit",
         key: "location",

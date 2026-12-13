@@ -1,11 +1,14 @@
 <view wx:if="{{items.length}}" class="metro">
-<button class="metro-head" bindtap="toggle" aria-expanded="{{expanded}}">
+<button wx:if="{{!overview}}" class="metro-head" bindtap="toggle" aria-expanded="{{expanded}}">
  <sm-icon name="compass" tone="deep" size="19"/><text class="grow">{{end?'地铁到'+end:'地铁路线与地图'}}</text>
  <text class="sm-muted">{{expanded?'收起':'展开'}}</text>
 </button>
 <view wx:if="{{expanded}}" class="metro-body">
+ <block wx:if="{{!overview}}">
  <view wx:if="{{items.length===1}}" class="query"><text>从</text><input class="sm-input grow" value="{{origin}}" placeholder="{{items[0].station||'请填起点地铁站'}}" aria-label="起点地铁站" bindinput="input" bindconfirm="submit" data-key="origin" maxlength="40"/></view>
  <view class="query"><text wx:if="{{items.length===1}}">到</text><input class="sm-input grow" value="{{query}}" placeholder="目的地铁站" aria-label="目的地铁站" confirm-type="search" data-key="query" bindinput="input" bindconfirm="submit" maxlength="40"/><button class="sm-button sm-outline" disabled="{{loading}}" bindtap="submit">{{loading?'查询中':'查路线'}}</button></view>
+ </block>
+ <view wx:elif="{{loading}}" class="sm-caption">正在加载位置…</view>
  <view wx:if="{{error}}" class="sm-field-error" role="alert">{{error}}</view>
  <view wx:if="{{end && rows.length>1}}" class="routes">
   <button wx:for="{{rows}}" wx:key="index" class="route {{selected===item.index?'chosen':''}}" data-index="{{item.index}}" bindtap="choose" disabled="{{!item.legs}}" aria-pressed="{{selected===item.index}}">
@@ -13,12 +16,21 @@
   </button>
  </view>
  <view wx:if="{{end && rows.length===1}}" class="single">{{rows[0].start?rows[0].start.name+' → '+end+' · ':''}}{{rows[0].label}}</view>
- <map wx:if="{{pins.length}}" class="map" latitude="{{center.latitude}}" longitude="{{center.longitude}}" markers="{{pins}}" polyline="{{lines}}" scale="{{center.scale}}" show-location="{{false}}" bindmarkertap="locate" bindcallouttap="locate" aria-label="{{end?'站间路线示意':'房源或参考地铁站位置'}}"/>
- <view wx:elif="{{!dirty && !loading && !error}}" class="sm-muted">{{items.length===1?'请补充起点站名。':'暂无可核实的站点，可在房源详情中补充起点。'}}</view>
+ <map wx:if="{{pins.length}}" class="map {{overview?'overview-map':''}}" latitude="{{center.latitude}}" longitude="{{center.longitude}}" markers="{{pins}}" polyline="{{lines}}" scale="{{center.scale}}" show-location="{{false}}" bindmarkertap="locate" bindcallouttap="locate" aria-label="{{end?'站间路线示意':'房源或参考地铁站位置'}}"/>
+ <view wx:elif="{{!dirty && !loading && !error}}" class="sm-muted">{{overview?'暂无已核实的位置，可查看房源详情。':items.length===1?'请补充起点站名。':'暂无可核实的站点，可在房源详情中补充起点。'}}</view>
+ <block wx:if="{{overview}}">
+  <view wx:for="{{rows}}" wx:key="index" class="map-house {{item.index===selected?'chosen':''}}">
+   <button class="map-number" data-index="{{item.index}}" bindtap="choose" aria-label="定位第{{item.ord}}项" aria-pressed="{{item.index===selected}}" disabled="{{!item.start && !items[item.index].marker}}"><text>{{item.ord}}</text></button>
+   <button class="map-summary grow" data-index="{{item.index}}" bindtap="openDetail">
+    <view class="grow"><view class="house-name">{{item.title}}</view><view>{{items[item.index].price}}{{items[item.index].tier?' · '+items[item.index].tier:''}}</view>
+    <view class="sm-caption">{{item.location}}</view></view><sm-icon name="chevron-right" size="15" tone="muted"/>
+   </button>
+  </view>
+ </block>
  <view wx:if="{{end}}" class="legs">
   <view class="leg" wx:for="{{legs}}" wx:key="index"><text class="line">{{item.line}}</text><text class="grow">{{item.from}} → {{item.to}}</text><text class="sm-muted">{{item.stops}} 站</text></view>
  </view>
- <button wx:if="{{pins.length}}" class="native" bindtap="openMap">在地图中查看{{end && pins.length>1?'目的站':'位置'}}<sm-icon name="external-link" tone="deep" size="15"/></button>
+ <button wx:if="{{pins.length}}" class="native" bindtap="openMap">在地图中查看{{overview?'第'+rows[selected].ord+'项位置':end && pins.length>1?'目的站':'位置'}}<sm-icon name="external-link" tone="deep" size="15"/></button>
  <view wx:if="{{source && pins.length}}" class="sm-caption">{{end?'仅比较站间换乘与站数，不含到站接驳。虚线为示意，运营以现场为准。':'标有「地铁」的是参考站点，项目位置仅展示已核实坐标。'}}</view>
  <button wx:if="{{source && pins.length}}" class="credits sm-caption" bindtap="exportLines"><text>{{source}}</text><text>导出线路数据</text></button>
 </view>

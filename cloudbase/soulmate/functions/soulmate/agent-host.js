@@ -1,4 +1,4 @@
-const { parseTurn, previousFields, splitListings } = require("./buyer-search");
+const { parseTurn, previousFields, splitListings, explainMatches } = require("./buyer-search");
 const { metroEvidence } = require("./metro");
 const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
@@ -353,7 +353,10 @@ function createAgentHost({
           target_area_sqm,
           target_price_wan,
         } = action.input;
-        const publishedGroups = splitListings(listings.result);
+        const publishedGroups = explainMatches(
+          splitListings(listings.result),
+          published.input._match,
+        );
         if (listings.result.list?.length) search.hasPublished = true;
         const compactListing = ({ id, title, area, rooms, price_wan, fit }) => ({
           id,
@@ -379,7 +382,7 @@ function createAgentHost({
           },
           rankingOnly: { target_area_sqm, target_price_wan },
           query: action.input.query,
-          reference: referenceSummary(catalog.result),
+          reference: referenceSummary(explainMatches(catalog.result, action.input)),
           authorizedListings: publishedGroups.list.map(compactListing),
           pendingListings: publishedGroups.pending.map(compactListing),
           similarListings: publishedGroups.similar.map(compactListing),

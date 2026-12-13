@@ -47,10 +47,10 @@
 
 .detail-layout{display:flex;flex-direction:column;height:100%;min-height:0;}
 .detail-scroll{height:0;min-height:0;flex:1;}
-.compare-bar{display:flex;align-items:center;flex:none;gap:14px;padding:6px 22px 10px;border-bottom:1px solid var(--sm-line);font-size:14px;font-weight:550;}
+.compare-bar{display:flex;align-items:center;flex:none;gap:6px;padding:6px 16px 10px;border-bottom:1px solid var(--sm-line);font-size:14px;font-weight:550;}
 .compare-bar .sm-button{min-height:44px;}
 .compare-bar .sm-button-primary{min-width:100px;}
-.compare-bar .sm-text-button{color:var(--sm-muted);min-width:44px;}
+.compare-bar .sm-text-button{color:var(--sm-deep);min-width:44px;padding:0 4px;}
 .property-selection{min-height:44px;padding:0 14px 4px;}
 .record-actions{align-items:center;gap:4px 14px;}
 .record-actions .sm-small{padding:0 6px;min-height:44px;min-width:44px;}
@@ -62,6 +62,7 @@
 .search{margin:14px 0;gap:12px;}
 .compare{max-height:58vh;margin-top:6px;}
 .compare-table{table-layout:fixed;border-spacing:0;}
+.compare-row:first-child .compare-cell.compare-label:not(:first-child){vertical-align:top;}
 .compare-row:first-child .compare-cell{position:sticky;top:0;z-index:2;background:var(--sm-paper);}
 .compare-row:first-child .compare-cell:first-child{z-index:3;}
 .compare-cell,.compare-cell:first-child{vertical-align:middle;line-height:1.5;text-align:center;overflow-wrap:anywhere;padding:12px 7px;}
@@ -69,3 +70,12 @@
 .compare-cell:not(:first-child){min-width:max(110px,calc((100vw - 124px)/2));}
 .compare-project{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;min-height:44px;}
 .compare-project image{height:54px;}
+
+.fit-note{margin-top:5px;color:var(--sm-deep);font-size:13px;line-height:1.55;font-weight:500;}
+.album-head{width:100%;display:flex;align-items:center;text-align:left;gap:5px;color:var(--sm-deep);font-weight:550;font-size:13px;min-height:44px;}
+.album-head .grow{flex:1;color:var(--sm-ink);}
+.album-grid.album-preview{grid-template-columns:1.7fr 1fr;grid-template-rows:77px 77px;gap:5px;}
+.album-preview .album-tile{position:relative;overflow:hidden;border-radius:8px;}
+.album-preview .album-tile:first-child{grid-row:span 2;}
+.album-preview .album-photo{height:100%;width:100%;margin:0;}
+.album-preview .sm-caption{position:absolute;left:4px;bottom:4px;background:rgba(17,19,31,.64);color:white;padding:2px 5px;border-radius:5px;font-size:11px;line-height:16px;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

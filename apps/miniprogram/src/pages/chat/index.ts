@@ -202,6 +202,8 @@ Page({
       anchor: `message-${m.id}`,
       focus: replies.get(m.id) || null,
       metro: m.kind === "assistant" && m.id === metroReply?.id ? deck?.metroTarget : "",
+      hasMap:
+        m.id === presentation?.anchor && presentation.items.some((x) => x.marker || x.station),
       properties: m.id === presentation?.anchor ? presentation.items : [],
       assets: m.kind === "user" ? thread.assets.filter((a) => m.parts.includes(a.id)) : [],
     }));
@@ -657,15 +659,27 @@ Page({
     }
   },
   previewPhoto(e: WechatMiniprogram.BaseEvent) {
-    const { id, url } = e.currentTarget.dataset;
+    const { id, url, key } = e.currentTarget.dataset;
     type Photo = { url: string; original?: string };
     const message = this.data.messages.find((m: { id: string }) => m.id === id) as
-      | { focus?: { photos: Photo[] }; properties: { photos: Photo[] }[] }
+      | { focus?: { key: string; photos: Photo[] }; properties: { key: string; photos: Photo[] }[] }
       | undefined;
-    const photos = message?.focus?.photos || message?.properties[0]?.photos || [];
+    const cards = message?.properties || [];
+    const chosen = key ? cards.find((x) => x.key === key) : cards[0];
+    const photos =
+      (message?.focus &&
+      (!key || message.focus.key === key) &&
+      message.focus.photos.some((p) => p.url === url)
+        ? message.focus.photos
+        : chosen?.photos) || [];
     const i = photos.findIndex((p) => p.url === url);
     const urls = photos.map((p) => p.original || p.url);
-    if (i >= 0) wx.previewImage({ current: urls[i], urls });
+    if (i >= 0)
+      wx.previewImage({
+        current: urls[i],
+        urls,
+        fail: () => toast(Error("原图暂时无法打开，请稍后再试。")),
+      });
   },
   hideCover(e: WechatMiniprogram.BaseEvent) {
     const { key, url } = e.currentTarget.dataset;
@@ -680,11 +694,14 @@ Page({
       );
     const messages = this.data.messages.map(
       (m: {
-        focus?: { photos: Photos };
+        focus?: { key: string; photos: Photos };
         properties: { key: string; image?: string; photos?: Photos }[];
       }) => ({
         ...m,
-        focus: m.focus ? { ...m.focus, photos: without(m.focus.photos) } : null,
+        focus:
+          m.focus && m.focus.key === key
+            ? { ...m.focus, photos: without(m.focus.photos) }
+            : m.focus || null,
         properties: m.properties.map((x) => {
           if (x.key !== key) return x;
           const photos = without(x.photos);
