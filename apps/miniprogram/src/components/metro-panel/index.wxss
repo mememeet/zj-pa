@@ -13,3 +13,5 @@
 .line{color:var(--sm-deep);padding:3px 7px;background:var(--sm-mist);border-radius:6px;}
 .sm-caption{line-height:1.65;}
 .native{min-height:44px;font-size:13px;display:flex;align-items:center;gap:6px;color:var(--sm-deep);justify-content:center;width:100%;}
+.credits{width:100%;display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:10px;text-align:left;}
+.credits>text:last-child{color:var(--sm-deep);flex:none;}

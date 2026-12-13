@@ -134,7 +134,10 @@ let cached;
 function localMetro() {
   if (cached === undefined) {
     const file = join(__dirname, "metro.json");
-    cached = existsSync(file) ? createMetro(JSON.parse(readFileSync(file, "utf8"))) : null;
+    if (!existsSync(file)) return null;
+    const snapshot = JSON.parse(readFileSync(file, "utf8"));
+    if (snapshot.license !== "https://opendatacommons.org/licenses/odbl/1-0/") return null;
+    cached = { ...createMetro(snapshot), snapshot };
   }
   return cached;
 }

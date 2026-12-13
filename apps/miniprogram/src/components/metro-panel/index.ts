@@ -126,6 +126,21 @@ Component({
           ),
         );
     },
+    async exportLines() {
+      try {
+        const snapshot = await call<unknown>("metroRoutes", {
+          assistantId: this.properties.assistantId,
+          exportData: true,
+        });
+        const fileName = "Shanghai-Metro-ODbL.json";
+        const filePath = wx.env.USER_DATA_PATH + "/" + fileName;
+        wx.getFileSystemManager().writeFileSync(filePath, JSON.stringify(snapshot), "utf8");
+        await wx.shareFileMessage({ filePath, fileName });
+      } catch (e) {
+        if (!(e && typeof e === "object" && "errMsg" in e && String(e.errMsg).includes("cancel")))
+          toast(Error("暂时无法导出线路数据。"));
+      }
+    },
     async openMap() {
       const pins = this.data.pins as { id: number; title: string }[];
       if (!pins.length) return;

@@ -19,6 +19,7 @@
   <view class="leg" wx:for="{{legs}}" wx:key="index"><text class="line">{{item.line}}</text><text class="grow">{{item.from}} → {{item.to}}</text><text class="sm-muted">{{item.stops}} 站</text></view>
  </view>
  <button wx:if="{{pins.length}}" class="native" bindtap="openMap">在地图中查看{{end && pins.length>1?'目的站':'位置'}}<sm-icon name="external-link" tone="deep" size="15"/></button>
- <view wx:if="{{source && pins.length}}" class="sm-caption">{{end?'仅比较站间换乘与站数，不含到站接驳。虚线为示意，运营以现场为准。':'标有「地铁」的是参考站点，项目位置仅展示已核实坐标。'}}{{source}}</view>
+ <view wx:if="{{source && pins.length}}" class="sm-caption">{{end?'仅比较站间换乘与站数，不含到站接驳。虚线为示意，运营以现场为准。':'标有「地铁」的是参考站点，项目位置仅展示已核实坐标。'}}</view>
+ <button wx:if="{{source && pins.length}}" class="credits sm-caption" bindtap="exportLines"><text>{{source}}</text><text>导出线路数据</text></button>
 </view>
 </view>

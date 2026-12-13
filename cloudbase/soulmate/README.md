@@ -85,12 +85,14 @@ rtk pnpm checks
 
 ## 上海地铁参考路线
 
-在仓库根目录构建前，将 `METRO_DIAGRAM` 指向已获使用许可的本地高德上海地铁线路图 JSON。原始资料和转换产物均留在仓库外或被忽略的构建目录。
+在仓库根目录构建前，将 `METRO_DIAGRAM` 指向由 OpenStreetMap 上海数据提取的 ODbL 线路 JSON。原始资料和转换产物均留在仓库外或被忽略的构建目录。
 
 ```sh
 rtk proxy node cloudbase/soulmate/scripts/prepare-metro.mjs "$METRO_DIAGRAM"
 rtk proxy node cloudbase/soulmate/scripts/build-function.mjs
 ```
+
+快照包含 city、source、license、copyright、imported、coordinates 和 lines。使用 Geofabrik 上海 PBF 的运营路线关系，按 stop 成员顺序提取，往返路线取一向，分支分开，环线去掉重复终点。只保留本地覆盖的连续车站，跳站快车不作为普通车。站点坐标转换为 GCJ-02，各线路包含 name、loop 和 stations 数组，每站为 [名称, 经度, 纬度]。数据适用 ODbL 1.0，路线面板提供署名和完整快照导出，导出不含用户查询。
 
 HTTP 版本给第二条命令加 `--http`。两种构建共用输出目录，每次构建后检查 `cloudbase/soulmate/.build/function/build-info.json` 内的 `metro.json` 记录。更新快照需重新导入和构建。缺少 `.build/metro.json` 时不会沿用旧包里的线路，聊天不给出路线排序，详情仍可展示已核实的项目坐标。
 

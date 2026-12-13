@@ -411,6 +411,11 @@ function createService({
     if (op === "metroRoutes") {
       const state = await call("state", { assistantId: id(arg.assistantId) });
       requireValue(state.assistant.role === "buyer", "请在买房助理中查看路线。");
+      if (arg.exportData === true) {
+        const data = localMetro()?.snapshot;
+        requireValue(data, "暂无地铁线路资料。");
+        return data;
+      }
       requireValue(
         Array.isArray(arg.stations) && arg.stations.length >= 1 && arg.stations.length <= 4,
         "请选择一至四项。",
