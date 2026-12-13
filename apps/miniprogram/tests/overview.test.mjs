@@ -156,7 +156,7 @@ test("a home result received in the background is deferred instead of navigating
   assert.equal(instance.data.text, "找房");
 });
 test("a failed route restores the draft while retaining a stable outbox receipt", async () => {
-  const { instance, wx, storage } = await load("pages/home/index.ts", async (data) =>
+  const { instance, wx, storage, calls } = await load("pages/home/index.ts", async (data) =>
     data.op === "overviewSend"
       ? {
           kind: "route",
@@ -175,6 +175,11 @@ test("a failed route restores the draft while retaining a stable outbox receipt"
   await instance.submit();
   assert.equal(instance.data.text, "帮我找房");
   assert.equal(storage.get("soulmate:handoff:bot").requestId, "forward");
+  wx.navigateTo = async () => {};
+  await instance.submit();
+  const sent = calls.filter((c) => c.op === "overviewSend");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].input.entry, "home");
 });
 test("handoff retry sends the original text with one stable request id and clears only on receipt", async () => {
   let fail = true;

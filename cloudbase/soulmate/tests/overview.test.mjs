@@ -56,6 +56,55 @@ test("overview names, routing receipts, owner boundaries and scoped grants", asy
       assert.equal((await openMini()).name, "小知");
       assert.equal((await dispatch("overviewState")).name, "小知");
     });
+    await t.test(
+      "home starts an independent task even if the model picked a similar assistant",
+      async () => {
+        const home = (text, req) =>
+          dispatch("overviewSend", { entry: "home", text }, req, "independent");
+        await dispatch("overviewName", { name: "小安" }, randomUUID(), "independent");
+        const old = await home("上海宝山找三房");
+        const before = await rpc("independent", "state", { assistantId: old.assistantId });
+        chosen = plan({ assistantIds: [old.assistantId] });
+        const id = randomUUID();
+        const fresh = await home("上海宝山看三房", id);
+        assert.notEqual(fresh.assistantId, old.assistantId);
+        assert.equal(fresh.created, true);
+        assert.deepEqual(await home("上海宝山看三房", id), fresh);
+        assert.deepEqual(
+          (await rpc("independent", "state", { assistantId: old.assistantId })).messages,
+          before.messages,
+        );
+        assert.equal((await home("继续上次的找房，看看三房")).assistantId, old.assistantId);
+        chosen = plan({ assistantIds: [old.assistantId, fresh.assistantId] });
+        assert.equal((await home("上次找房进展如何")).kind, "chat");
+        chosen = plan({ assistantIds: [fresh.assistantId] });
+        assert.equal(
+          (await dispatch("overviewSend", { text: "预算六百万那次" }, randomUUID(), "independent"))
+            .assistantId,
+          fresh.assistantId,
+        );
+        chosen = plan({ assistantIds: [old.assistantId, fresh.assistantId] });
+        assert.equal((await home("宝山附近，100平，预算五百万")).created, true);
+        for (const [role, text] of [
+          ["seller", "上海卖房"],
+          ["broker", "我是经纪人，想入驻"],
+        ]) {
+          chosen = plan({ role });
+          const previous = await home(text);
+          chosen = plan({ role, assistantIds: [previous.assistantId] });
+          const next = await home(text);
+          assert.equal(next.created, true);
+          assert.notEqual(next.assistantId, previous.assistantId);
+          assert.equal(
+            (await rpc("independent", "state", { assistantId: next.assistantId })).assistant.role,
+            role,
+          );
+        }
+        chosen = plan({ assistantIds: [fresh.assistantId], historyOnly: true });
+        assert.equal((await home("打开上次的聊天")).text, "");
+        chosen = plan();
+      },
+    );
     let first;
     await t.test("new route creates one assistant and no duplicate domain message", async () => {
       const req = randomUUID();
@@ -257,6 +306,16 @@ test("routing validates model structure, filters city and preserves clarificatio
     { id: randomUUID(), role: "seller", city: "杭州" },
   ];
   const context = { assistants };
+  assistants[0].name = "宝山找三房";
+  assert.deepEqual(decisionFor(plan(), context, "打开宝山找三房"), {
+    kind: "route",
+    assistantId: assistants[0].id,
+    historyOnly: true,
+  });
+  assert.equal(
+    decisionFor(plan({ assistantIds: [assistants[0].id] }), context, "宝山找三房").create,
+    true,
+  );
   assert.throws(() => planFor("not JSON", context));
   assert.throws(() => planFor(JSON.stringify(plan({ role: "admin" })), context));
   assert.equal(decisionFor(plan({ city: "杭州" }), context).create, true);

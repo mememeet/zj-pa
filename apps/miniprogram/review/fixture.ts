@@ -561,7 +561,7 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
           scopes: ["messages"],
           reply: "查看具体内容前，请确认来源和读取范围。",
         };
-      else if (scenario === "overview-multi")
+      else if (scenario === "overview-multi" && input.entry !== "home")
         outcome = {
           kind: "choice",
           purpose: "route",
@@ -569,8 +569,8 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
           reply: "想接着哪位安家知己聊？",
         };
       else {
-        const created = !first,
-          thread = first
+        const created = !first || (input.entry === "home" && scenario !== "overview-history"),
+          thread = !created
             ? state.threads[first.id]
             : await call<Thread>("createAssistant", { role: "buyer" }, uuid(next++));
         outcome = {

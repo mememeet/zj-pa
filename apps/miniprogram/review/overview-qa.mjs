@@ -118,21 +118,14 @@ try {
     const ledger = await evaluate(() => wx.getStorageSync("soulmate:review:ledger"));
     assert.equal(ledger.filter((e) => e.op === "send").length, 0);
   });
-  await check("多候选只做简短选择后进入对应完整聊天", async () => {
+  await check("已有多个买房知己时首页新任务直接新建并转交一次", async () => {
     await scene("overview-multi");
     await send("帮我找一下房子");
-    assert.equal(await evaluate(() => getCurrentPages().at(-1).data.choice.choices.length), 2);
-    await capture("choice");
-    await evaluate(() =>
-      getCurrentPages()
-        .at(-1)
-        .choose({ currentTarget: { dataset: { id: "10000000-0000-4000-8000-000000000004" } } }),
-    );
     await chatReady();
-    assert.equal(
-      await evaluate(() => getCurrentPages().at(-1).data.id),
-      "10000000-0000-4000-8000-000000000004",
-    );
+    const ledger = await evaluate(() => wx.getStorageSync("soulmate:review:ledger"));
+    assert.equal(ledger.filter((e) => e.op === "createAssistant").length, 1);
+    assert.equal(ledger.filter((e) => e.op === "send").length, 1);
+    await capture("independent-chat");
   });
   await check("未开通领域保留首页与想法，失败也可原地重试", async () => {
     await scene("overview-food");

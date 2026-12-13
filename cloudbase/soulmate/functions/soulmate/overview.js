@@ -33,7 +33,47 @@ function planFor(raw, context) {
   requireValue(typeof plan.reply === "string" && plan.reply.length <= 1000);
   return plan;
 }
-function decisionFor(plan, context) {
+const clarifyTask = "你指的是哪件事？说一下之前的项目名、区域或预算就行。";
+function homeRoute(plan, all, text, clarifying) {
+  const { role, city } = plan;
+  const compatible = all.filter(
+    (a) => (!role || a.role === role) && (!city || !a.city || a.city === city),
+  );
+  const named = compatible.filter((a) => a.name && text.includes(a.name));
+  const continuing =
+    (clarifying && !/找房条件|新任务|另一个|重新找/.test(text)) ||
+    (named.length && /打开|进入|回到|切到/.test(text)) ||
+    /上次|之前的|之前我|原来那|接着|继续|刚才|那[套个几份批]|我挂的|我委托的|打开.*(?:聊天|知己|对话)|我的.*(?:进度|进展|带看|委托|挂牌)/u.test(
+      text,
+    );
+  const separate =
+    /另(?:外一|开|建)|重新开始|之前.*(?:都不要|不算)|不接续|新建|不要继续|不接着|(?:帮|替|给)(?:我)?(?:朋友|同事|家人)/u.test(
+      text,
+    );
+  if (!plan.forceNew && !separate && continuing) {
+    const matches = named.length
+      ? named
+      : compatible.filter((a) => plan.assistantIds.includes(a.id));
+    const navigation =
+      /^(?:请)?(?:继续|接着|打开)(?:上次|之前)(?:的)?(?:对话|聊天)[。！]?$/u.test(text) ||
+      (named.length === 1 &&
+        /^(?:请)?(?:打开|进入|回到|切到)(?:对话|聊天)?[。！]?$/.test(
+          text.replace(named[0].name, "").trim(),
+        ));
+    const candidates =
+      navigation && !named.length && !plan.assistantIds.length ? compatible : matches;
+    if (candidates.length === 1)
+      return {
+        kind: "route",
+        assistantId: candidates[0].id,
+        historyOnly: navigation || plan.historyOnly,
+      };
+    return { kind: "chat", reply: clarifyTask };
+  }
+  if (!role) return { kind: "chat", reply: "这次想买房、卖房，还是处理经纪服务？" };
+  return { kind: "route", create: true, role, city, historyOnly: false };
+}
+function decisionFor(plan, context, homeText) {
   const domain = domains.find((d) => d.id === plan.domain);
   if (domain && !domain.available)
     return { kind: "notice", reply: `${domain.short}领域暂未开通。` };
@@ -69,6 +109,8 @@ function decisionFor(plan, context) {
       : { kind: "notice", reply: "还没有可查看的领域知己。" };
   }
   requireValue(plan.domain === "anjia");
+  if (homeText)
+    return homeRoute(plan, all, homeText, context.history?.at(-1)?.body === clarifyTask);
   if (!plan.role && !plan.historyOnly && !found.length)
     return { kind: "chat", reply: "这次想买房、卖房，还是处理经纪服务？" };
   found = found.filter(
@@ -122,12 +164,23 @@ function createOverview({ rpc, complete, defaultConnection, box, ensureDefaultCo
     try {
       raw = await complete(config.settings, box.open(config.encryptedSecret), [
         { role: "system", content: overviewInstructions },
-        { role: "user", content: JSON.stringify({ context, text: arg.text }) },
+        {
+          role: "user",
+          content: JSON.stringify({ context, text: arg.text, home: arg.entry === "home" }),
+        },
       ]);
     } catch (error) {
       throw new PublicError(error.message);
     }
-    const decision = decisionFor(planFor(raw, context), context);
+    const decision = decisionFor(
+      planFor(raw, context),
+      context,
+      arg.entry === "home" ||
+        (context.history?.at(-1)?.kind === "assistant" &&
+          context.history.at(-1).body === clarifyTask)
+        ? arg.text.trim()
+        : undefined,
+    );
     const result = await rpc(
       owner,
       "overviewApply",

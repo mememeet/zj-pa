@@ -19,8 +19,8 @@ export function incomingOverview(result?: OverviewResult) {
   incoming = undefined;
   return value;
 }
-export async function askOverview(text: string) {
-  const result = await call<OverviewResult>("overviewSend", { text });
+export async function askOverview(text: string, entry?: "home") {
+  const result = await call<OverviewResult>("overviewSend", { text, entry });
   if (cached && !cached.messages.some((m) => m.payload.turnId === result.turnId)) {
     cached.messages.push(
       { id: `${result.turnId}-user`, kind: "user", body: text, payload: {} as OverviewResult },

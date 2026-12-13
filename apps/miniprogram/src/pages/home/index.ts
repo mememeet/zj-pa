@@ -100,6 +100,7 @@ Page({
         : "";
       if (draftKey !== this._draftKey) {
         this._draftKey = draftKey;
+        this._retryRoute = null;
         this.setData({ text: draftKey ? wx.getStorageSync(draftKey) || "" : "" });
       }
       this.setData({
@@ -149,7 +150,8 @@ Page({
     if (!text || this.data.busy || !this.data.name) return;
     this.setData({ busy: true, mood: "thinking", status: "正在理解你的想法…", error: "" });
     try {
-      const result = await askOverview(text);
+      const result =
+        this._retryRoute?.text === text ? this._retryRoute.result : await askOverview(text, "home");
       if (!this._alive) return;
       await this.present(result, text);
     } catch (e) {
@@ -172,7 +174,9 @@ Page({
     }
     if (result.kind === "route") {
       this.setData({ mood: "transfer", status: "正在接上你的知己" });
+      this._retryRoute = { text, result };
       await routeOverview(result);
+      this._retryRoute = null;
       if (this._alive) this.setData({ status: "" });
     } else if (result.kind === "notice") {
       this.setData({ status: "" });
@@ -356,6 +360,7 @@ Page({
     reset();
     clearOverview();
     this._deferredResult = null;
+    this._retryRoute = null;
     wx.removeStorageSync("soulmate:entered");
     this.setData({
       entered: false,
