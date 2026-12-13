@@ -17,7 +17,6 @@ Page({
     noticeLeaving: false,
     appearance: "system",
     shellStyle: "",
-    assistants: [],
     entered: false,
     loading: true,
     error: "",
@@ -90,10 +89,10 @@ Page({
   async refresh() {
     this.setData({ loading: true, error: "" });
     const cached = boot();
-    if (cached) this.setData({ assistants: cached.assistants, name: cached.overview?.name || "" });
+    if (cached) this.setData({ name: cached.overview?.name || "" });
     try {
-      const state = await bootstrap(),
-        overview = await overviewState();
+      await bootstrap();
+      const overview = await overviewState();
       if (!this._alive) return;
       wx.setStorageSync("soulmate:entered", true);
       const draftKey = overview.draftScope
@@ -105,7 +104,6 @@ Page({
       }
       this.setData({
         entered: true,
-        assistants: state.assistants,
         name: overview.name,
         nameRequired: !overview.name,
         appearance: appearance(),
@@ -122,16 +120,17 @@ Page({
   named(e: WechatMiniprogram.CustomEvent<{ name: string }>) {
     this.setData({ name: e.detail.name, nameRequired: false });
   },
-  async enter() {
+  enter() {
     if (this.data.loading || this._dragged || this.data.busy) return;
     if (!this.data.name) {
       this.setData({ nameRequired: true });
       return;
     }
-    if (!this.data.assistants.length) wx.navigateTo({ url: "/pages/create/index" });
-    else if (this.data.assistants.length === 1)
-      wx.navigateTo({ url: `/pages/chat/index?id=${this.data.assistants[0].id}` });
-    else this.setData({ choice: { kind: "choice", choices: this.data.assistants } });
+    const state = boot();
+    if (!state) return;
+    const recent =
+      state.assistants.find((a) => a.id === state.preferences.lastAssistant) ?? state.assistants[0];
+    wx.navigateTo({ url: recent ? `/pages/chat/index?id=${recent.id}` : "/pages/create/index" });
   },
   input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     clearNotice(this);
@@ -360,7 +359,6 @@ Page({
     wx.removeStorageSync("soulmate:entered");
     this.setData({
       entered: false,
-      assistants: [],
       sheet: "",
       name: "",
       nameRequired: false,

@@ -475,8 +475,6 @@ export class Details {
         ["我的素材", "assets"],
         ["外观", "appearance"],
         ["通知", "notifications"],
-        ["连接器", "connections"],
-        ["模型服务", "models"],
       ])
         this.link(label, kind);
       this.button(

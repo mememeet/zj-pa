@@ -157,6 +157,8 @@ Page({
         appearance: appearance(),
       });
       this._savedDraft = thread.assistant.draft;
+      if (boot()?.preferences.lastAssistant !== id)
+        void call("preferences", { lastAssistant: id }).catch(() => undefined);
       await this.receiveHandoff();
     } catch (e) {
       if (this._alive)

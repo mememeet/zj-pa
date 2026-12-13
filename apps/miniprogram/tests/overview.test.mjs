@@ -83,6 +83,38 @@ const thread = (id) => ({
   journeys: { cases: [], brokers: [] },
   runs: [],
 });
+test("Anjia opens the last accessible chat, then the newest, or the role picker when empty", async () => {
+  const state = {
+    assistants: [thread("new").assistant, thread("recent").assistant],
+    preferences: { lastAssistant: "recent" },
+  };
+  const { instance, navigation } = await load("pages/home/index.ts", async ({ op }) =>
+    op === "bootstrap" ? state : { name: "小安" },
+  );
+  for (const url of [
+    "/pages/chat/index?id=recent",
+    "/pages/chat/index?id=new",
+    "/pages/create/index",
+  ]) {
+    await instance.refresh();
+    instance.start();
+    assert.equal(instance.data.choice, null);
+    assert.equal(navigation.pop().url, url);
+    state.assistants.pop();
+  }
+});
+test("opening a chat directly remembers it only after its messages load", async () => {
+  const { instance, calls } = await load("pages/chat/index.ts", async ({ op }) => {
+    if (op === "bootstrap") return { assistants: [], preferences: { lastAssistant: "old" } };
+    if (op === "state") return thread("next");
+    return {};
+  });
+  instance.data.id = "next";
+  await instance.refresh();
+  assert.equal(instance.data.thread.assistant.id, "next");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.find((c) => c.op === "preferences")?.input.lastAssistant, "next");
+});
 test("a failed overview request keeps the original draft and retries the same request identity", async () => {
   let failed = true;
   const { instance, calls, storage, navigation } = await load(
