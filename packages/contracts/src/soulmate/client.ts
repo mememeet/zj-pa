@@ -67,7 +67,17 @@ export interface CatalogPhoto {
   kind?: string;
   note?: string;
 }
+export interface PropertyFit {
+  tier: "match" | "pending" | "similar";
+  reason?: string;
+  missing?: string[];
+  checks?: string[];
+  rooms?: number;
+  area?: number;
+  largest?: number;
+}
 export interface CatalogItem {
+  fit?: PropertyFit;
   availability?: string;
   units?: CatalogUnit[] | null;
   guide?: {
@@ -121,6 +131,7 @@ export interface Demand {
   offers: { id: string; name: string }[];
 }
 export interface Listing {
+  fit?: PropertyFit;
   id: string;
   title: string;
   city: string;
@@ -216,7 +227,13 @@ export function submitHome(home: SellerHome, values: Record<string, string>) {
 }
 export interface Thread {
   propertyHistory?: CatalogItem[];
-  lastSearch?: { messageId: string };
+  lastSearch?: {
+    messageId: string;
+    hasPublished?: boolean;
+    fields?: { city?: string; area?: string; size?: string; rooms?: string; budget?: string };
+    districts?: string[];
+    kind?: string;
+  };
   propertyCards?: {
     metroTarget?: string;
     metroMessageId?: string;

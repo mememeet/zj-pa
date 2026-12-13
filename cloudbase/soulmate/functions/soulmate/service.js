@@ -1,3 +1,4 @@
+const { recommendationRules, splitListings } = require("./buyer-search");
 const { chatRoute, localMetro } = require("./metro");
 const { intakeReply, criteria } = require("./intake");
 const { reviewedHome, homes } = require("./seller-home");
@@ -265,6 +266,7 @@ function createService({
       "请核对事项内容。",
     );
     let filters = {};
+    let rules = {};
     if (action === "listings" || (channel === "catalog" && action !== "catalogDetail")) {
       if (arg.input.searchMessageId) {
         requireValue(
@@ -272,6 +274,16 @@ function createService({
           "搜索条件已更新，请重新查看结果。",
         );
         search = state.lastSearch;
+        if (arg.input.overrideLocation === "1") {
+          const city = string(arg.input.city, 30);
+          const area = string(arg.input.district || "", 30);
+          requireValue(city.length > 0, "请填写城市。");
+          search = {
+            ...search,
+            fields: { ...search.fields, city, area, scope: undefined },
+            districts: [],
+          };
+        }
       }
       if (search) {
         arg.input.city = search.fields.city;
@@ -297,6 +309,8 @@ function createService({
         ...(selected && changes?.id === selected.id ? changes.fields : {}),
       };
       filters = criteria(search?.fields ?? fields);
+      if (action !== "agentProperties" && state.assistant.role === "buyer")
+        rules = recommendationRules(search?.fields ?? fields, search);
       if (filters.room_options) filters.bedrooms = filters.room_options[0];
       if (search) {
         filters._resolved = true;
@@ -309,9 +323,14 @@ function createService({
         businessRoles[state.assistant.role]?.has(action),
         "当前助理身份不能执行此操作。",
       );
+      if (action === "listings" && arg.input.query) rules.query = string(arg.input.query, 100);
       arg.input = normalize(action, arg.input);
       if (action === "listings")
-        arg.input._match = { ...filters, district: arg.input.district || filters.district || "" };
+        arg.input._match = {
+          ...rules,
+          ...filters,
+          district: arg.input.district || filters.district || "",
+        };
       arg.input._fingerprint = fingerprint;
     } else if (channel === "journey") {
       requireValue(read || journeyActions.has(action), "此流程操作当前不可用。");
@@ -378,6 +397,7 @@ function createService({
         };
       }
       arg.input = normalize(action, arg.input);
+      Object.assign(arg.input, rules);
       for (const key of ["_resolved", "room_options", "districts", "min_price_wan"])
         if (filters[key] !== undefined) arg.input[key] = filters[key];
       arg.input._fingerprint = fingerprint;
@@ -629,6 +649,8 @@ function createService({
         op === "bootstrap" ? {} : { assistantId: result.assistant.id },
       );
     }
+    if (op === "businessRead" && arg.action === "listings" && arg.input._match?._tiered)
+      result.result = splitListings(result.result);
     if (op === "businessRead" && arg.channel === "catalog") {
       result.result.notice =
         "新房资料表示项目产品，二手房资料表示来源挂牌；具体价格、信息时效和交易状态需进一步核实。";

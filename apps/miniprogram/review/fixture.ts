@@ -23,7 +23,8 @@ export const fixtureIds = {
 };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const isIntake = (scenario: string) => scenario === "buyer-intake" || scenario === "route";
+const isIntake = (scenario: string) =>
+  scenario === "buyer-intake" || scenario === "route" || scenario.startsWith("tiers");
 export function fixtureState(scenario = "buyer") {
   const intake = isIntake(scenario);
   const assistants: Bootstrap["assistants"] = [
@@ -70,7 +71,10 @@ export function fixtureState(scenario = "buyer") {
     overview: { name: scenario === "overview-first" ? "" : "小知" },
     assistants: ["empty", "overview-new"].includes(scenario) ? [] : assistants,
     preferences: {
-      appearance: scenario === "dark" || scenario === "seller-dark" ? "dark" : "light",
+      appearance:
+        scenario === "dark" || scenario === "seller-dark" || scenario === "tiers-dark"
+          ? "dark"
+          : "light",
       lastAssistant: fixtureIds.buyer,
       notifications: false,
     },
@@ -428,6 +432,20 @@ export function fixtureState(scenario = "buyer") {
     source_as_of: "2026-11-25",
     source: { url: "https://example.com/source" },
   }));
+  if (scenario.startsWith("tiers")) {
+    buyer.messages[6].body =
+      "基础条件匹配1条参考资料。有1条户型待核实。另有1条相近推荐，起价超预算12万。";
+    for (const item of catalog) {
+      item.kind = "new_home_product";
+      item.area_max_sqm = item.area_min_sqm;
+    }
+    catalog[0].fit = { tier: "match" };
+    catalog[1].title = "公园里 · 高层";
+    delete catalog[1].bedrooms;
+    catalog[1].fit = { tier: "pending", missing: ["户型"] };
+    catalog[2].price_min_wan = 495;
+    catalog[2].fit = { tier: "similar", reason: "起价超预算12万" };
+  }
   if (intake) {
     buyer.propertyCards = {
       messageId: buyer.messages[5].id,
@@ -756,11 +774,12 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
       if (input.action === "catalogSearch")
         result = {
           result: {
-            list: state.catalog.slice(
-              Number(data.offset || 0),
-              Number(data.offset || 0) + Number(data.limit || 30),
-            ),
-            total: state.catalog.length,
+            pending: state.catalog.filter((x) => x.fit?.tier === "pending"),
+            similar: state.catalog.filter((x) => x.fit?.tier === "similar"),
+            list: state.catalog
+              .filter((x) => !x.fit || x.fit.tier === "match")
+              .slice(Number(data.offset || 0), Number(data.offset || 0) + Number(data.limit || 30)),
+            total: state.catalog.filter((x) => !x.fit || x.fit.tier === "match").length,
             notice: "新房资料表示项目产品，二手房资料表示来源挂牌；具体信息需进一步核实。",
           },
         };

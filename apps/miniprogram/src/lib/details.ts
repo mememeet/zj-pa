@@ -106,6 +106,7 @@ export class Details {
   actions = new Map<string, Action>();
   catalog: CatalogItem[] = [];
   pending: CatalogItem[] = [];
+  similar: CatalogItem[] = [];
   listings: Listing[] = [];
   selection = new Set<string>();
   board: BrokerBoardItem[] = [];
@@ -333,13 +334,15 @@ export class Details {
     if (this.thread && kind === "properties" && !this.filters) {
       const { city, area } = intakeSummary(this.thread).fields;
       const search = id === "chat" ? this.thread.propertyCards : undefined;
-      const searchCity = search?.applied?.city || city;
+      const current = id === "chat" ? this.thread.lastSearch : undefined;
+      const searchCity = search?.applied?.city || current?.fields?.city || city;
       if (searchCity)
         await this.search({
           city: searchCity,
-          district: search?.applied?.district ?? area ?? "",
-          ...(search && this.thread.lastSearch?.messageId === search.messageId
-            ? { searchMessageId: search.messageId }
+          district:
+            search?.applied?.district ?? (current ? current.fields?.area || "" : area || ""),
+          ...(current && (!search || current.messageId === search.messageId)
+            ? { searchMessageId: current.messageId }
             : {}),
           query: search?.query || "",
         });
@@ -362,6 +365,7 @@ export class Details {
       this.read<{
         list: CatalogItem[];
         pending?: CatalogItem[];
+        similar?: CatalogItem[];
         total?: number;
         notice?: string;
       }>("catalog", "catalogSearch", {
@@ -370,12 +374,18 @@ export class Details {
         limit: 30,
         offset,
       }),
-      this.read<{ list: Listing[] }>("business", "listings", {
-        city: values.city,
-        district: values.district || "",
-        ...(values.searchMessageId ? { searchMessageId: values.searchMessageId } : {}),
-        ...(demand ? { demand: demand.id } : {}),
-      }),
+      this.read<{ list: Listing[]; pending?: Listing[]; similar?: Listing[] }>(
+        "business",
+        "listings",
+        {
+          city: values.city,
+          district: values.district || "",
+          query: values.query || "",
+          overrideLocation: values.overrideLocation || "",
+          ...(values.searchMessageId ? { searchMessageId: values.searchMessageId } : {}),
+          ...(demand ? { demand: demand.id } : {}),
+        },
+      ),
     ]);
     if (!more) this.selection.clear();
     this.offset = offset;
@@ -386,7 +396,12 @@ export class Details {
         ...x,
         pending: true,
       }));
-    this.listings = published.list || [];
+    if (!more) this.similar = catalog.similar || [];
+    this.listings = [
+      ...(published.list || []),
+      ...(published.pending || []),
+      ...(published.similar || []),
+    ];
     this.total = catalog.total || 0;
     this.notice = catalog.notice || "";
   }
@@ -827,7 +842,9 @@ export class Details {
   compared() {
     return this.id === "chat"
       ? this.thread?.propertyCards?.items || []
-      : [...this.catalog, ...this.pending].filter((x) => this.selection.has(x.key));
+      : [...this.catalog, ...this.pending, ...this.similar].filter((x) =>
+          this.selection.has(x.key),
+        );
   }
   shareText() {
     if (this.kind === "demand" && this.thread?.business.demand)
@@ -860,7 +877,8 @@ export class Details {
               item.title || item.name,
               propertyView(item).price,
               propertyView(item).caption,
-              item.pending ? "条件待核实" : "",
+              propertyView(item).tier || (item.pending ? "条件待核实" : ""),
+              propertyView(item).note,
             ]
               .filter(Boolean)
               .join(" · "),

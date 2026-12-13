@@ -3,7 +3,7 @@ import { confirmedSummary } from "./assistant-summary";
 import { fields } from "./detail-values";
 import type { Details } from "./details";
 import { intakeSummary } from "./intake";
-import { photoLabel, propertyView, unitArea } from "./property-cards";
+import { describeFit, photoLabel, propertyView, unitArea } from "./property-cards";
 
 export function renderBuyer(panel: Details, t: Thread) {
   const d = t.business.demand;
@@ -92,9 +92,10 @@ export function renderBuyer(panel: Details, t: Thread) {
   }
   if (panel.kind === "properties") {
     if (d) panel.link("查看或修改购房需求", "demand");
-    if (panel.filters && panel.total) panel.text(`符合筛选的参考资料 · ${panel.total} 条`);
+    if (panel.filters && panel.total) panel.text(`基础匹配 · ${panel.total} 条`);
     panel.text(panel.notice);
-    for (const item of [...panel.catalog, ...panel.pending]) {
+    for (const item of [...panel.catalog, ...panel.pending, ...panel.similar]) {
+      if (item === panel.similar[0]) panel.heading("相近推荐");
       if (item === panel.pending[0]) panel.heading("条件待核实");
       const view = propertyView(item);
       const open = panel.command(item.title || item.name || "房源详情", () =>
@@ -114,7 +115,7 @@ export function renderBuyer(panel: Details, t: Thread) {
         key: `property-${item.key}`,
         kind: "property",
         label: item.title || item.name || "房源详情",
-        caption: [view.kind, view.caption, view.station].filter(Boolean).join(" · "),
+        caption: [view.kind, view.caption, view.station, view.note].filter(Boolean).join(" · "),
         price: view.price,
         image: item.cover_url,
         actionKey: open,
@@ -122,7 +123,13 @@ export function renderBuyer(panel: Details, t: Thread) {
         selected: panel.selection.has(item.key),
       });
     }
-    if (panel.filters && !panel.catalog.length && !panel.pending.length && !panel.listings.length)
+    if (
+      panel.filters &&
+      !panel.catalog.length &&
+      !panel.pending.length &&
+      !panel.similar.length &&
+      !panel.listings.length
+    )
       panel.text("当前没有符合这些条件的参考资料，可以调整条件继续找。");
     if (panel.catalog.length < panel.total)
       panel.button(
@@ -134,12 +141,14 @@ export function renderBuyer(panel: Details, t: Thread) {
         "outline",
       );
     if (panel.listings.length) panel.heading("已审核挂牌");
-    for (const listing of panel.listings)
+    for (const listing of panel.listings) {
+      const { tier, note } = describeFit(listing.fit);
       panel.link(
-        `${listing.title} · ${listing.price_wan} 万元`,
+        [listing.title, listing.price_wan + " 万元", tier, note].filter(Boolean).join(" · "),
         "listing",
         `published:${listing.id}`,
       );
+    }
     return;
   }
   if (panel.kind === "listing") {
@@ -148,6 +157,8 @@ export function renderBuyer(panel: Details, t: Thread) {
       : null;
     if (published) {
       panel.title = published.title;
+      const { tier, note } = describeFit(published.fit);
+      if (tier) panel.text([tier, note].filter(Boolean).join(" · "));
       panel.text([published.city, published.area, published.rooms].filter(Boolean).join(" · "));
       panel.row("price", String(published.price_wan), "万元");
       panel.text(published.facts);
@@ -175,6 +186,14 @@ export function renderBuyer(panel: Details, t: Thread) {
     } else if (panel.detail) {
       const item = panel.detail;
       panel.title = item.title || "房源详情";
+      const previous = [
+        ...panel.catalog,
+        ...panel.pending,
+        ...panel.similar,
+        ...(t.propertyCards?.items || []),
+      ].find((x) => x.key === panel.id);
+      const { tier, note } = describeFit(previous?.fit);
+      if (tier) panel.text([tier, note].filter(Boolean).join(" · "));
       const info = propertyView(item as CatalogItem);
       panel.text([info.kind, item.city, info.address].filter(Boolean).join(" · "));
       panel.row("price", info.price);
@@ -309,7 +328,9 @@ export function renderBuyer(panel: Details, t: Thread) {
       const info = propertyView(item);
       panel.heading(info.title);
       panel.text(
-        [info.kind, info.address, info.pending ? "条件待核实" : ""].filter(Boolean).join(" · "),
+        [info.kind, info.address, info.tier || (info.pending ? "条件待核实" : ""), info.note]
+          .filter(Boolean)
+          .join(" · "),
       );
       panel.row("fact", "参考总价", info.price);
       panel.row("fact", "面积与户型", `${info.area} · ${info.rooms}`);

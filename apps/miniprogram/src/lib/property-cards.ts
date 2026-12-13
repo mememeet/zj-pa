@@ -1,4 +1,9 @@
-import type { CatalogItem, CatalogUnit, Thread } from "@rakazo/contracts/soulmate-client";
+import type {
+  CatalogItem,
+  CatalogUnit,
+  PropertyFit,
+  Thread,
+} from "@rakazo/contracts/soulmate-client";
 
 const mediaNames: Record<string, string> = {
   location: "区位与周边",
@@ -17,6 +22,15 @@ export function photoLabel(kind?: string) {
 }
 export function unitArea(u: CatalogUnit) {
   return u.min === u.max ? String(u.min) : u.min + "–" + u.max;
+}
+export function describeFit(fit?: PropertyFit) {
+  if (!fit) return { tier: "", note: "" };
+  const tier = { match: "基础匹配", pending: "待核实", similar: "相近推荐" }[fit.tier];
+  const missing = [...new Set([...(fit.missing || []), ...(fit.checks || [])])];
+  const note = [fit.reason, missing.length ? missing.join("、") + "待核实" : ""]
+    .filter(Boolean)
+    .join(" · ");
+  return { tier, note };
 }
 export function propertyView(item: CatalogItem) {
   const a = item.attributes || {};
@@ -69,6 +83,8 @@ export function propertyView(item: CatalogItem) {
     pin.verified === true
       ? { latitude: pin.latitude, longitude: pin.longitude }
       : undefined;
+  const fit = describeFit(item.fit);
+  if ([price, area, rooms].includes(fit.note)) fit.note = "";
   return {
     key: item.key,
     ord: item.ord,
@@ -83,6 +99,7 @@ export function propertyView(item: CatalogItem) {
     marker,
     caption: [address, area, rooms].filter(Boolean).join(" · "),
     pending: item.pending,
+    ...fit,
     image: item.cover_url,
     photos: (item.media || []).filter((x) => x.url),
     count: item.photoCount || 0,
@@ -100,7 +117,14 @@ export function searchPresentation(thread: Thread) {
     anchor: message.id,
     items: deck.items.map((item) => {
       const view = propertyView(item);
-      const match = view.layouts.find((g) => g.n === deck.applied?.bedrooms);
+      const match = view.layouts.find((g) => g.n === (item.fit?.rooms ?? deck.applied?.bedrooms));
+      if (match && item.fit?.area) {
+        const { area, largest } = item.fit;
+        return {
+          ...view,
+          match: `${match.n}房 · ${area}${largest && largest !== area ? "–" + largest : ""}㎡`,
+        };
+      }
       return { ...view, match: match ? match.n + "房 · " + match.area : "" };
     }),
   };

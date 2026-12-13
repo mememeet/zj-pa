@@ -22,10 +22,11 @@
  <button wx:for="{{item.properties}}" wx:for-item="house" wx:for-index="houseIndex" wx:key="key" class="result" bindtap="open" data-kind="listing" data-id="{{house.key}}" disabled="{{busy}}" hover-class="sm-row-pressed">
   <view wx:if="{{house.image && (houseIndex>0 || !house.photos.length)}}" class="thumb"><image mode="aspectFill" src="{{house.image}}" data-key="{{house.key}}" data-url="{{house.image}}" binderror="hideCover"/><text>{{house.imageLabel}}</text></view>
   <view class="grow">
-   <view class="result-meta">{{house.ord}} · {{house.kind}}{{house.pending && house.rooms!=='户型待核实'?' · 待核实':''}}</view>
+   <view class="result-meta">{{house.ord}} · {{house.kind}}{{house.tier?' · '+house.tier:house.pending && house.rooms!=='户型待核实'?' · 待核实':''}}</view>
    <view class="result-name">{{house.title}}</view>
    <view class="result-cost">{{house.price}}<text>{{house.area}} · {{house.rooms}}</text></view>
    <view class="unit-match" wx:if="{{house.match}}">{{house.match}}</view>
+   <view class="unit-match" wx:if="{{house.note}}">{{house.note}}</view>
    <view class="result-location">{{house.address}}{{house.station?' · '+house.station:''}}</view>
   </view><sm-icon name="chevron-right" tone="muted" size="15"/>
  </button>

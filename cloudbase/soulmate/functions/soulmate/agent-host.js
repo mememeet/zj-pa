@@ -1,4 +1,4 @@
-const { parseTurn, previousFields } = require("./buyer-search");
+const { parseTurn, previousFields, splitListings } = require("./buyer-search");
 const { metroEvidence } = require("./metro");
 const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
@@ -14,10 +14,11 @@ const bound = (value, max = 24000) => {
   return text.length <= max ? value : { notice: "资料较长，请缩小范围后再读取。" };
 };
 // The model needs stable item keys and comparable facts, not media links or raw imports.
-function referenceSummary({ list = [], pending = [], total, unknown_excluded }) {
+function referenceSummary({ list = [], pending = [], similar = [], total, unknown_excluded }) {
   const compact = (items) =>
     items.slice(0, 12).map((item) => ({
       key: item.key,
+      fit: item.fit,
       title: item.title?.slice(0, 80),
       kind: item.kind,
       district: item.district,
@@ -34,6 +35,7 @@ function referenceSummary({ list = [], pending = [], total, unknown_excluded }) 
     total,
     list: compact(list),
     pending: compact(pending),
+    similar: compact(similar),
     unknown_excluded,
   };
 }
@@ -333,7 +335,7 @@ function createAgentHost({
           assistantId: scope.assistantId,
           channel: "business",
           action: "listings",
-          input: common,
+          input: { ...common, query: action.input.query },
         };
         await prepareBusiness(owner, "businessRead", action, crypto.randomUUID(), search);
         await prepareBusiness(owner, "businessRead", published, crypto.randomUUID(), search);
@@ -351,6 +353,16 @@ function createAgentHost({
           target_area_sqm,
           target_price_wan,
         } = action.input;
+        const publishedGroups = splitListings(listings.result);
+        if (listings.result.list?.length) search.hasPublished = true;
+        const compactListing = ({ id, title, area, rooms, price_wan, fit }) => ({
+          id,
+          title,
+          area,
+          rooms,
+          price_wan,
+          fit,
+        });
         result = {
           search,
           applied: {
@@ -368,17 +380,41 @@ function createAgentHost({
           rankingOnly: { target_area_sqm, target_price_wan },
           query: action.input.query,
           reference: referenceSummary(catalog.result),
-          authorizedListings: (listings.result.list || []).map(
-            ({ id, title, area, rooms, price_wan }) => ({
-              id,
-              title,
-              area,
-              rooms,
-              price_wan,
-            }),
-          ),
+          authorizedListings: publishedGroups.list.map(compactListing),
+          pendingListings: publishedGroups.pending.map(compactListing),
+          similarListings: publishedGroups.similar.map(compactListing),
         };
-        const items = [...result.reference.list, ...result.reference.pending].slice(0, 3);
+        // Keep the first alternative visible when the other candidates
+        // all lack evidence. The full list is fetched by search message ID.
+        const ref = result.reference;
+        const referenceCounts = { pending: ref.pending.length, similar: ref.similar.length };
+        if (!ref.list.length && ref.pending.length >= 3 && ref.similar.length)
+          ref.pending.splice(2);
+        result.referenceCounts = referenceCounts;
+        // Keep all three card slots and counts even on large result sets.
+        result.listingCounts = {
+          match: result.authorizedListings.length,
+          pending: result.pendingListings.length,
+          similar: result.similarListings.length,
+        };
+        if (JSON.stringify(result).length > 20000) {
+          for (const group of [
+            result.reference.list,
+            result.reference.pending,
+            result.reference.similar,
+            result.authorizedListings,
+            result.pendingListings,
+            result.similarListings,
+          ]) {
+            group.splice(3);
+            for (const item of group) if (item.units) item.units = item.units.slice(0, 4);
+          }
+        }
+        const items = [
+          ...result.reference.list,
+          ...result.reference.pending,
+          ...result.reference.similar,
+        ].slice(0, 3);
         if (items.length) {
           const messageId = state.runs?.find((r) => r.id === scope.jobId)?.message_id;
           const metro = metroEvidence(

@@ -137,11 +137,13 @@ Component({
         view.boot = b;
         if (
           kind === "properties" ||
+          view.thread?.lastSearch?.messageId !== t?.lastSearch?.messageId ||
           view.thread?.business.demand?.revision !== t?.business.demand?.revision
         ) {
           view.filters = null;
           view.catalog = [];
           view.pending = [];
+          view.similar = [];
           view.listings = [];
           view.selection.clear();
         }
@@ -234,10 +236,16 @@ Component({
           marker: v.marker || null,
         };
       });
+      const current = view.filters?.searchMessageId
+        ? (view as Details).thread?.lastSearch
+        : undefined;
+      const fields = current?.fields;
       this.setData({
         title: view.title,
         selectionCount: view.selection.size,
-        canCompare: view.kind === "properties" && view.catalog.length + view.pending.length > 1,
+        canCompare:
+          view.kind === "properties" &&
+          view.catalog.length + view.pending.length + view.similar.length > 1,
         routeItems,
         destination: view.thread?.propertyCards?.metroTarget || "",
         gallery,
@@ -251,9 +259,19 @@ Component({
         filtersOpen: !view.filters?.city,
         filterSummary: view.filters
           ? [
-              view.filters.city + (view.filters.district || ""),
+              view.filters.city +
+                (view.filters.district ||
+                  (!view.filters.overrideLocation && current?.districts?.join("、")) ||
+                  ""),
+              current?.kind === "new_home_product"
+                ? "新房"
+                : current?.kind === "resale_listing"
+                  ? "二手房"
+                  : "",
               view.filters.query,
-              view.thread && intakeSummary(view.thread).criteria,
+              current
+                ? [fields?.rooms, fields?.size, fields?.budget].filter(Boolean).join(" · ")
+                : view.thread && intakeSummary(view.thread).criteria,
             ]
               .filter(Boolean)
               .join(" · ")
@@ -268,6 +286,16 @@ Component({
         const items = (view as Details).compared().map(propertyView);
         const compareRows = [
           { label: "参考总价", values: items.map((x) => x.price) },
+          ...(items.some((x) => x.tier)
+            ? [
+                {
+                  label: "匹配情况",
+                  values: items.map(
+                    (x) => [x.tier, x.note].filter(Boolean).join(" · ") || "待核实",
+                  ),
+                },
+              ]
+            : []),
           { label: "建筑面积", values: items.map((x) => x.area) },
           { label: "户型", values: items.map((x) => x.rooms) },
           { label: "位置", values: items.map((x) => x.address || "待核实") },
@@ -277,7 +305,7 @@ Component({
           },
           {
             label: "类型",
-            values: items.map((x) => x.kind + (x.pending ? " · 条件待核实" : "")),
+            values: items.map((x) => x.kind + (!x.tier && x.pending ? " · 条件待核实" : "")),
           },
         ];
         const actions = (view as Details).rows.filter((r) => r.kind === "action");
@@ -628,9 +656,16 @@ Component({
       const filter = {
         ...this.data.filter,
         [e.currentTarget.dataset.key]: e.detail.value,
+        ...(["city", "district"].includes(e.currentTarget.dataset.key)
+          ? { overrideLocation: "1" }
+          : {}),
       };
       this.setData({ filter, filterError: "" });
-      wx.setStorageSync(`soulmate:filter:${this.properties.assistantId}`, filter);
+      wx.setStorageSync(`soulmate:filter:${this.properties.assistantId}`, {
+        city: filter.city,
+        district: filter.district,
+        query: filter.query,
+      });
     },
     async filterSubmit() {
       if (this.data.busy) return;

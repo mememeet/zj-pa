@@ -17,7 +17,7 @@ function number(raw) {
 }
 const amount = /[零一二两三四五六七八九十百千]+|\d+(?:\.\d+)?/gu;
 const budget =
-  /(?:至少|最多|约|不超过|上限)?(?:[零一二两三四五六七八九十百千\d.]+万?(?:到|至|[-~～—]))?[零一二两三四五六七八九十百千\d.]+万(?:元)?(?:左右|上下|以上|以内|以下)?/u;
+  /(?:至少|最多|约|不超(?:过)?|不能超过|上限(?:是|为)?|不低于)?(?:[零一二两三四五六七八九十百千\d.]+万?(?:到|至|[-~～—]))?[零一二两三四五六七八九十百千\d.]+万(?:元)?(?:左右|上下|以上|以内|以下|封顶)?/u;
 const size =
   /(?:至少|最多|约|不超过|不小于)?(?:[零一二两三四五六七八九十百千\d.]+平?(?:到|至|[-~～—]))?[零一二两三四五六七八九十百千\d.]+(?:平(?:方米|米)?|㎡|m²)(?:左右|上下|以上|以内|以下)?/iu;
 const rooms =
@@ -169,7 +169,14 @@ function parseTurn(state, runId) {
     fragment === city;
   const fieldOnly =
     Object.values(patch).includes(fragment) || ["新房", "二手房"].includes(fragment);
+  const flexible = /(?:不用|不要|别|不必)(?:那么|太|这么)?严格|接受相近|也可以推荐相近/.test(text);
+  const similarOnly =
+    /^(?:请|麻烦)?(?:帮我|给我|再)?(?:只看|看看|看下|有|有没有|推荐|还有|展示|查看)?(?:一些|一下|点)?(?:条件)?(?:相近|类似|差不多)(?:的|推荐)?(?:房子|楼盘|房源|项目)?(?:呢|吗|吧)?[？?。！]?$/u.test(
+      text,
+    );
+  const allTiers = /^(?:再看|查看|显示|恢复|看看|回到)?全部(?:结果|房源|推荐)[。！]?$/u.test(text);
   const changed =
+    (prior && (similarOnly || allTiers || flexible || /只看完全匹配|严格匹配/.test(text))) ||
     removed.length ||
     clearScope ||
     broad ||
@@ -238,7 +245,17 @@ function parseTurn(state, runId) {
     fields.scope = text.match(/(?:内环|中环|外环)(?:以)?[内外]/)?.[0] || scope[0];
   if (patch.area && !scope && !explicit) delete fields.scope;
   if (clearScope) delete fields.scope;
+  const strict =
+    !flexible &&
+    (/只看完全匹配|只看[一二两三四1-4][房室]|只要[一二两三四1-4][房室]|必须|严格|不要推荐其他|不接受|不放宽|不能放宽|只要完全/.test(
+      text,
+    ) ||
+      (!clear && !broad && !removed.length && prior?.strict === true));
   const search = {
+    ...(strict ? { strict: true } : {}),
+    ...(similarOnly || (prior?.similarOnly && /^(?:再查|重查|再搜)/.test(text))
+      ? { similarOnly: true }
+      : {}),
     fields,
     districts: districtsList,
     kind: bothKinds ? "" : kind || (clear ? "" : prior?.kind || ""),
@@ -256,4 +273,37 @@ function parseTurn(state, runId) {
     (!permanent && (prior || state.business?.demand?.id || changed || text !== original));
   return { search, profile: temporary ? { temporary: true } : patch };
 }
-module.exports = { criteria, parseTurn, previousFields };
+function recommendationRules(fields, search) {
+  const rules = { _tiered: true };
+  if (search?.strict) rules.strict = true;
+  if (search?.similarOnly) rules.similar_only = true;
+  if (/以内|以下|最多|上限|不超|封顶|不能超过|至少|以上|不低于/.test(fields.budget))
+    rules.fixed_price = true;
+  if (/以内|以下|最多|不超过|至少|以上|不小于/.test(fields.size)) rules.fixed_area = true;
+  if (/左右|上下|约/.test(fields.size)) rules.approx_area = true;
+  if (/只要|必须|仅限|只看|至少|以上/.test(fields.rooms)) rules.fixed_rooms = true;
+  const checks = [
+    fields.scope && fields.scope !== "附近" && "环线",
+    /厅/.test(fields.rooms) && "厅数",
+    fields.commute &&
+      !/不限|不考虑/.test(fields.commute) &&
+      (/地铁/.test(fields.commute) ? "地铁距离" : "通勤"),
+    fields.preferences &&
+      !/不限|不考虑/.test(fields.preferences) &&
+      (/学区/.test(fields.preferences) ? "学区" : "配套"),
+  ].filter(Boolean);
+  if (checks.length) rules.checks = checks;
+  return rules;
+}
+function splitListings(rows) {
+  const similar = [],
+    pending = [],
+    list = [];
+  for (const row of rows.list || []) {
+    if (row.fit?.tier === "similar") similar.push(row);
+    else if (row.fit?.tier === "pending") pending.push(row);
+    else list.push(row);
+  }
+  return { ...rows, list, pending, similar };
+}
+module.exports = { criteria, parseTurn, previousFields, recommendationRules, splitListings };

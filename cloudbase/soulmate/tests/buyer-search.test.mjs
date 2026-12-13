@@ -131,7 +131,7 @@ test("real database search changes after empty turns, numbered choices, paging a
  INSERT INTO anjia.listing(seller_id,city,area,title,rooms,price_wan,publication_consent_at,status)
  SELECT a.id,'上海','宝山',rooms,rooms,560,now(),'published' FROM anjia.account a CROSS JOIN
  (VALUES ('三房'),('两房'),('四房')) v(rooms) WHERE a.app_id='fixture';`);
-  const rows = async (state, action = "catalogSearch", offset = 0) =>
+  const grouped = async (state, action = "catalogSearch", offset = 0, override = {}) =>
     (
       await service.dispatch(owner, {
         op: "businessRead",
@@ -145,10 +145,12 @@ test("real database search changes after empty turns, numbered choices, paging a
             demand: saved.id,
             limit: 30,
             offset,
+            ...override,
           },
         },
       })
-    ).result.list;
+    ).result;
+  const rows = async (...args) => (await grouped(...args)).list;
   const wide = await send("其他条件不变，看看宝山、普陀和虹口，预算500-600万");
   assert.deepEqual((await rows(wide)).map((r) => r.key).sort(), ["a", "b", "e", "f"]);
   assert.deepEqual((await rows(wide, "listings")).map((r) => r.rooms).sort(), ["三房", "两房"]);
@@ -177,6 +179,82 @@ test("real database search changes after empty turns, numbered choices, paging a
     possible.propertyCards.items.filter((r) => r.pending).map((r) => r.key),
     ["g"],
   );
+  assert.equal(possible.propertyCards.items[2].fit.tier, "pending");
+  await db.exec(`INSERT INTO anjia_catalog.item(key,project_key,kind,title,city,district,bedrooms,area_min_sqm,area_max_sqm,price_min_wan,price_max_wan,status,source_key,batch_key)
+    SELECT code,'p','new_home_product',code,'上海','宝山',n,sz,sz,cost,cost,'reference','s','b' FROM
+    (VALUES ('close',3,100,612),('small',3,86,530),('both',3,85,615),('unrelated',3,60,540),('sold',3,100,540),('gone',3,100,590),('layouts',null,100,520)) v(code,n,sz,cost);
+    UPDATE anjia_catalog.item SET status='withdrawn' WHERE key='gone';
+    INSERT INTO soulmate_web.project_guide(name,item_key,aliases,facts,citation,units) VALUES
+     ('示例甲','sold','{}','{"供应":"售完"}','fixture','[]'),
+     ('示例乙','layouts','{}','{}','fixture','[{"rooms":2,"min":100,"max":100},{"rooms":3,"min":118,"max":120}]');`);
+  const layers = await send(
+    "上海宝山的新房，三房，500-600万，100平左右，地铁站五百米以内，要有学区",
+  );
+  const groups = await grouped(layers);
+  assert.deepEqual(
+    groups.list.map((x) => x.key),
+    ["b"],
+  );
+  assert.deepEqual(
+    groups.pending.map((x) => x.key),
+    ["g"],
+  );
+  assert.deepEqual(
+    groups.similar.map((x) => x.key),
+    ["close", "small", "layouts", "a"],
+  );
+  assert.deepEqual(
+    groups.similar.map((x) => x.fit.reason),
+    ["起价超预算12万", "比目标小14㎡", "比目标大18㎡", "2房，与需求相差1间"],
+  );
+  assert.deepEqual(groups.list[0].fit.checks, ["地铁距离", "学区"]);
+  assert.deepEqual(
+    layers.propertyCards.items.map((x) => [x.key, x.fit.tier]),
+    [
+      ["b", "match"],
+      ["g", "pending"],
+      ["close", "similar"],
+    ],
+  );
+  assert.match(layers.messages.at(-1).body, /起价超预算12万/);
+  assert.deepEqual((await grouped(layers, "catalogSearch", 1)).similar, []);
+  assert.equal((await grouped(layers, "listings")).similar.length, 0);
+  const edited = await grouped(layers, "catalogSearch", 0, {
+    district: "浦东",
+    overrideLocation: "1",
+  });
+  assert.deepEqual(
+    edited.list.map((x) => x.key),
+    ["d"],
+  );
+  assert.equal((await grouped(layers)).list[0].key, "b");
+  const justSimilar = await send("只看相近的房源");
+  assert.deepEqual(
+    justSimilar.propertyCards.items.map((x) => x.key),
+    ["close", "small", "layouts"],
+  );
+  assert.equal((await grouped(justSimilar)).total, 0);
+  assert.equal((await send("查看全部结果")).propertyCards.items[0].key, "b");
+  assert.equal((await grouped(await send("只看完全匹配"))).similar.length, 0);
+  assert.equal((await grouped(await send("不用那么严格"))).similar.length, 4);
+  const capped = await send("上海宝山的新房，三房，最多600万，100平左右");
+  assert.ok(!(await grouped(capped)).similar.some((x) => x.key === "close"));
+  const strict = await send("上海宝山的新房，必须三房，500-600万，100平左右");
+  assert.deepEqual((await grouped(strict)).similar, []);
+  const alternatives = await send("上海宝山的新房，三房，500-540万，100平左右");
+  const alt = await grouped(alternatives);
+  assert.equal(alt.total, 0);
+  assert.ok(alt.similar.some((x) => x.key === "b"));
+  assert.doesNotMatch(alternatives.messages.at(-1).body, /没有匹配的房源/);
+  const listings = await grouped(await send("上海宝山的二手房，三房，500-550万"), "listings");
+  assert.equal(listings.list.length, 0);
+  assert.deepEqual(
+    listings.similar.map((x) => x.fit.reason),
+    ["超预算10万"],
+  );
+  const reopened = await rpc(owner, "state", { assistantId });
+  assert.equal(reopened.business.demand.revision, saved.revision);
+  assert.equal(reopened.lastSearch.hasPublished, true);
   failNext = true;
   const failed = await send("上海浦东的新房");
   assert.match(failed.messages.at(-1).body, /失败/);

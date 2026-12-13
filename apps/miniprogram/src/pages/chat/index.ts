@@ -221,7 +221,15 @@ Page({
       : confirmedSummary(thread.assistant, thread.business.demand?.fields);
     const card =
       thread.assistant.role === "seller" ? sellerCard(thread) : intakeCard(thread, confirmed);
-    if (card && !presentation) cards.push(card);
+    if (!presentation && thread.lastSearch?.hasPublished)
+      cards.push({
+        kind: "properties",
+        id: "chat",
+        icon: "house",
+        label: "本次查询",
+        title: "查看授权挂牌房源",
+      });
+    else if (card && !presentation) cards.push(card);
     else if (
       !card &&
       thread.assistant.role === "broker" &&

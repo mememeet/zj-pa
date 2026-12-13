@@ -156,7 +156,7 @@ function describeResults(result) {
   const counts = [];
   if (result?.notice) return "匹配资料较多，可以在找房需求里查看。";
   const refs = result?.reference?.total ?? result?.reference?.list?.length;
-  const listings = result?.authorizedListings?.length;
+  const listings = result?.listingCounts?.match ?? result?.authorizedListings?.length;
   if (
     refs &&
     !listings &&
@@ -166,52 +166,44 @@ function describeResults(result) {
     return "这批资料有售完提示，不能确认仍有房源。可以调整找房条件再看。";
   if (refs) counts.push(`${refs}条参考资料`);
   if (listings) counts.push(`${listings}套授权挂牌房源`);
-  const pending = result?.reference?.pending || [];
-  if (
-    refs &&
-    !listings &&
-    result.applied?.bedrooms &&
-    result.reference.list?.some((x) => x.units?.length)
-  ) {
-    return (
-      "查到" +
-      refs +
-      "条含" +
-      result.applied.bedrooms +
-      "房的项目资料。起价是项目参考价，具体户型总价和在售情况待核实。"
-    );
-  }
-  if (counts.length) {
-    const fields = result.search?.fields;
-    const verify = [
-      fields?.scope && "环线或位置",
-      fields?.commute && "通勤距离",
-      fields?.preferences && "配套信息",
-    ].filter(Boolean);
-    return (
-      `查到${counts.join("和")}。${refs ? "实际在售情况待核实。" : ""}` +
-      (pending.length ? `另有${pending.length}条资料待核实。` : "") +
-      (verify.length ? verify.join("、") + "还需单独核实。" : "")
-    );
-  }
-  if (pending.length) {
-    const missing = new Set();
-    for (const row of pending) {
-      if ((result.applied?.bedrooms || result.applied?.room_options) && !row.bedrooms)
-        missing.add("户型");
-      if (
-        (result.applied?.max_price_wan && !row.price_min_wan) ||
-        (result.applied?.min_price_wan && !(row.price_min_wan >= result.applied.min_price_wan))
-      )
-        missing.add("价格");
-      if (
-        (result.applied?.min_area_sqm && !row.area_max_sqm) ||
-        (result.applied?.max_area_sqm && !row.area_min_sqm)
-      )
-        missing.add("面积");
+  const pending = [...(result?.reference?.pending || []), ...(result?.pendingListings || [])];
+  const similar = [...(result?.reference?.similar || []), ...(result?.similarListings || [])];
+  if (counts.length || pending.length || similar.length) {
+    const rows = [
+      ...(result.reference?.list || []),
+      ...(result.authorizedListings || []),
+      ...pending,
+      ...similar,
+    ];
+    const checks = new Set(rows.flatMap((r) => r.fit?.checks || []));
+    const missing = new Set(pending.flatMap((r) => r.fit?.missing || []));
+    const pendingCount =
+      (result.referenceCounts?.pending ?? result.reference?.pending?.length ?? 0) +
+      (result.listingCounts?.pending ?? result.pendingListings?.length ?? 0);
+    const similarCount =
+      (result.referenceCounts?.similar ?? result.reference?.similar?.length ?? 0) +
+      (result.listingCounts?.similar ?? result.similarListings?.length ?? 0);
+    const parts = [];
+    if (counts.length) parts.push(`基础条件匹配${counts.join("和")}。`);
+    if (pending.length)
+      parts.push(`有${pendingCount}条${[...missing].join("、") || "资料"}待核实。`);
+    if (similar.length) {
+      const first = similar[0];
+      parts.push(
+        `${parts.length ? "另有" : "找到"}${similarCount}条相近推荐。${first.title || "第一条"}，${first.fit.reason}。`,
+      );
     }
-    return `${result.applied?.district || result.applied?.city || "当地"}有${pending.length}条资料可以先看，${[...missing].join("、") || "部分条件"}还需核实。`;
+    if (checks.size) parts.push([...checks].join("、") + "还需单独核实。");
+    if (
+      (refs || result.reference?.pending?.length || result.reference?.similar?.length) &&
+      rows.some((r) => r.kind === "new_home_product")
+    )
+      parts.push("项目起价仅供参考，具体户型总价和在售情况待核实。");
+    else if (refs) parts.push("实际在售情况待核实。");
+    return parts.join("");
   }
+  if (refs === 0 && listings === 0 && result.search?.similarOnly)
+    return "这次没有只差一项的相近房源。可以说“查看全部结果”回到原来的查询。";
   if (refs === 0 && listings === 0 && result.search) {
     const { fields, districts } = result.search;
     const options = [];

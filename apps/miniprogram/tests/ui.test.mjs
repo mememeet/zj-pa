@@ -563,3 +563,56 @@ test("comparison shows known routes first and never draws an unverified property
   assert.ok(other.center.scale < 12);
   assert.equal(routeView(items, { rows: [{ index: 0 }] }).pins.length, 0);
 });
+
+test("similar candidates remain distinct in cards, subsequent pages, detail and comparisons", async () => {
+  const { Details } = await load("lib/details.ts");
+  const { searchPresentation } = await load("lib/property-cards.ts");
+  const a = {
+    key: "a",
+    title: "甲",
+    fit: { tier: "similar", reason: "比目标小12㎡", checks: ["学区"] },
+  };
+  const b = { key: "b", title: "乙", fit: { tier: "similar", reason: "起价超预算12万" } };
+  const t = {
+    assistant: { id: "buyer", role: "buyer", facts: {} },
+    business: {},
+    journeys: { cases: [] },
+    messages: [
+      { kind: "user", id: "req" },
+      { kind: "assistant", id: "reply" },
+    ],
+    lastSearch: { messageId: "req", fields: { city: "上海" } },
+    propertyCards: { messageId: "req", items: [a, b], applied: { city: "上海", district: "" } },
+  };
+  assert.equal(searchPresentation(t).items[0].note, "比目标小12㎡ · 学区待核实");
+  const panel = new Details(
+    {
+      call: async (_op, { action, input }) => {
+        if (action === "catalogDetail") return { result: { key: "b", title: "乙" } };
+        assert.equal(input.searchMessageId, "req");
+        return {
+          result: { list: [], similar: action === "catalogSearch" && !input.offset ? [a, b] : [] },
+        };
+      },
+    },
+    {},
+    t,
+    () => {},
+  );
+  await panel.load("properties", "chat");
+  assert.equal(panel.catalog.length, 0);
+  assert.equal(panel.rows.filter((x) => x.kind === "property").length, 2);
+  assert.ok(panel.rows.some((x) => x.caption?.includes("起价超预算12万")));
+  await panel.search(panel.filters, true);
+  assert.equal(panel.similar.length, 2);
+  panel.selection.add("b");
+  panel.selection.add("a");
+  await panel.load("compare");
+  assert.deepEqual(
+    Array.from(panel.compared(), (x) => x.key),
+    ["a", "b"],
+  );
+  assert.match(panel.shareText(), /相近推荐/);
+  await panel.load("listing", "b");
+  assert.ok(JSON.stringify(panel.rows).includes("起价超预算12万"));
+});

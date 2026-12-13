@@ -250,7 +250,12 @@ exports.main = async (event, context) => {
     await attachCovers(data);
     if (event.op === "businessRead" && event.input?.channel === "catalog") {
       const result = data.result;
-      const items = [...(result.list || []), ...(result.pending || []), ...(result.media || [])];
+      const items = [
+        ...(result.list || []),
+        ...(result.pending || []),
+        ...(result.similar || []),
+        ...(result.media || []),
+      ];
       await signPhotos(items);
     }
     return { data };
