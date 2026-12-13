@@ -89,6 +89,9 @@ test("only unambiguous private intake can use the short path", async () => {
   state.messages[0].body = "450万";
   assert.deepEqual((await plan()).payload.home, { amount: "450万" });
   for (const body of [
+    "450万是我的到手价吗？",
+    "450万是我的到手价，480万是挂牌价",
+    "450万不是我的到手价",
     "面积改成95平，还是98平",
     "面积是90平到110平",
     "面积写错了，可能是95平",
@@ -180,6 +183,12 @@ test("short turns share audited lookup, atomic private writes and broker review 
   const garden = await sell("楼下有个很大的花园");
   assert.ok(garden.journeys.drafts[0].body.features.endsWith("楼下有个很大的花园"));
   assert.ok(!body.askingWan);
+  const corrected = await sell("450万是我的到手价，三房两厅两卫");
+  const saved = corrected.journeys.drafts[0];
+  assert.equal(saved.id, first.journeys.drafts[0].id);
+  assert.equal(saved.body.netWan, 450);
+  assert.equal(saved.body.rooms, "三房两厅两卫");
+  assert.ok(!saved.body.unclassifiedWan && !saved.body.askingWan);
   const serve = await setup("broker");
   await serve("上海浦东");
   const identity = { name: "小林", organization: "测试机构" };

@@ -70,7 +70,15 @@ function structuredAnswer(role, text, old) {
   for (const part of parts) {
     let key;
     let value = part;
-    if (layout.test(part)) key = "rooms";
+    const declaredPrice =
+      role === "seller" &&
+      part.match(/^([1-9]\d{0,5}(?:\.\d+)?万元?)(?:是|为)(?:我的)?(到手价|挂牌价)$/u);
+    if (declaredPrice) {
+      if (fields.priceKind) return null;
+      fields.priceKind = declaredPrice[2];
+      key = "amount";
+      value = declaredPrice[1];
+    } else if (layout.test(part)) key = "rooms";
     else if (role === "buyer" && /^[1-9]\d{0,3}(?:\.\d+)?(?:平米?|平方米|㎡|m²)左右$/iu.test(part))
       key = "size";
     else if (
@@ -329,6 +337,11 @@ function quickIntake({ job, context }) {
   // the entire utterance has a known meaning. Let the agent handle the rest once.
   const input = guide ? {} : structuredAnswer(role, text, old);
   if (!input) return null;
+  const declaresOwnPrice =
+    role === "seller" &&
+    input.priceKind &&
+    input.amount &&
+    /(?:是|为)我的(?:到手价|挂牌价)/u.test(text);
   // A bare amount or district may be an answer to a question about some
   // other property. After an interruption, let the agent resolve the subject.
   if (
@@ -336,6 +349,7 @@ function quickIntake({ job, context }) {
     !input.search &&
     history.some((m) => m.kind === "user") &&
     previous !== nextQuestion(role, old) &&
+    !declaresOwnPrice &&
     !/改成|改为|调整到|更正为|说错|填错|写错|记错/.test(text)
   )
     return null;
@@ -364,7 +378,9 @@ function quickIntake({ job, context }) {
       : nextQuestion(role, fields);
   if (!guide && !search) {
     if (role === "buyer" && state.propertyCards?.items?.length) return null;
-    if (previous.includes(reply)) {
+    if (declaresOwnPrice) {
+      reply = `这套房的${input.priceKind}已记为${input.amount}。`;
+    } else if (previous.includes(reply)) {
       if (role !== "seller" || !input.features) return null;
       reply = `这套房的特点还包括${input.features}。`;
     }
