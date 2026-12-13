@@ -33,6 +33,15 @@ test("only unambiguous private intake can use the short path", async () => {
     requestQuote: state.messages[0].body,
   });
   assert.equal(browse.direct, true);
+  state.messages[0].body = "上海宝山有哪些三房可以看？";
+  const rooms = await plan();
+  assert.deepEqual(rooms.payload.profile, { city: "上海", area: "宝山", rooms: "三房" });
+  assert.equal(rooms.search.requestQuote, state.messages[0].body);
+  state.messages[0].body = "第二个项目离哪个地铁站近？有图吗？";
+  const empty = await plan();
+  assert.equal(empty.direct, true);
+  assert.equal(empty.readKey, undefined);
+  assert.deepEqual(empty.payload, {});
   state.messages[0].body = original;
   const combined = await plan();
   assert.deepEqual(combined.payload.profile, {
@@ -85,6 +94,12 @@ test("only unambiguous private intake can use the short path", async () => {
   assert.equal(await plan(), null);
   state.assistant.role = "seller";
   state.journeys.drafts = [{ body: { intake: true, size: "85平" } }];
+  for (const priceKind of ["到手价", "挂牌价"]) {
+    state.messages[0].body = priceKind + "450万";
+    assert.deepEqual((await plan()).payload.home, { amount: "450万", priceKind });
+  }
+  state.messages[0].body = "450万";
+  assert.deepEqual((await plan()).payload.home, { amount: "450万" });
   for (const body of [
     "面积改成95平，还是98平",
     "面积是90平到110平",

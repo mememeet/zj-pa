@@ -90,6 +90,11 @@ function structuredAnswer(role, text, old) {
     ) {
       key = "budget";
       value = part.replace(/^\D+/u, "");
+    } else if (role === "seller" && /^(到手价|挂牌价)[1-9]\d{0,5}(?:\.\d+)?万元?$/u.test(part)) {
+      if (fields.priceKind) return null;
+      fields.priceKind = part.slice(0, 3);
+      key = "amount";
+      value = part.slice(3);
     } else if (role === "seller" && /^[1-9]\d{0,5}(?:\.\d+)?万元?$/u.test(part)) key = "amount";
     else if (role === "seller" && /^(到手价|挂牌价)$/u.test(part)) key = "priceKind";
     else if (role === "buyer" && /^(?:不考虑通勤|通勤不限|通勤不限制)$/u.test(part))
@@ -121,7 +126,7 @@ function nextQuestion(role, f) {
   if (!f.size) return "这套房面积大概多少？";
   if (!f.rooms) return "房子的户型是怎样的？";
   if (f.unclassifiedWan) return `${f.unclassifiedWan}万是你希望的到手价，还是对外挂牌价？`;
-  if (!f.netWan && !f.askingWan) return "你期望的到手价大概多少？";
+  if (!f.netWan && !f.askingWan) return "你打算卖多少钱？请注明是到手价还是挂牌价。";
   if (!f.features) return "这套房有哪些你想重点介绍的优点？";
   return "你希望什么时候卖出这套房？";
 }
@@ -255,6 +260,18 @@ async function quickIntake({ job, context }, extract) {
       answer: { reply, summaryTopic: "service" },
     };
   }
+  if (
+    role === "buyer" &&
+    !state.propertyCards?.items?.length &&
+    /^第[一二三123](?:个|套|家)(?:项目|楼盘|房子)?(?:离哪个地铁站近|附近有地铁吗|的户型图|在哪里|的位置|有图吗)[，,？?。]*(?:有图吗[？?。]*)?$/u.test(
+      text,
+    )
+  )
+    return {
+      direct: true,
+      payload: {},
+      answer: { reply: "这次没有可按序号查看的房源。告诉我项目名称，或先查一批房源吧。" },
+    };
   const visualKey = role === "buyer" && pickProperty(text, state.propertyCards?.items);
   if (visualKey)
     return {
@@ -286,14 +303,18 @@ async function quickIntake({ job, context }, extract) {
     const broad = text.match(
       /^(?:请|帮我)?(.{2,10}?)(?:有哪[些几]|有什么|都有什么|有没有)(?:可看的|合适的)?(?:房子|房源|楼盘)[吗呢？?。]*$/u,
     );
-    const place = (requested || broad) && locationPrefix((requested || broad)[1]);
+    const byRooms = text.match(
+      /^(?:请|帮我)?(.{2,10}?)(?:有哪些|有什么|有没有)([一二两三四五六七八九1-9][房室])(?:可以看|可看|的房子|的房源)?[吗呢？?。]*$/u,
+    );
+    const query = byRooms || requested || broad;
+    const place = query && locationPrefix(query[1]);
     if (
       place &&
       (!old.city || (old.city === place.city && (!old.area || old.area === place.area)))
     ) {
       return {
         direct: true,
-        payload: { profile: place },
+        payload: { profile: byRooms ? { ...place, rooms: byRooms[2] } : place },
         search: {
           city: place.city,
           district: place.area || "",
