@@ -1,3 +1,4 @@
+const { metroEvidence } = require("./metro");
 const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
 const { quickIntake, lookupText } = require("./quick-intake");
@@ -196,6 +197,7 @@ function createAgentHost({
             facts,
             citation,
           })),
+          metro: metroEvidence(state, scope.jobId),
           displayedFilters: state.propertyCards?.applied,
           displayedProperties: displayedItems(state).map(
             ({ cover_file_id, preview_file_id, media, focus_id, ...facts }) => ({
@@ -355,6 +357,22 @@ function createAgentHost({
             }),
           ),
         };
+        const items = [...result.reference.list, ...result.reference.pending].slice(0, 3);
+        if (items.length) {
+          const messageId = state.runs?.find((r) => r.id === scope.jobId)?.message_id;
+          const metro = metroEvidence(
+            {
+              ...state,
+              propertyCards: {
+                messageId,
+                applied: result.applied,
+                items: items.map((item, i) => ({ ...item, ord: i + 1 })),
+              },
+            },
+            scope.jobId,
+          );
+          if (metro) result.metro = metro;
+        }
       } else if (name === "read_property") {
         const action = {
           assistantId: scope.assistantId,

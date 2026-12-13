@@ -133,8 +133,6 @@ export function renderBuyer(panel: Details, t: Thread) {
         undefined,
         "outline",
       );
-    if (panel.selection.size > 1)
-      panel.button(`对比 ${panel.selection.size} 套房源`, () => panel.navigate("compare"));
     if (panel.listings.length) panel.heading("已审核挂牌");
     for (const listing of panel.listings)
       panel.link(
@@ -181,6 +179,12 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.text([info.kind, item.city, info.address].filter(Boolean).join(" · "));
       panel.row("price", info.price);
       panel.text(`${info.area} · ${info.rooms}`);
+      panel.rows.push({
+        kind: info.marker ? "map" : "transit",
+        key: "location",
+        label: info.title,
+        marker: info.marker ? { ...info.marker, title: info.title, id: 1 } : undefined,
+      });
       const guide = (item as CatalogItem).guide;
       if (guide) {
         if (guide.facts.供应) panel.text(guide.facts.供应);
@@ -234,13 +238,6 @@ export function renderBuyer(panel: Details, t: Thread) {
         panel.text("来源 · " + guide.citation);
       }
       if (!guide?.facts.交通 && info.station) panel.row("fact", "交通参考", info.station);
-      if (info.marker)
-        panel.rows.push({
-          kind: "map",
-          key: "location",
-          label: info.title,
-          marker: { ...info.marker, title: info.title, id: 1 },
-        });
       const labels: Record<string, string> = {
         decoration: "装修",
         delivery: "交付资料",

@@ -6,6 +6,11 @@ import { build } from "esbuild";
 const root = new URL("../", import.meta.url),
   out = new URL(".build/function/", root);
 await mkdir(out, { recursive: true });
+const diagram = new URL(".build/metro.json", root);
+const packaged = new URL("metro.json", out);
+if ((await readdir(new URL(".build/", root))).includes("metro.json"))
+  await copyFile(diagram, packaged);
+else await rm(packaged, { force: true });
 const source = new URL("functions/soulmate/", root);
 const files = (await readdir(source)).filter((name) => !name.includes(".test."));
 // A warm build must not ship obsolete modules from a previous release.
@@ -43,7 +48,7 @@ if (process.argv.includes("--http")) {
 }
 const modules = {};
 for (const name of await readdir(out))
-  if (/\.(mjs|js|ts)$/.test(name))
+  if (name === "metro.json" || /\.(mjs|js|ts)$/.test(name))
     modules[name] = createHash("sha256")
       .update(await readFile(new URL(name, out)))
       .digest("hex");

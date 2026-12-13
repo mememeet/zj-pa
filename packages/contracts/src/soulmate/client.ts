@@ -217,6 +217,8 @@ export function submitHome(home: SellerHome, values: Record<string, string>) {
 export interface Thread {
   propertyHistory?: CatalogItem[];
   propertyCards?: {
+    metroTarget?: string;
+    metroMessageId?: string;
     messageId: string;
     items: CatalogItem[];
     applied?: { city?: string; district?: string; bedrooms?: number };

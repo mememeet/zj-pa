@@ -40,6 +40,7 @@ export interface Row {
     | "text"
     | "heading"
     | "action"
+    | "transit"
     | "map"
     | "checklist"
     | "image"
@@ -372,6 +373,7 @@ export class Details {
         ...(demand ? { demand: demand.id } : {}),
       }),
     ]);
+    if (!more) this.selection.clear();
     this.offset = offset;
     this.filters = { ...values };
     this.catalog = more ? [...this.catalog, ...catalog.list] : catalog.list;

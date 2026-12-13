@@ -54,6 +54,10 @@ Component({
     monthly: "8432.08",
     mortgageError: "",
     compareTitles: [],
+    selectionCount: 0,
+    canCompare: false,
+    routeItems: [],
+    destination: "",
     mortgageKey: "",
     interest: "",
     principalPercent: 0,
@@ -89,7 +93,7 @@ Component({
       this.clearSensitive();
       this._action = null;
       this._scroll = 0;
-      this._positions = this._positions || {};
+      this._positions = {};
       this._views = this._views || new Map();
       this.setData({
         loading: true,
@@ -193,7 +197,7 @@ Component({
         await view.load(kind, id);
         if (generation !== this._generation || view !== this._view) return;
         this.paint();
-        const scrollTop = this._positions[this.pageKey()] || 0;
+        const scrollTop = back ? this._positions[this.pageKey()] || 0 : 0;
         this.setData({
           scrollTop,
           transition: back ? "slide-back" : this._stack.length ? "slide-in" : "",
@@ -215,8 +219,27 @@ Component({
       const gallery = (view as Details).rows.filter((x) => x.kind === "image" && x.image);
       const photoTabs = galleryTabs(gallery);
       const rows = (view as Details).rows.filter((x) => x.kind !== "image" || x === gallery[0]);
+      const routeItems = (
+        view.kind === "compare"
+          ? (view as Details).compared()
+          : view.kind === "listing" && view.detail && !view.id.startsWith("published:")
+            ? [view.detail]
+            : []
+      ).map((item: import("@rakazo/contracts/soulmate-client").CatalogItem) => {
+        const v = propertyView(item);
+        return {
+          title: v.title,
+          station: v.station || "",
+          city: item.city || view.filters?.city || view.thread?.propertyCards?.applied?.city || "",
+          marker: v.marker || null,
+        };
+      });
       this.setData({
         title: view.title,
+        selectionCount: view.selection.size,
+        canCompare: view.kind === "properties" && view.catalog.length + view.pending.length > 1,
+        routeItems,
+        destination: view.thread?.propertyCards?.metroTarget || "",
         gallery,
         photoTabs,
         photoGroup: "全部",
@@ -257,18 +280,6 @@ Component({
             values: items.map((x) => x.kind + (x.pending ? " · 条件待核实" : "")),
           },
         ];
-        const mapPins = items.flatMap((item, index) =>
-          item.marker
-            ? [
-                {
-                  ...item.marker,
-                  id: index + 1,
-                  title: item.title,
-                  callout: { content: item.title, display: "ALWAYS" },
-                },
-              ]
-            : [],
-        );
         const actions = (view as Details).rows.filter((r) => r.kind === "action");
         this.setData({
           compareTitles: items.map((x, i) => ({
@@ -277,7 +288,7 @@ Component({
             image: x.image,
           })),
           compareRows,
-          mapPins,
+
           mortgageKey: actions[items.length]?.key || "",
         });
       }
@@ -594,6 +605,22 @@ Component({
           .map((x: Row) => x.original || x.image!),
       });
     },
+    async compare() {
+      if (
+        this.data.busy ||
+        this._navigating ||
+        this._view.kind !== "properties" ||
+        this._view.selection.size < 2
+      )
+        return;
+      await this._view.navigate("compare");
+    },
+    clearSelection() {
+      if (this.data.busy || this._navigating) return;
+      this._view.selection.clear();
+      this._view.render();
+      this.paint();
+    },
     toggleFilters() {
       this.setData({ filtersOpen: !this.data.filtersOpen });
     },
@@ -616,6 +643,8 @@ Component({
         await this._view.search(this.data.filter);
         this._view.render();
         this.paint();
+        this.setData({ scrollTop: 0 });
+        this._scroll = 0;
       } catch (e) {
         this.setData({
           error: e instanceof Error ? e.message : "暂时无法筛选，请重试。",

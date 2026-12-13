@@ -535,3 +535,25 @@ test("availability notices replace stale prices in cards and details", async () 
   );
   assert.equal(propertyView(item).price, "700万起");
 });
+
+test("comparison shows known routes first and never draws an unverified property as a station", async () => {
+  const { routeView } = await load("lib/metro.ts");
+  const start = { name: "甲路", latitude: 30, longitude: 110 };
+  const end = { name: "乙路", latitude: 30.5, longitude: 110.4 };
+  const items = [{ title: "甲园" }, { title: "乙园" }, { title: "丙园" }];
+  const rows = [
+    { index: 0 },
+    { index: 1, start, changes: 1, stops: 10, legs: [{ line: "A", points: [start, end] }] },
+    { index: 2, start: end, changes: 0, stops: 0, legs: [] },
+  ];
+  const first = routeView(items, { rows, end });
+  assert.equal(first.selected, 2);
+  assert.equal(first.pins.length, 1);
+  assert.equal(first.rows.at(-1).index, 0);
+  const other = routeView(items, { rows, end }, 1);
+  assert.equal(other.pins.length, 2);
+  assert.equal(other.lines.length, 1);
+  assert.ok(other.center.latitude > 30 && other.center.latitude < 30.5);
+  assert.ok(other.center.scale < 12);
+  assert.equal(routeView(items, { rows: [{ index: 0 }] }).pins.length, 0);
+});

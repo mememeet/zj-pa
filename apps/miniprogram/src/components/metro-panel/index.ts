@@ -1,0 +1,160 @@
+import { call, toast } from "../../lib/api";
+import type { MetroItem, Plan } from "../../lib/metro";
+import { routeView } from "../../lib/metro";
+
+Component({
+  options: { styleIsolation: "apply-shared" },
+  properties: {
+    assistantId: { type: String, value: "" },
+    items: { type: Array, value: [] },
+    destination: { type: String, value: "" },
+  },
+  data: {
+    expanded: false,
+    dirty: false,
+    query: "",
+    error: "",
+    loading: false,
+    pins: [],
+    rows: [],
+    legs: [],
+    selected: -1,
+    lines: [],
+    source: "",
+    end: "",
+    origin: "",
+  },
+  observers: {
+    "items,destination": function (items: MetroItem[], destination: string) {
+      if (!items.length) return;
+      this._version = (this._version || 0) + 1;
+      this._plan = null;
+      const expanded = items.length === 1 || !!destination;
+      this.setData({
+        expanded,
+        dirty: false,
+        query: destination,
+        error: "",
+        origin: "",
+        end: "",
+        pins: [],
+        rows: [],
+        loading: false,
+      });
+      if (expanded) void this.load(destination);
+    },
+  },
+  lifetimes: {
+    detached() {
+      this._version++;
+    },
+  },
+  methods: {
+    toggle() {
+      this.setData({ expanded: !this.data.expanded });
+      if (this.data.expanded && !this._plan) void this.load(this.data.query);
+    },
+    input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      this._version++;
+      this._plan = null;
+      this.setData({
+        [e.currentTarget.dataset.key]: e.detail.value,
+        loading: false,
+        error: "",
+        end: "",
+        pins: [],
+        rows: [],
+        source: "",
+        legs: [],
+        lines: [],
+        dirty: true,
+      });
+    },
+    submit() {
+      void this.load(this.data.query.trim());
+    },
+    async load(destination: string) {
+      const items = this.properties.items as MetroItem[];
+      const city = items[0]?.city;
+      const version = ++this._version;
+      const origin = this.data.origin.trim();
+      const stations = items.map((item) => origin || (item.city === city ? item.station : ""));
+      this.setData({ loading: true, error: "", dirty: false });
+      const fallback = { rows: items.map((_, index) => ({ index })), source: "", imported: "" };
+      try {
+        const plan = await call<Plan>("metroRoutes", {
+          city,
+          stations,
+          destination,
+          assistantId: this.properties.assistantId,
+        });
+        if (version !== this._version) return;
+        this._plan = plan;
+        const error =
+          destination && !plan.end
+            ? plan.ambiguous
+              ? "请只填一个目的站。"
+              : "未匹配到目的站，请填写完整地铁站名。"
+            : "";
+        this.setData({
+          ...routeView(items, plan),
+          error,
+          source: `${plan.source} · ${plan.imported} 导入`,
+          end: plan.end?.name || "",
+        });
+      } catch {
+        if (version === this._version) {
+          this._plan = null;
+          this.setData({
+            ...routeView(items, fallback),
+            source: "",
+            end: "",
+            error: "地铁资料暂不可用，请稍后重试。",
+          });
+        }
+      } finally {
+        if (version === this._version) this.setData({ loading: false });
+      }
+    },
+    choose(e: WechatMiniprogram.BaseEvent) {
+      if (this._plan)
+        this.setData(
+          routeView(
+            this.properties.items as MetroItem[],
+            this._plan,
+            Number(e.currentTarget.dataset.index),
+          ),
+        );
+    },
+    async openMap() {
+      const pins = this.data.pins as { id: number; title: string }[];
+      if (!pins.length) return;
+      let pin = pins[this.data.end && pins.length > 1 ? 1 : 0];
+      if (!this.data.end && pins.length > 1) {
+        try {
+          const result = await wx.showActionSheet({ itemList: pins.map((p) => p.title) });
+          pin = pins[result.tapIndex];
+        } catch {
+          return;
+        }
+      }
+      this.showPin(pin.id);
+    },
+    locate(e: WechatMiniprogram.CustomEvent<{ markerId: number }>) {
+      this.showPin(e.detail.markerId);
+    },
+    showPin(id: number) {
+      const pin = this.data.pins.find((p: { id: number }) => p.id === id) as
+        | { latitude: number; longitude: number; title: string }
+        | undefined;
+      if (pin)
+        wx.openLocation({
+          latitude: pin.latitude,
+          longitude: pin.longitude,
+          name: pin.title,
+          scale: 15,
+          fail: () => toast(Error("暂时无法打开地图。")),
+        });
+    },
+  },
+});

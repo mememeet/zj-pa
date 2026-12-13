@@ -1,3 +1,4 @@
+const { chatRoute, localMetro } = require("./metro");
 const { intakeReply, criteria } = require("./intake");
 const { reviewedHome, homes } = require("./seller-home");
 const crypto = require("node:crypto");
@@ -94,6 +95,7 @@ const publicOps = new Set([
   "assetIntent",
   "assetCommit",
   "assetUrl",
+  "metroRoutes",
   "businessRead",
   "business",
   "approveProposal",
@@ -406,6 +408,23 @@ function createService({
       .update(JSON.stringify([op, arg]))
       .digest("hex");
     const call = (operation, input = arg) => rpc(owner, operation, input, requestId);
+    if (op === "metroRoutes") {
+      const state = await call("state", { assistantId: id(arg.assistantId) });
+      requireValue(state.assistant.role === "buyer", "请在买房助理中查看路线。");
+      requireValue(
+        Array.isArray(arg.stations) && arg.stations.length >= 1 && arg.stations.length <= 4,
+        "请选择一至四项。",
+      );
+      const graph = localMetro();
+      requireValue(
+        graph && graph.city === string(arg.city, 30).replace(/市$/, ""),
+        "暂无该城市的地铁线路资料。",
+      );
+      return graph.plan(
+        arg.stations.map((value) => string(value, 300)),
+        string(arg.destination || "", 80),
+      );
+    }
     if (op === "registerRunner") {
       requireValue(
         typeof arg.publicKey === "string" &&
@@ -602,6 +621,22 @@ function createService({
     }
     return result;
   }
-  return { dispatch, agent };
+  return {
+    agent,
+    async dispatch(...args) {
+      const result = await dispatch(...args);
+      const state = result?.state || result;
+      if (state?.propertyCards?.items?.length && state.assistant?.role === "buyer") {
+        const trip = chatRoute(state, localMetro());
+        if (trip)
+          state.propertyCards = {
+            ...state.propertyCards,
+            metroTarget: trip.end.name,
+            metroMessageId: trip.messageId,
+          };
+      }
+      return result;
+    },
+  };
 }
 module.exports = { createService, PublicError, parseReply, normalizeEvent };

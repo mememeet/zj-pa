@@ -1,0 +1,15 @@
+.metro{border-top:1px solid var(--sm-line);border-bottom:1px solid var(--sm-line);margin:6px 0 14px;}
+.metro-head,.query,.route,.leg{display:flex;width:100%;align-items:center;gap:9px;text-align:left;min-height:44px;}
+.metro-head{min-height:50px;font-weight:600;}
+.metro-body{padding:2px 0 14px;}
+.origin,.query,.routes,.single,.map,.legs{margin-bottom:10px;}
+.query .sm-button{min-height:44px;flex:none;}
+.route{font-size:13px;min-height:54px;padding:7px 10px;border-radius:12px;line-height:1.5;}
+.route .grow{overflow-wrap:anywhere;}
+.route>text{font-size:12px;font-weight:600;}
+.chosen{background:var(--sm-mist);color:var(--sm-deep);}
+.map{display:block;width:100%;height:208px;border-radius:12px;overflow:hidden;}
+.leg,.single{font-size:13px;font-weight:550;}
+.line{color:var(--sm-deep);padding:3px 7px;background:var(--sm-mist);border-radius:6px;}
+.sm-caption{line-height:1.65;}
+.native{min-height:44px;font-size:13px;display:flex;align-items:center;gap:6px;color:var(--sm-deep);justify-content:center;width:100%;}

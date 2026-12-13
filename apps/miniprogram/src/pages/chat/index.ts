@@ -188,11 +188,18 @@ Page({
     );
     const presentation = searchPresentation(thread);
     const replies = visualReplies(thread);
+    const deck = thread.propertyCards;
+    const pos = deck?.metroMessageId
+      ? thread.messages.findIndex((m) => m.id === deck.metroMessageId)
+      : -1;
+    const metroReply =
+      pos >= 0 ? thread.messages.slice(pos + 1).find((m) => m.kind !== "event") : undefined;
     const messages = thread.messages.map((m) => ({
       queried: m.kind === "user" && queried.has(m.id),
       ...m,
       anchor: `message-${m.id}`,
       focus: replies.get(m.id) || null,
+      metro: m.kind === "assistant" && m.id === metroReply?.id ? deck?.metroTarget : "",
       properties: m.id === presentation?.anchor ? presentation.items : [],
       assets: m.kind === "user" ? thread.assets.filter((a) => m.parts.includes(a.id)) : [],
     }));

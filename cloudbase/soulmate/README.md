@@ -82,3 +82,16 @@ rtk pnpm checks
 原文和记忆读取要求明确的来源、范围、当前会话与时限；单次授权使用后失效，撤销和过期由服务器验证。授权内容不写入总览历史和幂等回执。新建、选择与原话转交均有稳定回执，重复请求不重复建会话或发送。云端 JSON 空值可能被 SDK 转为 `{}`，读取路由回执必须检查结果类型。
 
 离线权限回归：`rtk proxy node --test cloudbase/soulmate/tests/overview.test.mjs`。真实隔离账号联调：`rtk proxy node cloudbase/soulmate/review/overview.mjs`，会调用现有配置的模型并写入专用联调数据；原始记录只存忽略提交的 `.build/overview-release/`，语义输出用 `evals/overview-v1.rubric.md` 评审。界面与测试边界见 [总览验收报告](evidence/2026-12-11-overview-mini/README.md)。
+
+## 上海地铁参考路线
+
+在仓库根目录构建前，将 `METRO_DIAGRAM` 指向已获使用许可的本地高德上海地铁线路图 JSON。原始资料和转换产物均留在仓库外或被忽略的构建目录。
+
+```sh
+rtk proxy node cloudbase/soulmate/scripts/prepare-metro.mjs "$METRO_DIAGRAM"
+rtk proxy node cloudbase/soulmate/scripts/build-function.mjs
+```
+
+HTTP 版本给第二条命令加 `--http`。两种构建共用输出目录，每次构建后检查 `cloudbase/soulmate/.build/function/build-info.json` 内的 `metro.json` 记录。更新快照需重新导入和构建。缺少 `.build/metro.json` 时不会沿用旧包里的线路，聊天不给出路线排序，详情仍可展示已核实的项目坐标。
+
+按候选资料的参考站到目的站比较，换乘少优先，同等换乘看站数。地图连线仅示意途经车站，无实时班次、步行接驳或门到门耗时。不读取设备位置。发布前复核线路快照的使用范围和时效。

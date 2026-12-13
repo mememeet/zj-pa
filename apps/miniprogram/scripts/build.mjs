@@ -36,6 +36,8 @@ async function copy(dir) {
   for (const item of await readdir(dir, { withFileTypes: true })) {
     const file = join(dir, item.name),
       name = relative(source, file);
+    // Only error notices use the danger palette and both render circle-alert.
+    if (/^assets\/icons\/(light|dark)\/danger\/(?!circle-alert\.png$)/.test(name)) continue;
     if (item.isDirectory()) await copy(file);
     else if (/\.(wxml|wxss|json|png|txt)$/.test(item.name)) {
       const target = join(out, "miniprogram", name);
@@ -94,7 +96,17 @@ await build({
   target: "es2020",
   minify: true,
 });
-if (reviewing)
+if (reviewing) {
+  let preview = null;
+  const source = join(root, "../../cloudbase/soulmate/.build/metro.json");
+  if (process.env.METRO_PREVIEW) {
+    const { createMetro } = createRequire(import.meta.url)(
+      "../../../cloudbase/soulmate/functions/soulmate/metro.js",
+    );
+    const graph = createMetro(JSON.parse(await readFile(source, "utf8")));
+    const [target, ...stations] = process.env.METRO_PREVIEW.split(",");
+    preview = { stations, target, plan: graph.plan(stations, target), map: graph.plan(stations) };
+  }
   await build({
     entryPoints: [join(root, "review/transport.ts")],
     outfile: join(out, "miniprogram/lib/transport.js"),
@@ -102,8 +114,12 @@ if (reviewing)
     platform: "neutral",
     format: "cjs",
     target: "es2020",
-    define: { __REVIEW_SCENARIO__: JSON.stringify(scenario) },
+    define: {
+      __REVIEW_SCENARIO__: JSON.stringify(scenario),
+      __METRO_PREVIEW__: JSON.stringify(preview),
+    },
   });
+}
 await writeFile(
   join(out, "project.config.json"),
   JSON.stringify(

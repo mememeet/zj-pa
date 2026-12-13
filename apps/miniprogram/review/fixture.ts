@@ -7,6 +7,12 @@ import type {
   Thread,
 } from "@rakazo/contracts/soulmate-client";
 
+declare const __METRO_PREVIEW__: {
+  stations: string[];
+  target: string;
+  plan: unknown;
+  map: unknown;
+} | null;
 const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 export const fixtureIds = {
   buyer: uuid(1),
@@ -17,7 +23,9 @@ export const fixtureIds = {
 };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const isIntake = (scenario: string) => scenario === "buyer-intake" || scenario === "route";
 export function fixtureState(scenario = "buyer") {
+  const intake = isIntake(scenario);
   const assistants: Bootstrap["assistants"] = [
     {
       id: fixtureIds.buyer,
@@ -290,7 +298,7 @@ export function fixtureState(scenario = "buyer") {
         parts: [],
       },
     );
-  if (scenario === "buyer-intake") {
+  if (intake) {
     buyer.assistant.facts = {};
     buyer.assistant.name = "宝山三房约100平";
     buyer.business.demand = {
@@ -406,24 +414,40 @@ export function fixtureState(scenario = "buyer") {
     });
   const catalog: CatalogItem[] = Array.from({ length: scenario === "long" ? 35 : 3 }, (_, i) => ({
     key: `reference-${i + 1}`,
-    title:
-      scenario === "buyer-intake"
-        ? ["宝山花园 · 南向三房", "公园里 · 三房", "新苑 · 三房"][i]
-        : ["阳光里的两居小家", "近公园的安静住宅", "通勤方便的南向两居"][i % 3],
+    ...(typeof __METRO_PREVIEW__ !== "undefined" && __METRO_PREVIEW__
+      ? { station: __METRO_PREVIEW__.stations[i % 3] }
+      : {}),
+    title: intake
+      ? ["宝山花园 · 南向三房", "公园里 · 三房", "新苑 · 三房"][i]
+      : ["阳光里的两居小家", "近公园的安静住宅", "通勤方便的南向两居"][i % 3],
     city: "上海",
     district: "宝山",
-    bedrooms: scenario === "buyer-intake" ? 3 : 2,
+    bedrooms: intake ? 3 : 2,
     price_min_wan: 430 + i * 12,
-    area_min_sqm: scenario === "buyer-intake" ? 100 + i * 3 : 82 + i * 3,
+    area_min_sqm: intake ? 100 + i * 3 : 82 + i * 3,
     source_as_of: "2026-11-25",
     source: { url: "https://example.com/source" },
   }));
-  if (scenario === "buyer-intake") {
+  if (intake) {
     buyer.propertyCards = {
       messageId: buyer.messages[5].id,
       applied: { city: "上海", district: "宝山" },
       items: catalog.map((x, i) => ({ ...x, ord: i + 1 })),
     };
+  }
+  if (
+    scenario === "route" &&
+    buyer.propertyCards &&
+    typeof __METRO_PREVIEW__ !== "undefined" &&
+    __METRO_PREVIEW__
+  ) {
+    const target = __METRO_PREVIEW__.target;
+    buyer.propertyCards.metroMessageId = uuid(901);
+    buyer.propertyCards.metroTarget = target;
+    buyer.messages.push(
+      { id: uuid(901), kind: "user", body: "这几套到" + target + "怎么走？", parts: [] },
+      { id: uuid(902), kind: "assistant", body: "可以按换乘次数和站数对比这三条路线。", parts: [] },
+    );
   }
   return { boot, threads, catalog, listing };
 }
@@ -485,7 +509,7 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
     input: Record<string, unknown> = {},
     requestId?: string,
   ): Promise<T> {
-    const writing = !["bootstrap", "state", "businessRead", "assetUrl"].includes(op);
+    const writing = !["metroRoutes", "bootstrap", "state", "businessRead", "assetUrl"].includes(op);
     if (writing)
       ledger.push({ op, ...(typeof input.action === "string" ? { action: input.action } : {}) });
     await pause(scenario === "loading" ? 4000 : writing ? latency * 3 : latency);
@@ -499,6 +523,18 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
     if (writing && requestId && receipts.has(requestId)) return clone(receipts.get(requestId)) as T;
     const thread = state.threads[String(input.assistantId)];
     let result: unknown = thread;
+    if (op === "metroRoutes") {
+      if (typeof __METRO_PREVIEW__ === "undefined" || !__METRO_PREVIEW__)
+        throw Error("无本地线路资料");
+      const preview = __METRO_PREVIEW__;
+      const value = input.destination === preview.target ? preview.plan : preview.map;
+      const data = clone(value) as { rows: unknown[] };
+      data.rows = (input.stations as string[]).map((s, index) => ({
+        ...(data.rows[preview.stations.indexOf(s)] as object),
+        index,
+      }));
+      return data as T;
+    }
     if (op === "overviewState") {
       if (input.useDefaultName && !state.boot.overview?.name)
         state.boot.overview = { name: "小安" };
@@ -731,7 +767,7 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
       else if (input.action === "catalogDetail")
         result = { result: state.catalog.find((c) => c.key === data.key) };
       else if (input.action === "listings")
-        result = { result: { list: scenario === "buyer-intake" ? [] : [state.listing] } };
+        result = { result: { list: isIntake(scenario) ? [] : [state.listing] } };
       else if (input.action === "board")
         result = {
           result: [
