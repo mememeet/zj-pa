@@ -1,0 +1,7 @@
+.build/
+.review/
+config.local.json
+project.private.config.json
+
+!src/design/
+!src/design/**

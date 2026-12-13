@@ -1,0 +1,205 @@
+class PublicError extends Error {}
+function requireValue(condition, message) {
+  if (!condition) throw new PublicError(message);
+}
+function value(text, max = 80) {
+  requireValue(typeof text === "string" && text.trim().length <= max, "输入内容格式或长度有误。");
+  return text.trim();
+}
+function id(text) {
+  requireValue(
+    typeof text === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(text),
+    "事项编号无效。",
+  );
+  return text;
+}
+
+const keys = ["budget", "rooms", "commute", "area"];
+function fields(input) {
+  requireValue(input && typeof input === "object", "请核对需求条件。");
+  return Object.fromEntries(
+    [...keys, ...["city", "size", "preferences"].filter((key) => key in input)].map((key) => [
+      key,
+      value(input[key] || ""),
+    ]),
+  );
+}
+// 提取明确表达过的条件。歧义或未提及的条件保留给用户确认。
+function extract(text, current = fields({})) {
+  const next = { ...current };
+  const budget = text.match(
+    /(?:预算|房款)\s*(\d+(?:\.\d+)?)\s*万(?:元)?\s*(以内|以下|之内|左右|以上)?/,
+  );
+  if (budget) next.budget = `房款${budget[1]}万${budget[2] || "（范围待确认）"}`;
+  const rooms = text.match(/([二两三四五2345])\s*(居|房|室)/);
+  if (rooms)
+    next.rooms = `${{ 两: "二", 2: "二", 3: "三", 4: "四", 5: "五" }[rooms[1]] || rooms[1]}居`;
+  const commute = text.match(/(?:通勤|单程)[^，。；,]{0,8}?(\d+)\s*分钟(以内|以下|左右|内)?/);
+  if (commute) next.commute = `${commute[1]}分钟${commute[2] || "（范围待确认）"}`;
+  else if (/通勤太远|通勤近|离公司近/.test(text)) next.commute = "希望通勤近一点";
+  const district = text.split(/[，。；,;！!？?]/).find((part) => part.includes("宝山"));
+  if (district) {
+    if (/不想|不考虑|不要|排除|不选|除了|除外/.test(district)) {
+      if (next.area === "宝山") next.area = "";
+    } else if (!/或者|还是|和|或|以外/.test(district)) next.area = "宝山";
+  }
+  return next;
+}
+
+function normalize(op, input) {
+  const required = (key, max) => {
+    const s = value(input[key], max);
+    requireValue(s.length > 0, "请填写完整信息。");
+    return s;
+  };
+  const version = () => {
+    requireValue(Number.isSafeInteger(input.revision) && input.revision > 0, "需求版本无效。");
+    return input.revision;
+  };
+  const current = () => ({ demand: id(input.demand), revision: version() });
+  const optionalDemand = input.demand ? { demand: id(input.demand) } : {};
+  switch (op) {
+    case "home":
+      return optionalDemand;
+    case "board":
+    case "opsHome":
+    case "sellerHome":
+      return {};
+    case "listings":
+      return {
+        ...optionalDemand,
+        city: value(input.city || "", 30),
+        district: value(input.district || "", 30),
+      };
+    case "catalogSearch":
+    case "agentProperties": {
+      const args = {
+        ...optionalDemand,
+        city: value(input.city || "上海", 30),
+        district: value(input.district || "", 30),
+        query: value(input.query || "", 100),
+        kind: value(input.kind || "", 30),
+      };
+      requireValue(
+        ["", "new_home_product", "resale_listing"].includes(args.kind),
+        "房源类型无效。",
+      );
+      for (const key of [
+        "max_price_wan",
+        "target_area_sqm",
+        "target_price_wan",
+        "min_area_sqm",
+        "max_area_sqm",
+        "bedrooms",
+        "limit",
+        "offset",
+      ])
+        if (input[key] !== undefined && input[key] !== null && input[key] !== "") {
+          requireValue(
+            typeof input[key] === "number" &&
+              Number.isFinite(input[key]) &&
+              input[key] >= 0 &&
+              input[key] <= 10000000,
+            "筛选数值无效。",
+          );
+          if (["bedrooms", "limit", "offset"].includes(key))
+            requireValue(Number.isSafeInteger(input[key]), "筛选数值应为整数。");
+          args[key] = input[key];
+        }
+      if (input.revision !== undefined) args.revision = version();
+      if (op === "agentProperties")
+        requireValue(!!optionalDemand.demand, "请先选择本人的找房需求。");
+      return args;
+    }
+    case "catalogDetail":
+      return { key: required("key", 100), ...optionalDemand };
+    case "create": {
+      const text = required("text", 1000);
+      return { text, fields: extract(text) };
+    }
+    case "privateNote":
+      return { ...current(), text: required("text", 1000) };
+    case "append": {
+      const text = required("text", 1000),
+        parsed = extract(text);
+      const patch = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== ""));
+      return {
+        ...current(),
+        text,
+        patch,
+        clearBaoshan: extract(text, { area: "宝山" }).area === "",
+      };
+    }
+    case "save":
+      return { ...current(), fields: fields(input.fields) };
+    case "confirm":
+      requireValue(input.audience === "approved_city_brokers", "请确认共享范围。");
+      return { ...current(), city: required("city", 30) };
+    case "accept":
+      return { ...current(), handoff: id(input.handoff), broker: id(input.broker) };
+    case "withdraw":
+      return { ...current(), handoff: id(input.handoff) };
+    case "applyBroker":
+      requireValue(input.agreed === true, "请同意服务约定。");
+      return {
+        name: required("name", 30),
+        city: required("city", 30),
+        organization: required("organization", 80),
+        verificationRef: required("verificationRef", 100),
+      };
+    case "offer":
+      return { handoff: id(input.handoff) };
+    case "brokerUpdate":
+      return { handoff: id(input.handoff), note: required("note", 240) };
+    case "publish": {
+      const price = Number(input.price);
+      requireValue(
+        input.consent === true && Number.isFinite(price) && price >= 0.01 && price < 10000000,
+        "请确认发布权及房价。",
+      );
+      return {
+        title: required("title", 60),
+        city: required("city", 30),
+        area: required("area", 30),
+        rooms: required("rooms", 16),
+        facts: value(input.facts || "", 500),
+        price,
+      };
+    }
+    case "unlist":
+      return { listing: id(input.listing), revision: version() };
+    case "ask":
+      return {
+        listing: id(input.listing),
+        revision: version(),
+        demand: id(input.demand),
+        question: required("question", 250),
+      };
+    case "answer":
+      return { id: id(input.id), answer: required("answer", 500) };
+    case "reviewBroker":
+    case "reviewListing": {
+      const reason = value(input.reason || "", 160);
+      requireValue(
+        typeof input.approve === "boolean" && (input.approve || reason),
+        "请确认审核结果及退回原因。",
+      );
+      return {
+        id: id(input.id),
+        approve: input.approve,
+        reason,
+        ...(op === "reviewListing" ? { revision: version() } : {}),
+      };
+    }
+    case "agentLocalDeliver":
+      return { ...input, ...current() };
+    case "agentLocalInput":
+    case "agentStart":
+    case "agentCheck":
+      return current();
+    default:
+      throw new PublicError("未知操作。");
+  }
+}
+
+module.exports = { normalize, PublicError };

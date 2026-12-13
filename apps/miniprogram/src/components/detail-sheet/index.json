@@ -1,0 +1,10 @@
+{
+  "component": true,
+  "styleIsolation": "apply-shared",
+  "usingComponents": {
+    "sm-sheet": "/components/sm-sheet/index",
+    "sm-icon": "/components/sm-icon/index",
+    "sm-state": "/components/sm-state/index",
+    "sm-markdown": "/components/sm-markdown/index"
+  }
+}

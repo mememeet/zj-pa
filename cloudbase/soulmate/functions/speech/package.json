@@ -1,0 +1,10 @@
+{
+  "name": "soulmate-speech",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.0",
+    "undici": "6.29.1"
+  }
+}

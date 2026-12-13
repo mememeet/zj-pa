@@ -421,3 +421,40 @@ it.each(outcomes)(
     expect(screen.error).toBeNull();
   },
 );
+
+it("binds an independent client and ignores its answer after its scope changes", async () => {
+  const result = deferred<string>();
+  const service = { write: vi.fn((_name: string) => result.promise) };
+  let key = "independent-a";
+  let independent!: ReturnType<typeof useSave<string, string, typeof service>>;
+  function Independent() {
+    independent = useSave({
+      client: service,
+      scopeKey: key,
+      save: (name: string, bound) => bound.write(name),
+      onSaved,
+    });
+    return null;
+  }
+  const show = () =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <Independent />
+        </QueryClientProvider>,
+      ),
+    );
+  await show();
+  await act(async () => independent.run("After"));
+  expect(service.write).toHaveBeenCalledWith("After");
+  scope.selected = "space-other";
+  await show();
+  expect(independent.pending).toBe(true);
+  key = "independent-b";
+  await show();
+  expect(independent.pending).toBe(false);
+  await act(async () => result.resolve("After"));
+  await settle();
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(scope.writes).toEqual([]);
+});

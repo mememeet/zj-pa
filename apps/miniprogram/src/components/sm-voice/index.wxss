@@ -1,0 +1,19 @@
+.listen{position:relative;z-index:10;}
+.guard{position:fixed;inset:0;}
+.bar{position:relative;display:flex;align-items:center;width:100%;min-height:57px;padding:5px 6px;border:1px solid var(--sm-line);border-radius:20px;background:var(--sm-paper);box-shadow:0 8px 35px #26314b0b;animation:listen-in .2s var(--motion-curve);}
+.cancel,.done,.disc,.wave,.center{display:flex;align-items:center;justify-content:center;}
+.cancel,.done{height:44px;width:44px;flex:none;border-radius:50%;}
+.disc{height:36px;width:36px;border-radius:50%;background:var(--sm-ink);}
+.center{flex:1;min-width:0;gap:12px;}
+.heard{min-width:0;font-size:15px;line-height:24px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.words{text-align:left;font-weight:400;}
+.wave{gap:3px;flex:none;height:28px;color:var(--sm-deep);}
+.wave view{width:3px;height:10px;background:currentColor;border-radius:4px;animation:pulse .88s ease-in-out infinite;transform-origin:center;}
+.wave view:nth-child(2),.wave view:nth-child(6){height:18px;animation-delay:-.24s;}
+.wave view:nth-child(3),.wave view:nth-child(5){height:24px;animation-delay:-.48s;}
+.wave view:nth-child(4){height:28px;animation-delay:-.63s;}
+.wave view:nth-child(5){animation-delay:-.34s;}
+.wave view:nth-child(6){animation-delay:-.12s;}
+@keyframes pulse{0%,100%{transform:scaleY(.32);opacity:.6}50%{transform:scaleY(1);opacity:1}}
+@keyframes listen-in{from{opacity:.5;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.bar,.wave view{animation:none}}

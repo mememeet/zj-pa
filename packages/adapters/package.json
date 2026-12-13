@@ -6,6 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./agent-desktop-host-screen": "./src/computers/screens/agent-desktop-host-screen.ts",
+    "./cloud-runtime": "./src/runtime/cloudbase/pi-cloud-runtime.ts",
+    "./cloud-tools": "./src/runtime/cloudbase/anjia.tool-definition.ts",
     "./cua-host-screen": "./src/computers/screens/cua-host-screen.ts",
     "./host-computer-server": "./src/computers/host/host-computer-server.ts",
     "./host-screen": "./src/computers/screens/host-screen.ts",

@@ -137,8 +137,11 @@ export function useSpaceQueries(): SpaceQueries {
  * another, a save that ends shows nothing and skips `onSaved` and `onFailed`; its request is never
  * cancelled.
  */
-export function useSave<Input = void, Saved = unknown>(options: {
-  save: (input: Input, rpc: RpcClient) => Promise<Saved>;
+export function useSave<Input = void, Saved = unknown, Client = RpcClient>(options: {
+  save: (input: Input, rpc: Client) => Promise<Saved>;
+  /** An independent service may bind its authenticated client and scope without an app space. */
+  client?: Client;
+  scopeKey?: string;
   /** The reads the save makes out of date, which may depend on what was saved. */
   stale?: readonly QueryKey[] | ((input: Input) => readonly QueryKey[]);
   onSaved?: (saved: Saved, input: Input) => unknown;
@@ -153,8 +156,12 @@ export function useSave<Input = void, Saved = unknown>(options: {
   const userId = useQueryUserId();
   const boundSpaceId = useBoundSpaceId();
   const scopeNow = () => {
-    const spaceId = boundSpaceId === undefined ? selectedSpaceId() : boundSpaceId;
-    return { spaceId, key: scopePath(userId, spaceId).join("\n") };
+    const spaceId = options.scopeKey
+      ? null
+      : boundSpaceId === undefined
+        ? selectedSpaceId()
+        : boundSpaceId;
+    return { spaceId, key: options.scopeKey ?? scopePath(userId, spaceId).join("\n") };
   };
   const [saves, setSaves] = useState<
     Record<string, { input: Input; pending: boolean; error: Error | null }>
@@ -185,7 +192,8 @@ export function useSave<Input = void, Saved = unknown>(options: {
         if (mounted.current)
           setSaves((now) => ({ ...now, [key]: { input, pending: false, error } }));
       };
-      const rpc = spaceId ? rpcForSpace(spaceId) : createSpaceRpc(null);
+      const rpc =
+        options.client ?? ((spaceId ? rpcForSpace(spaceId) : createSpaceRpc(null)) as Client);
       void (async () => save(input, rpc))().then(
         async (saved) => {
           const reads = typeof stale === "function" ? stale(input) : stale;

@@ -1,0 +1,9 @@
+{
+  "appId": "touristappid",
+  "env": "your-cloudbase-env",
+  "functionName": "soulmate-agent-runtime",
+  "transport": "http",
+  "replyStream": false,
+  "region": "ap-shanghai",
+  "accessKey": "your-publishable-key"
+}

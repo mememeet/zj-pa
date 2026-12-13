@@ -1,0 +1,166 @@
+const crypto = require("node:crypto");
+const { PublicError } = require("./business");
+const { overviewInstructions } = require("./overview.prompt.ts");
+const domains = [
+  { id: "anjia", label: "我的安家知己", short: "安家", icon: "house", available: true },
+  { id: "play", label: "我要去玩", short: "游玩", icon: "compass", available: false },
+  { id: "work", label: "我要找工作", short: "工作", icon: "briefcase-business", available: false },
+  { id: "friends", label: "我要交友", short: "交友", icon: "heart", available: false },
+  { id: "food", label: "我要吃好吃的", short: "美食", icon: "utensils", available: false },
+];
+function requireValue(value, message = "暂时没能理解，请再说具体一点。") {
+  if (!value) throw new PublicError(message);
+}
+function planFor(raw, context) {
+  let plan;
+  try {
+    plan = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  } catch {
+    throw new PublicError("暂时没能理解，请保留想法后重试。");
+  }
+  requireValue(plan && ["route", "summary", "private", "chat", "clarify"].includes(plan.action));
+  requireValue(domains.some((d) => d.id === plan.domain) || plan.domain === "none");
+  requireValue(plan.role === null || ["buyer", "seller", "broker"].includes(plan.role));
+  requireValue(typeof plan.city === "string" && plan.city.length <= 30);
+  requireValue(typeof plan.forceNew === "boolean" && typeof plan.historyOnly === "boolean");
+  requireValue(
+    Array.isArray(plan.assistantIds) && plan.assistantIds.length <= context.assistants.length,
+  );
+  requireValue(plan.assistantIds.every((id) => context.assistants.some((a) => a.id === id)));
+  requireValue(
+    Array.isArray(plan.scopes) && plan.scopes.every((s) => ["messages", "memory"].includes(s)),
+  );
+  requireValue(typeof plan.reply === "string" && plan.reply.length <= 1000);
+  return plan;
+}
+function decisionFor(plan, context) {
+  const domain = domains.find((d) => d.id === plan.domain);
+  if (domain && !domain.available)
+    return { kind: "notice", reply: `${domain.short}领域暂未开通。` };
+  const all = context.assistants;
+  let found = plan.assistantIds.map((id) => all.find((a) => a.id === id));
+  if (plan.action === "chat" || plan.action === "clarify")
+    return { kind: "chat", reply: plan.reply || "想先做哪件事？" };
+  if (plan.action === "summary")
+    return {
+      kind: "summary",
+      reply: "这是目前可以继续的进展。",
+      sources: found.length ? found : all,
+    };
+  if (plan.action === "private") {
+    requireValue(plan.scopes.length > 0);
+    if (!found.length) found = all;
+    if (found.length === 1)
+      return {
+        kind: "permission",
+        assistantId: found[0].id,
+        sourceName: found[0].name,
+        scopes: [...new Set(plan.scopes)],
+        reply: "查看具体内容前，请确认来源和读取范围。",
+      };
+    return found.length
+      ? {
+          kind: "choice",
+          purpose: "permission",
+          choices: found,
+          scopes: [...new Set(plan.scopes)],
+          reply: "你想查看哪位知己？",
+        }
+      : { kind: "notice", reply: "还没有可查看的领域知己。" };
+  }
+  requireValue(plan.domain === "anjia");
+  if (!plan.role && !plan.historyOnly && !found.length)
+    return { kind: "chat", reply: "这次想买房、卖房，还是处理经纪服务？" };
+  found = found.filter(
+    (a) => (!plan.role || a.role === plan.role) && (!plan.city || !a.city || a.city === plan.city),
+  );
+  if (!found.length && !plan.forceNew)
+    found = all.filter(
+      (a) =>
+        (!plan.role || a.role === plan.role) && (!plan.city || !a.city || a.city === plan.city),
+    );
+  if (plan.forceNew) found = [];
+  if (found.length > 1)
+    return {
+      kind: "choice",
+      purpose: "route",
+      choices: found,
+      historyOnly: plan.historyOnly,
+      reply: "想接着哪位安家知己聊？",
+    };
+  if (found.length === 1)
+    return { kind: "route", assistantId: found[0].id, historyOnly: plan.historyOnly };
+  if (plan.historyOnly && !plan.forceNew)
+    return { kind: "notice", reply: "还没有找到这段历史对话，可以新建一位知己开始。" };
+  requireValue(["buyer", "seller", "broker"].includes(plan.role));
+  return { kind: "route", create: true, role: plan.role, city: plan.city, historyOnly: false };
+}
+function createOverview({ rpc, complete, defaultConnection, box, ensureDefaultConnection }) {
+  const pending = new Map();
+  async function send(owner, arg, requestId) {
+    const fingerprint = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(["overviewSend", arg]))
+      .digest("hex");
+    const receipt = await rpc(owner, "overviewReceipt", { fingerprint }, requestId);
+    if (receipt?.kind) {
+      if (receipt.kind === "route" && receipt.created) await ensureDefaultConnection(owner);
+      return receipt;
+    }
+    const context = await rpc(owner, "overviewContext", {});
+    requireValue(context.name, "请先为总览知己命名。");
+    const config = await defaultConnection?.();
+    requireValue(
+      config?.settings && config.encryptedSecret,
+      "总览知己的模型连接尚未配置，请联系管理员。",
+    );
+    requireValue(
+      typeof arg.text === "string" && arg.text.trim().length > 0 && arg.text.length <= 6000,
+      "请填写1到6000字的想法。",
+    );
+    let raw;
+    try {
+      raw = await complete(config.settings, box.open(config.encryptedSecret), [
+        { role: "system", content: overviewInstructions },
+        { role: "user", content: JSON.stringify({ context, text: arg.text }) },
+      ]);
+    } catch (error) {
+      throw new PublicError(error.message);
+    }
+    const decision = decisionFor(planFor(raw, context), context);
+    const result = await rpc(
+      owner,
+      "overviewApply",
+      { text: arg.text.trim(), decision, _fingerprint: fingerprint },
+      requestId,
+    );
+    if (result.kind === "route" && result.created) await ensureDefaultConnection(owner);
+    return result;
+  }
+  async function dispatch(owner, op, arg, requestId) {
+    if (op === "overviewState")
+      return {
+        ...(await rpc(owner, op, { useDefaultName: arg.useDefaultName === true })),
+        domains,
+      };
+    if (op === "overviewSend") {
+      const key = `${owner}:${requestId}`,
+        fingerprint = JSON.stringify(arg),
+        previous = pending.get(key);
+      if (previous) {
+        requireValue(previous.fingerprint === fingerprint, "操作编号已用于其他内容。");
+        return previous.promise;
+      }
+      const promise = send(owner, arg, requestId);
+      pending.set(key, { fingerprint, promise });
+      try {
+        return await promise;
+      } finally {
+        pending.delete(key);
+      }
+    }
+    return rpc(owner, op, arg, requestId);
+  }
+  return { dispatch };
+}
+module.exports = { createOverview, planFor, decisionFor, domains };

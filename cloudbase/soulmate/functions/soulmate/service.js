@@ -1,0 +1,607 @@
+const { intakeReply, criteria } = require("./intake");
+const { reviewedHome, homes } = require("./seller-home");
+const crypto = require("node:crypto");
+const { normalize, PublicError } = require("./business");
+const { endpoint } = require("./provider");
+const { instructions } = require("./soulmate.prompt");
+const { parseReply } = require("./reply");
+
+const roles = new Set(["buyer", "seller", "broker"]);
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const reads = {
+  business: new Set(["home", "sellerHome", "board", "listings"]),
+  journey: new Set(["home", "search", "searchPermission"]),
+  catalog: new Set(["catalogSearch", "catalogDetail", "agentProperties"]),
+};
+const businessRoles = {
+  buyer: new Set([
+    "home",
+    "create",
+    "append",
+    "privateNote",
+    "save",
+    "confirm",
+    "accept",
+    "withdraw",
+    "listings",
+    "ask",
+  ]),
+  seller: new Set(["sellerHome", "publish", "unlist", "answer"]),
+  broker: new Set(["home", "board", "applyBroker", "offer", "brokerUpdate"]),
+};
+const journeyActions = new Set([
+  "draftAssist",
+  "demandAssist",
+  "draftCreate",
+  "draftClaim",
+  "draftSave",
+  "draftSubmit",
+  "open",
+  "humanAnswer",
+  "connectConfirm",
+  "payRequest",
+  "message",
+  "book",
+  "bookingReply",
+  "bookingAccept",
+  "visit",
+  "terms",
+  "termsConfirm",
+  "handling",
+  "serviceReply",
+  "serviceProgress",
+  "serviceAck",
+  "evidence",
+  "resultConfirm",
+  "sold",
+  "delegate",
+  "jointConsent",
+  "revoke",
+  "resume",
+  "expire",
+  "redCard",
+  "listingChange",
+  "reconfirm",
+  "close",
+  "refund",
+  "brokerConnect",
+  "brokerConfirm",
+  "brokerPayRequest",
+  "brokerMessage",
+  "intent",
+  "expireInvitation",
+]);
+const publicOps = new Set([
+  "overviewState",
+  "overviewName",
+  "overviewSend",
+  "overviewChoose",
+  "overviewGrant",
+  "overviewRevoke",
+  "overviewRead",
+  "bootstrap",
+  "createAssistant",
+  "preferences",
+  "state",
+  "draft",
+  "send",
+  "retryRun",
+  "cancelRun",
+  "saveMemory",
+  "deleteMemory",
+  "saveConnection",
+  "deleteConnection",
+  "assetIntent",
+  "assetCommit",
+  "assetUrl",
+  "businessRead",
+  "business",
+  "approveProposal",
+  "rejectProposal",
+  "retryJob",
+  "registerRunner",
+  "worker",
+  "reviewOpsHome",
+  "reviewOperation",
+]);
+function requireValue(test, message) {
+  if (!test) throw new PublicError(message);
+}
+function string(value, max = 1000) {
+  requireValue(typeof value === "string" && value.trim().length <= max, "输入内容格式或长度有误。");
+  return value.trim();
+}
+function id(value) {
+  requireValue(typeof value === "string" && uuid.test(value), "事项编号无效。");
+  return value;
+}
+function normalizeEvent(event) {
+  requireValue(
+    event &&
+      typeof event === "object" &&
+      JSON.stringify(event).length < (event.op === "worker" ? 650000 : 40000),
+    "请求内容过长。",
+  );
+  requireValue(publicOps.has(event.op), "此操作当前不可用。");
+  const arg = event.input ?? {};
+  requireValue(arg && typeof arg === "object" && !Array.isArray(arg), "输入内容格式有误。");
+  if (arg.assistantId !== undefined) id(arg.assistantId);
+  return {
+    op: event.op,
+    arg,
+    requestId: event.requestId ? id(event.requestId) : crypto.randomUUID(),
+  };
+}
+function createService({
+  rpc,
+  box,
+  complete,
+  assetUrl,
+  runtime,
+  readMaterial,
+  wake,
+  defaultConnection,
+}) {
+  const sourceRpc = rpc;
+  rpc = async (...args) => require("./reply").readableReplyState(await sourceRpc(...args));
+  const defaultBindings = new Map();
+  const overview = require("./overview").createOverview({
+    rpc,
+    complete,
+    defaultConnection,
+    box,
+    ensureDefaultConnection,
+  });
+  async function ensureDefaultConnection(owner) {
+    if (defaultBindings.has(owner)) return defaultBindings.get(owner);
+    const pending = bindDefaultConnection(owner);
+    defaultBindings.set(owner, pending);
+    try {
+      return await pending;
+    } finally {
+      defaultBindings.delete(owner);
+    }
+  }
+  async function bindDefaultConnection(owner) {
+    const config = await defaultConnection?.();
+    if (!config) return;
+    const boot = await rpc(owner, "bootstrap", {});
+    const missing = boot.assistants.filter(
+      (a) => !boot.connections.some((c) => c.assistant_ids.includes(a.id)),
+    );
+    if (!missing.length) return;
+    requireValue(config.encryptedSecret && config.settings, "默认模型连接尚未配置。");
+    box.open(config.encryptedSecret);
+    const existing = boot.connections.find(
+      (c) => c.label === config.label && c.settings.execution === "cloud",
+    );
+    const input = {
+      ...(existing ? { id: existing.id } : {}),
+      label: string(config.label || "AI模型", 40),
+      settings: { ...config.settings, execution: "cloud" },
+      secret: config.encryptedSecret,
+      assistantIds: [...new Set([...(existing?.assistant_ids || []), ...missing.map((a) => a.id)])],
+    };
+    input._fingerprint = crypto.createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    await rpc(owner, "saveConnection", input, crypto.randomUUID());
+  }
+  const agent = runtime
+    ? require("./agent-host").createAgentHost({
+        rpc,
+        box,
+        runtime,
+        complete,
+        readMaterial,
+        prepareBusiness,
+        defer: !!wake,
+      })
+    : null;
+  async function execute(owner, assistantId, runId, onReply) {
+    if (agent) {
+      // Return this turn's actual receipt. Durable jobs still cover disconnects and other owners.
+      return agent.execute(owner, assistantId, runId, "cloud", onReply);
+    }
+    const attemptId = crypto.randomUUID();
+    const internal = (op, input) =>
+      rpc(owner, op, { assistantId, runId, attemptId, ...input }, crypto.randomUUID());
+    const claim = await internal("claimRun");
+    if (!claim.claimed) return rpc(owner, "state", { assistantId });
+    try {
+      const context = await internal("runtimeContext");
+      requireValue(context.connection, "请先在侧栏「连接」中，为这位助理配置模型连接。");
+      const state = context.state;
+      const history = state.messages
+        .filter((m) => m.kind !== "event")
+        .slice(-40)
+        .map((m) => ({
+          role: m.kind,
+          content: m.body || "我添加了素材，请先确认可以读取的内容。",
+        }));
+      const response = await complete(
+        context.connection.settings,
+        box.open(context.connection.secret),
+        [
+          {
+            role: "system",
+            content: instructions(
+              state.assistant.role,
+              context.memories,
+              state.assistant.role === "buyer"
+                ? {
+                    ...state.assistant.facts,
+                    ...state.business?.demand?.fields,
+                    ...state.assistant.buyer_changes?.fields,
+                  }
+                : state.assistant.role === "broker"
+                  ? {
+                      ...state.business?.brokerDraft,
+                      status: state.business?.broker?.status,
+                      reviewNote: state.business?.broker?.review_note,
+                    }
+                  : state.assistant.facts,
+              homes(state),
+            ),
+          },
+          ...history,
+        ],
+      );
+      return await internal("finishRun", intakeReply(parseReply(response), state, runId));
+    } catch (error) {
+      return internal("failRun", {
+        error:
+          error instanceof PublicError ? error.message : "回复暂未完成，请检查模型连接后重试。",
+      });
+    }
+  }
+  async function prepareBusiness(owner, op, arg, fingerprint, patch = {}) {
+    const state = await rpc(owner, "state", { assistantId: id(arg.assistantId) });
+    const { channel, action } = arg;
+    const read = reads[channel]?.has(action);
+    requireValue((op === "businessRead") === !!read, "业务操作类型不一致。");
+    requireValue(
+      arg.input && typeof arg.input === "object" && !Array.isArray(arg.input),
+      "请核对事项内容。",
+    );
+    let filters = {};
+    if (action === "listings" || (channel === "catalog" && action !== "catalogDetail")) {
+      const selected = arg.input.demand
+        ? state.business?.demand?.id === arg.input.demand
+          ? state.business.demand
+          : (
+              await rpc(owner, "businessRead", {
+                assistantId: arg.assistantId,
+                channel: "business",
+                action: "home",
+                input: { demand: id(arg.input.demand) },
+              })
+            ).result.demand
+        : undefined;
+      const changes = state.assistant.buyer_changes;
+      const fields = {
+        ...selected?.fields,
+        ...(selected && changes?.id === selected.id ? changes.fields : {}),
+        ...patch,
+      };
+      filters = criteria(fields);
+    }
+    if (channel === "business") {
+      requireValue(
+        businessRoles[state.assistant.role]?.has(action),
+        "当前助理身份不能执行此操作。",
+      );
+      arg.input = normalize(action, arg.input);
+      if (action === "listings")
+        arg.input._match = { ...filters, district: arg.input.district || filters.district || "" };
+      arg.input._fingerprint = fingerprint;
+    } else if (channel === "journey") {
+      requireValue(read || journeyActions.has(action), "此流程操作当前不可用。");
+      if (!read && !["draftCreate", "draftAssist", "demandAssist", "open"].includes(action)) {
+        if (action.startsWith("draft")) id(arg.input.draft);
+        else id(arg.input.case);
+        requireValue(
+          Number.isSafeInteger(arg.input.revision) && arg.input.revision > 0,
+          "事项版本无效，请重新打开详情。",
+        );
+      }
+      if (action === "open") {
+        id(arg.input.listing);
+        id(arg.input.demand);
+        requireValue(
+          Number.isSafeInteger(arg.input.demand_revision) && arg.input.demand_revision > 0,
+          "需求版本无效。",
+        );
+      }
+      if (action === "search" || action === "searchPermission" || action === "demandAssist")
+        id(arg.input.demand);
+      if (arg.input.data !== undefined)
+        requireValue(
+          arg.input.data && typeof arg.input.data === "object" && !Array.isArray(arg.input.data),
+          "事项内容格式有误。",
+        );
+      const details = arg.input.data || {};
+      if (action === "draftSubmit") {
+        const target = homes(state).find((d) => d.id === arg.input.draft);
+        if (arg.input.review || target?.body?.intake) {
+          if (target?.body.evidence_ref && arg.input.review && !arg.input.review.evidence_ref)
+            arg.input.review.evidence_ref = target.body.evidence_ref;
+          arg.input.review = reviewedHome(arg.input);
+        }
+      }
+      if (action === "book" || (action === "bookingReply" && details.decision === "counter")) {
+        requireValue(
+          typeof details.time === "string" &&
+            /(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(details.time) &&
+            Number.isFinite(Date.parse(details.time)) &&
+            Date.parse(details.time) > Date.now(),
+          "请选择未来的预约时间，并确认时区。",
+        );
+      }
+      if (["message", "humanAnswer", "visit", "serviceProgress"].includes(action))
+        requireValue(string(details.text, 1000).length > 0, "请填写需要提交的内容。");
+      if (action === "bookingReply")
+        requireValue(
+          ["confirm", "counter", "cancel"].includes(details.decision),
+          "请选择预约回复。",
+        );
+      arg.input = { ...arg.input, op: action };
+    } else {
+      requireValue(
+        channel === "catalog" && state.assistant.role === "buyer" && read,
+        "当前助理无法查看这些房源。",
+      );
+      if (action !== "catalogDetail") {
+        requireValue(string(arg.input.city || "", 30).length > 0, "请先选择找房城市。");
+        arg.input = {
+          ...filters,
+          ...arg.input,
+          district: arg.input.district || filters.district || "",
+        };
+      }
+      arg.input = normalize(action, arg.input);
+      arg.input._fingerprint = fingerprint;
+    }
+    if (op === "business") {
+      requireValue(string(arg.label, 100).length > 0, "请确认操作内容。");
+      // Explicitly confirmed fields only; arbitrary client facts never enter the model context.
+      arg.facts =
+        action === "save" ? arg.input.fields : action === "create" ? arg.input.fields : {};
+    }
+
+    return arg;
+  }
+  const localWorker = agent ? require("./local-runner").createRunnerHost({ rpc, agent }) : null;
+  async function dispatch(owner, event, onReply) {
+    requireValue(typeof owner === "string" && owner.length > 0 && owner.length < 300, "请先登录。");
+    const { op, arg, requestId } = normalizeEvent(event);
+    if (op.startsWith("overview")) {
+      if (op === "overviewName")
+        requireValue(
+          Array.from(string(arg.name, 100)).length >= 1 && Array.from(arg.name.trim()).length <= 12,
+          "名字需要1到12个字。",
+        );
+      if (op === "overviewSend") requireValue(string(arg.text, 6000).length > 0, "请先填写想法。");
+      if (op === "overviewChoose") {
+        id(arg.turnId);
+        id(arg.assistantId);
+      }
+      if (["overviewGrant", "overviewRead"].includes(op)) id(arg.sessionId);
+      if (["overviewRevoke", "overviewRead"].includes(op)) id(arg.grantId);
+      if (op === "overviewGrant") {
+        id(arg.assistantId);
+        requireValue(arg.agreed === true, "请核对读取范围后确认。");
+        requireValue(
+          Array.isArray(arg.scopes) &&
+            arg.scopes.length > 0 &&
+            arg.scopes.length <= 2 &&
+            arg.scopes.every((s) => ["messages", "memory"].includes(s)),
+          "请选择读取范围。",
+        );
+        requireValue(["once", "session"].includes(arg.duration), "请选择授权有效期。");
+      }
+      return overview.dispatch(owner, op, arg, requestId);
+    }
+    // The fingerprint precedes encryption so a retried save uses the same operation identity.
+    const fingerprint = crypto
+      .createHash("sha256")
+      .update(JSON.stringify([op, arg]))
+      .digest("hex");
+    const call = (operation, input = arg) => rpc(owner, operation, input, requestId);
+    if (op === "registerRunner") {
+      requireValue(
+        typeof arg.publicKey === "string" &&
+          arg.publicKey.length < 1000 &&
+          crypto.createPublicKey(arg.publicKey).asymmetricKeyType === "ed25519",
+        "执行器公钥无效。",
+      );
+      arg.label = string(arg.label || "本机执行器", 40);
+    }
+    if (op === "worker") {
+      requireValue(localWorker, "执行器尚未配置。");
+      return localWorker(owner, arg);
+    }
+    if (op === "approveProposal") {
+      id(arg.assistantId);
+      id(arg.id);
+      requireValue(agent, "Agent尚未配置。");
+      return agent.approve(owner, arg);
+    }
+    if (op === "rejectProposal") {
+      id(arg.assistantId);
+      id(arg.id);
+    }
+    if (op === "retryJob") {
+      id(arg.assistantId);
+      id(arg.jobId);
+      const state = await call("jobRetry", arg);
+      if (agent) await agent.drain(owner, "cloud", true);
+      return agent ? call("state", { assistantId: arg.assistantId }) : state;
+    }
+    if (op === "reviewOperation") {
+      requireValue(
+        ["reviewListing", "reviewBroker", "testReceipt", "brokerTestReceipt", "evidence"].includes(
+          arg.action,
+        ),
+        "联调操作未开放。",
+      );
+      requireValue(
+        arg.input && typeof arg.input === "object" && !Array.isArray(arg.input),
+        "请核对联调操作内容。",
+      );
+      if (arg.action.startsWith("review")) arg.input = normalize(arg.action, arg.input);
+      else {
+        id(arg.input.case);
+        requireValue(
+          Number.isInteger(arg.input.revision) && arg.input.revision > 0,
+          "事项版本无效。",
+        );
+      }
+      arg.input._fingerprint = fingerprint;
+    }
+    if (op === "createAssistant")
+      requireValue(roles.has(arg.role), "请选择买家、卖家或经纪人身份。");
+    if (op === "send") {
+      string(arg.text ?? "", 6000);
+      requireValue(
+        Array.isArray(arg.assets) && arg.assets.length <= 8,
+        "每条消息最多添加 8 份素材。",
+      );
+      arg.assets.forEach(id);
+    }
+    if (["retryRun", "cancelRun"].includes(op)) id(arg.runId);
+    if (op === "draft") string(arg.text, 6000);
+    if (op === "preferences") {
+      for (const key of Object.keys(arg))
+        requireValue(
+          ["lastAssistant", "appearance", "notifications"].includes(key),
+          "未知的偏好设置。",
+        );
+      if (arg.lastAssistant) id(arg.lastAssistant);
+      if (arg.appearance)
+        requireValue(["light", "dark", "system"].includes(arg.appearance), "外观设置无效。");
+      if (arg.notifications !== undefined)
+        requireValue(typeof arg.notifications === "boolean", "通知设置无效。");
+    }
+    if (op === "saveMemory") requireValue(string(arg.text).length > 0, "请填写记忆。");
+    if (["deleteMemory", "deleteConnection"].includes(op)) id(arg.id);
+    if (op === "saveConnection") {
+      if (arg.id) id(arg.id);
+      requireValue(string(arg.label, 40).length > 0, "请填写连接名称。");
+      requireValue(arg.settings && string(arg.settings.model, 120).length > 0, "请填写模型名称。");
+      if (arg.settings.execution === "local") {
+        requireValue(await call("runnerInfo", {}), "请先连接本机执行器。");
+        const localRuntime = arg.settings.localRuntime || "openai-compatible";
+        requireValue(["codex", "openai-compatible"].includes(localRuntime), "本机执行方式无效。");
+        arg.settings = {
+          execution: "local",
+          localRuntime,
+          baseUrl: "local",
+          model: arg.settings.model,
+        };
+        arg.secret = box.seal("local-runner");
+      } else {
+        const contextWindow = arg.settings.contextWindow;
+        const thinkingMode = arg.settings.thinkingMode;
+        const reasoningEffort = arg.settings.reasoningEffort;
+        const maxTokens = arg.settings.maxTokens;
+        if (reasoningEffort !== undefined)
+          requireValue(["low", "high", "max"].includes(reasoningEffort), "推理强度无效。");
+        if (maxTokens !== undefined)
+          requireValue(
+            Number.isInteger(maxTokens) && maxTokens >= 1024 && maxTokens <= 65536,
+            "输出容量需在1024到65536之间。",
+          );
+        requireValue(!(thinkingMode && reasoningEffort), "请使用模型支持的单一种推理设置。");
+        if (contextWindow !== undefined)
+          requireValue(
+            Number.isInteger(contextWindow) && contextWindow >= 8192 && contextWindow <= 1048576,
+            "上下文容量需在8192到1048576之间。",
+          );
+        if (thinkingMode !== undefined)
+          requireValue(
+            ["enabled", "disabled"].includes(thinkingMode),
+            "请选择模型支持的思考模式。",
+          );
+        try {
+          endpoint(string(arg.settings.baseUrl, 500));
+        } catch (e) {
+          throw new PublicError(e.message);
+        }
+        arg.settings = {
+          execution: "cloud",
+          baseUrl: arg.settings.baseUrl,
+          model: arg.settings.model,
+          ...(contextWindow !== undefined ? { contextWindow } : {}),
+          ...(thinkingMode !== undefined ? { thinkingMode } : {}),
+          ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
+        };
+      }
+      requireValue(
+        Array.isArray(arg.assistantIds) && arg.assistantIds.length <= 100,
+        "请选择连接使用范围。",
+      );
+      arg.assistantIds.forEach(id);
+      if (!arg.id) requireValue(string(arg.secret, 4096).length > 0, "请填写连接密钥。");
+      if (arg.secret && arg.settings.execution !== "local")
+        arg.secret = box.seal(string(arg.secret, 4096));
+    }
+    if (op === "assetIntent") {
+      requireValue(
+        string(arg.name, 200).length > 0 &&
+          Number.isInteger(arg.size) &&
+          arg.size > 0 &&
+          arg.size <= 10485760,
+        "单份素材需要在 10MB 以内。",
+      );
+      requireValue(
+        ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"].includes(
+          arg.mime,
+        ),
+        "暂时支持图片、PDF 和文本。",
+      );
+    }
+    if (op === "assetCommit") {
+      id(arg.id);
+      string(arg.fileId, 1000);
+    }
+    if (op === "assetUrl") {
+      const state = await call("state", { assistantId: id(arg.assistantId) });
+      const asset = state.assets.find((item) => item.id === id(arg.id) && item.file_id);
+      requireValue(asset, "素材不属于这位助理。");
+      if (asset.file_id.startsWith("cloud://")) return { url: await assetUrl(asset.file_id) };
+      const slash = asset.file_id.indexOf("/");
+      requireValue(slash > 0, "素材地址无效。");
+      return { bucket: asset.file_id.slice(0, slash), path: asset.file_id.slice(slash + 1) };
+    }
+    if (op === "businessRead" || op === "business")
+      await prepareBusiness(owner, op, arg, fingerprint);
+    arg._fingerprint = fingerprint;
+    const result = await call(op);
+    if (defaultConnection && ["bootstrap", "createAssistant"].includes(op)) {
+      await ensureDefaultConnection(owner);
+      return rpc(
+        owner,
+        op === "bootstrap" ? "bootstrap" : "state",
+        op === "bootstrap" ? {} : { assistantId: result.assistant.id },
+      );
+    }
+    if (op === "businessRead" && arg.channel === "catalog") {
+      result.result.notice =
+        "新房资料表示项目产品，二手房资料表示来源挂牌；具体价格、信息时效和交易状态需进一步核实。";
+    }
+    if (op === "send" || op === "retryRun")
+      return execute(
+        owner,
+        arg.assistantId,
+        result.runId,
+        op === "send" && !arg.assets.length ? onReply : undefined,
+      );
+    if (agent && op === "business") {
+      await agent.drain(owner, "cloud", true);
+      return { ...result, state: await call("state", { assistantId: arg.assistantId }) };
+    }
+    return result;
+  }
+  return { dispatch, agent };
+}
+module.exports = { createService, PublicError, parseReply, normalizeEvent };

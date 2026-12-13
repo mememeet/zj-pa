@@ -1,0 +1,1 @@
+<view class="bot-face mood-{{mood}}" style="width:{{size}}px;height:{{size}}px;" aria-hidden="true"><view class="eye left"/><view class="eye right"/><view class="star">✦</view></view>

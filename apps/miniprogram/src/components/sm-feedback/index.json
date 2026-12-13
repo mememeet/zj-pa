@@ -1,0 +1,5 @@
+{
+  "component": true,
+  "styleIsolation": "apply-shared",
+  "usingComponents": { "sm-icon": "/components/sm-icon/index" }
+}

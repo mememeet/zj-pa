@@ -1,0 +1,5 @@
+<view wx:if="{{mounted}}" class="sheet-layer" aria-modal="true" aria-label="{{title}}"><view class="sheet-backdrop" style="opacity:{{maskOpacity}};transition-duration:{{duration}}ms" catchtap="close" catchtouchmove="stop"/><view class="sheet-frame {{dragging?'dragging':''}}" style="--sheet-opacity:{{maskOpacity}};transform:translate3d(0,{{offset}}px,0);transition-duration:{{duration}}ms"><view class="sheet-toolbar" bindtouchstart="start" catchtouchmove="move" bindtouchend="end" bindtouchcancel="cancel"><view class="handle"/>
+<button wx:if="{{canBack}}" class="sheet-control" bindtap="back" disabled="{{busy}}" aria-label="返回上一层" hover-class="sm-pressed"><sm-icon name="chevron-left" size="22"/></button>
+<view class="sheet-name">{{title}}</view>
+<button wx:if="{{share}}" class="sheet-control" bindtap="share" disabled="{{busy}}" aria-label="分享当前详情" hover-class="sm-pressed"><sm-icon name="share-2" size="19"/></button>
+<button class="sheet-control" bindtap="close" disabled="{{busy}}" aria-label="关闭详情" hover-class="sm-pressed"><sm-icon name="x" size="21"/></button></view><view class="sheet-slot"><slot/></view></view></view>

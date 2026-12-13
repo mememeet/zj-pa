@@ -1,0 +1,11 @@
+<view wx:if="{{open}}" class="listen {{finishing?'finishing':''}}">
+  <view class="guard" catchtap="close" catchtouchmove="block" aria-hidden="true"/>
+  <view class="bar">
+    <button class="cancel" bindtap="close" aria-label="取消语音输入" hover-class="sm-pressed"><sm-icon name="x" size="20" tone="muted"/></button>
+    <view class="center" role="status" aria-live="polite">
+      <view wx:if="{{!finishing}}" class="wave" aria-hidden="true"><view/><view/><view/><view/><view/><view/><view/></view>
+      <text class="heard {{text?'words':''}}">{{finishing?'正在识别…':preview||'我在听'}}</text>
+    </view>
+    <button class="done" bindtap="finish" aria-label="完成录音，转为文字" disabled="{{finishing}}" hover-class="sm-pressed"><view class="disc"><sm-icon name="{{finishing?'loader-circle':'check'}}" size="20" tone="inverse" spin="{{finishing}}"/></view></button>
+  </view>
+</view>

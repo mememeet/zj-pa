@@ -59,6 +59,7 @@ import {
   screenUpstreamReachable,
   watchScreenAuthorization,
 } from "./screen-proxy.js";
+import { soulmateDocumentPolicy } from "./soulmate-policy.js";
 
 export type Middleware = (
   req: IncomingMessage,
@@ -561,6 +562,8 @@ export function webServerSettings(read: (name: string) => string | undefined, lo
       ),
     publicOrigin: publicOrigin(read("RAKAZO_HOST")),
     imageTag: read("RAKAZO_IMAGE_TAG") ?? "edge",
+    soulmateEnv: read("VITE_SOULMATE_ENV"),
+    soulmateRegion: read("VITE_SOULMATE_REGION") || "ap-shanghai",
     appPolicy: appContentSecurityPolicy({
       scriptSrc: parseContentSecuritySources(
         "RAKAZO_CSP_SCRIPT_SRC",
@@ -575,7 +578,10 @@ export function webServerSettings(read: (name: string) => string | undefined, lo
   };
 }
 
-export type WebServerSettings = ReturnType<typeof webServerSettings>;
+export type WebServerSettings = Omit<
+  ReturnType<typeof webServerSettings>,
+  "soulmateEnv" | "soulmateRegion"
+> & { soulmateEnv?: string; soulmateRegion?: string };
 
 /**
  * Everything the built app's server adds before its proxy and static files, in order. Returns
@@ -590,7 +596,12 @@ export function attachPreviewMiddleware(
   middlewares.use((req, res, next) => {
     const pathname = req.url?.split("?", 1)[0] ?? "/";
     if (pathname !== COMPUTER_SCREEN_RUNTIME_PATH) res.setHeader("x-frame-options", "SAMEORIGIN");
-    const policy = contentSecurityPolicyFor(pathname, settings.appPolicy, wuyingScreenPolicy);
+    const policy = soulmateDocumentPolicy(
+      pathname,
+      contentSecurityPolicyFor(pathname, settings.appPolicy, wuyingScreenPolicy),
+      settings.soulmateEnv,
+      settings.soulmateRegion,
+    );
     if (policy) {
       res.setHeader("content-security-policy", policy);
       res.setHeader("reporting-endpoints", CSP_REPORTING_ENDPOINTS);

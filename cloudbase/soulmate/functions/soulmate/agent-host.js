@@ -1,0 +1,743 @@
+const { viewFor, describeProperty, selectPictures } = require("./property-visuals");
+const { intakeReply, profilePatch, lookupReady } = require("./intake");
+const { quickIntake, lookupText } = require("./quick-intake");
+const crypto = require("node:crypto");
+const { PublicError } = require("./business");
+const { summarizeProposal } = require("./proposal");
+const { taskInstructions, chatInstructions, withMaterials } = require("./agent.prompt");
+const { parseReply } = require("./reply");
+const failure = "执行暂未完成，请检查连接后重试。";
+const bound = (value, max = 24000) => {
+  const text = JSON.stringify(value);
+  return text.length <= max ? value : { notice: "资料较长，请缩小范围后再读取。" };
+};
+// The model needs stable item keys and comparable facts, not media links or raw imports.
+function referenceSummary({ list = [], pending = [], total, unknown_excluded }) {
+  const compact = (items) =>
+    items.slice(0, 12).map((item) => ({
+      key: item.key,
+      title: item.title?.slice(0, 80),
+      kind: item.kind,
+      district: item.district,
+      bedrooms: item.bedrooms,
+      units: item.units || undefined,
+      availability: item.availability || undefined,
+      price_min_wan: item.availability ? undefined : item.price_min_wan,
+      area_min_sqm: item.area_min_sqm,
+      area_max_sqm: item.area_max_sqm,
+      block: item.attributes?.subdistrict?.slice?.(0, 36),
+      station: item.attributes?.station?.slice?.(0, 48),
+    }));
+  return {
+    total,
+    list: compact(list),
+    pending: compact(pending),
+    unknown_excluded,
+  };
+}
+function isShowingQuestion(text, state) {
+  if (
+    state.assets?.length ||
+    state.journeys?.cases?.length ||
+    state.proposals?.some((p) => p.status === "pending")
+  )
+    return false;
+  if (
+    text.length > 220 ||
+    !/看房|带看/.test(text) ||
+    !/怎么准备|如何准备|准备什么|准备哪些|注意什么|注意事项|检查清单|准备清单|怎么检查|如何检查/.test(
+      text,
+    )
+  )
+    return false;
+  const request = text.replace(
+    /(?:不要|不用|无需|不需要|别)(?:发布房源|联系任何人|联系经纪人|预约看房)/g,
+    "",
+  );
+  return !/改为|更正|更新|保存|记住|提交|删除|预约|安排|邀请|取消|签约|咨询记录|委托|共享|发布|联系|发给|转发|帮我约|税费|合同|贷款|价格|报价|证件|定金|首付|付款|匹配|查房|上次|之前|刚才|这套房的|[0-9]+(?:万|平|室|房)/.test(
+    request,
+  );
+}
+function currentCaseData(data = {}) {
+  const value = structuredClone(data);
+  for (const side of ["buyer", "seller"]) {
+    const handling = value[`handling_${side}`];
+    // A prior progress note may still say "awaiting acceptance". The current
+    // completed status is authoritative; the full note remains in the UI audit.
+    if (handling?.status === "completed") delete handling.progress;
+  }
+  return value;
+}
+function createAgentHost({
+  rpc,
+  box,
+  runtime,
+  complete,
+  prepareBusiness,
+  readMaterial,
+  defer = false,
+}) {
+  const call = (owner, op, arg = {}, requestId = crypto.randomUUID()) =>
+    rpc(owner, op, arg, requestId);
+  async function info(owner, scope) {
+    return call(owner, "jobContext", scope);
+  }
+  async function request(owner, scope, { includeSecret = false, loaded } = {}) {
+    const { job, context } = loaded ?? (await info(owner, scope)),
+      state = context.state;
+    if (!context.connection)
+      throw new PublicError("请先在侧栏「连接」中，为这位助理配置模型连接。");
+    const lib = await runtime();
+    const role = state.assistant.role;
+    const source = job.source === "chat" ? state.runs.find((r) => r.id === job.id) : null;
+    const sourceIndex = source ? state.messages.findIndex((m) => m.id === source.message_id) : -1;
+    if (job.source === "chat" && sourceIndex < 0)
+      throw new PublicError("原消息不在近期上下文中，请重新发起这次问题。");
+    const history =
+      job.source === "chat"
+        ? state.messages
+            .slice(0, sourceIndex + 1)
+            .filter((m) => m.kind !== "event")
+            .slice(-30)
+        : [];
+    const prompt =
+      job.source === "chat"
+        ? history.pop()?.body || "请处理我添加的素材。"
+        : "请读取本次已授权上下文，完成当前事项核对。";
+    return {
+      job,
+      runtimeOptions: {
+        requireToolUse: true,
+        thinkingMode: context.connection.settings.thinkingMode,
+        reasoningEffort: context.connection.settings.reasoningEffort,
+        ...(context.connection.settings.execution === "local"
+          ? {
+              localRuntime: context.connection.settings.localRuntime || "openai-compatible",
+            }
+          : {}),
+      },
+      request: {
+        runId: job.id,
+        botId: job.assistant_id,
+        threadId: job.assistant_id,
+        instructions:
+          job.source === "chat"
+            ? chatInstructions(role, context.memories, state.assistant.facts)
+            : taskInstructions(job.kind, role),
+        prompt: job.source === "chat" ? withMaterials(prompt, state.assets) : prompt,
+        history: history.map((m) => ({
+          role: m.kind,
+          content: m.body || "我添加了一份素材。",
+        })),
+        tools: lib.anjiaTools(role, job.source, {
+          hasDemand: !!state.business?.demand?.id,
+          automatic: true,
+          brokerApproved: state.business?.broker?.status === "approved",
+          hasCases: !!state.journeys?.cases?.length,
+        }),
+        turnCheckpoint: job.checkpoint || undefined,
+        model: {
+          provider:
+            context.connection.settings.execution === "local" &&
+            context.connection.settings.localRuntime === "codex"
+              ? "codex"
+              : "openai-compatible",
+          id: context.connection.settings.model,
+          baseUrl: context.connection.settings.baseUrl,
+          contextWindow: context.connection.settings.contextWindow || 16384,
+          // Compatible models may include reasoning in the output budget. A short
+          // visible answer must still leave room for a complete tool continuation.
+          maxTokens: context.connection.settings.maxTokens || 4096,
+          ...(includeSecret ? { apiKey: box.open(context.connection.secret) } : {}),
+        },
+        execution: context.connection.settings.execution || "cloud",
+      },
+    };
+  }
+  async function tool(owner, scope, name, input, executionId, profile, guideView) {
+    const { job, context } = await info(owner, scope);
+    const state = context.state;
+    if (
+      name === "find_properties" &&
+      job.source === "chat" &&
+      state.assistant.role === "buyer" &&
+      !lookupReady(state, scope.jobId, profile, input.requestQuote)
+    ) {
+      return { deferred: true, searched: false };
+    }
+    const before = await call(owner, "stepStart", {
+      ...scope,
+      executionId,
+      name,
+      input,
+    });
+    if (before.cached) return before.result;
+    const lib = await runtime();
+    if (!lib.anjiaTools(state.assistant.role, job.source).some((t) => t.name === name))
+      throw new PublicError("当前任务不能使用这个工具。");
+    let result;
+    try {
+      if (
+        job.source === "chat" &&
+        state.assistant.role === "broker" &&
+        state.business?.broker?.status !== "approved" &&
+        ["propose_action", "describe_action"].includes(name)
+      )
+        throw new PublicError("请先完成服务资料审核。");
+      if (job.source === "journey") {
+        const authorized = job.authorizedContext;
+        result =
+          name === "read_authorized_context"
+            ? {
+                authorizedContext: authorized,
+                contextHash: job.contextHash,
+                kind: job.kind,
+              }
+            : {
+                candidates: authorized.candidates || [],
+                scope: authorized.scope || "当前已授权资料",
+              };
+      } else if (name === "inspect_anjia")
+        result = {
+          role: state.assistant.role,
+          projectEvidence: context.guides?.map(({ name, facts, citation }) => ({
+            name,
+            facts,
+            citation,
+          })),
+          displayedProperties: state.propertyCards?.items?.map(
+            ({ cover_file_id, media, focus_id, ...facts }) => ({
+              ...facts,
+              selected: !!focus_id,
+              mediaTypes: [...new Set((media || []).map((x) => x.kind))],
+            }),
+          ),
+          conditions: {
+            ...state.business,
+            ...(state.business.broker
+              ? {
+                  broker: {
+                    ...state.business.broker,
+                    verification_ref: undefined,
+                  },
+                }
+              : {}),
+            privateChanges: state.assistant.buyer_changes,
+          },
+          journeys: {
+            ...state.journeys,
+            drafts: (state.journeys.drafts || []).filter((d) => !d.listing_id),
+            submittedDrafts: (state.journeys.drafts || [])
+              .filter((d) => d.listing_id)
+              .map((d) => ({
+                id: d.id,
+                revision: d.revision,
+                listingId: d.listing_id,
+                listingStatus: d.listing_status,
+                editable: false,
+              })),
+            cases: state.journeys.cases.map((c) => ({
+              id: c.id,
+              title: c.title,
+              status: c.status,
+              revision: c.revision,
+              side: c.side,
+              listing_id: c.listing_id,
+              demand_id: c.demand_id,
+              listing_status: c.listing_status,
+              price_wan: c.price_wan,
+              data: currentCaseData(c.data),
+              ...(c.status === "completed"
+                ? { workflowComplete: true, pendingWorkflowActions: [] }
+                : {}),
+            })),
+          },
+          materials: state.assets.map((a) => ({
+            id: a.id,
+            name: a.name,
+            mime: a.mime,
+          })),
+        };
+      else if (name === "describe_action") {
+        if (!lib.proposalActions[state.assistant.role].includes(input.action))
+          throw new PublicError("当前身份不能执行此操作。");
+        result = lib.actionDetails[input.action] || {
+          notice: "请通过事项详情核对并完成这个操作。",
+        };
+      } else if (name === "read_case") {
+        result = state.journeys.cases.find((c) => c.id === input.id);
+        if (!result) throw new PublicError("当前助理没有这个事项的有效授权。");
+        result = {
+          ...result,
+          data: currentCaseData(result.data),
+          historyWindow: { messages: 8, events: 8, brokerMessagesPerChat: 4 },
+          messages: (result.messages || []).slice(-8),
+          events: (result.events || []).slice(-8).map((e) => ({
+            kind: e.kind,
+            node: e.node,
+            created_at: e.created_at,
+          })),
+          agents: (result.agents || []).slice(-6).map((a) => ({
+            id: a.id,
+            role: a.role,
+            kind: a.kind,
+            state: a.state,
+            result: a.result ? { text: a.result.text?.slice(0, 400) } : null,
+          })),
+          broker_chats: (result.broker_chats || []).map((c) => ({
+            ...c,
+            messages: (c.messages || []).slice(-4),
+          })),
+        };
+        if (result.status === "completed")
+          result = {
+            ...result,
+            workflowComplete: true,
+            pendingWorkflowActions: [],
+          };
+      } else if (name === "read_material") {
+        const asset = state.assets.find((a) => a.id === input.id && a.file_id);
+        if (!asset) throw new PublicError("素材不属于当前助理。");
+        result = readMaterial
+          ? await readMaterial(owner, asset)
+          : {
+              name: asset.name,
+              type: asset.mime,
+              readable: false,
+              notice: "此执行位置暂不解析附件正文，请补充需要讨论的关键信息。",
+            };
+      } else if (name === "find_properties") {
+        const patch = profilePatch(state, scope.jobId, profile);
+        const common = {
+          city: input.city,
+          district: input.district || "",
+          ...(state.business.demand ? { demand: state.business.demand.id } : {}),
+        };
+        const action = {
+          assistantId: scope.assistantId,
+          channel: "catalog",
+          action: "catalogSearch",
+          input: { ...common, query: input.query || "", limit: 12 },
+        };
+        const published = {
+          assistantId: scope.assistantId,
+          channel: "business",
+          action: "listings",
+          input: common,
+        };
+        await prepareBusiness(owner, "businessRead", action, crypto.randomUUID(), patch);
+        await prepareBusiness(owner, "businessRead", published, crypto.randomUUID(), patch);
+        const [catalog, listings] = await Promise.all([
+          call(owner, "businessRead", action),
+          call(owner, "businessRead", published),
+        ]);
+        const {
+          city,
+          district,
+          bedrooms,
+          max_price_wan,
+          min_area_sqm,
+          max_area_sqm,
+          target_area_sqm,
+          target_price_wan,
+        } = action.input;
+        result = {
+          applied: {
+            city,
+            district,
+            bedrooms,
+            max_price_wan,
+            min_area_sqm,
+            max_area_sqm,
+          },
+          rankingOnly: { target_area_sqm, target_price_wan },
+          query: action.input.query,
+          reference: referenceSummary(catalog.result),
+          authorizedListings: (listings.result.list || []).map(
+            ({ id, title, area, rooms, price_wan }) => ({
+              id,
+              title,
+              area,
+              rooms,
+              price_wan,
+            }),
+          ),
+        };
+      } else if (name === "read_property") {
+        const action = {
+          assistantId: scope.assistantId,
+          channel: "catalog",
+          action: "catalogDetail",
+          input: {
+            key: input.key,
+            ...(state.business.demand ? { demand: state.business.demand.id } : {}),
+          },
+        };
+        await prepareBusiness(owner, "businessRead", action, crypto.randomUUID());
+        const detail = (await call(owner, "businessRead", action)).result;
+        const { media, observations, source, project, attributes, guide, ...facts } = detail;
+        result = {
+          ...facts,
+          project_name: project?.name,
+          evidence: guide
+            ? {
+                facts: guide.facts,
+                citation: guide.citation,
+                hasPlanSource: !!guide.link,
+              }
+            : undefined,
+          view:
+            guideView ||
+            viewFor(
+              state.messages.find(
+                (m) => m.id === state.runs.find((r) => r.id === scope.jobId)?.message_id,
+              )?.body || "",
+            ),
+          pictures: (media || [])
+            .slice(0, 32)
+            .map(({ kind, caption, note }) => ({ kind, caption, note })),
+          address: project?.address,
+          mediaTypes: [...new Set((media || []).map((m) => m.kind))],
+          attributes: Object.fromEntries(
+            Object.entries(attributes || {})
+              .slice(0, 40)
+              .map(([k, v]) => [k.slice(0, 60), String(v).slice(0, 300)]),
+          ),
+        };
+      } else if (name === "propose_memory") {
+        if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 1000)
+          throw new PublicError("请填写有效的记忆内容。");
+        result = await call(owner, "makeProposal", {
+          ...scope,
+          executionId,
+          channel: "memory",
+          action: "saveMemory",
+          input: { text: input.text.trim() },
+          label: "保存这条私人记忆",
+          summary: [{ label: "仅当前助理可见", value: input.text.trim() }],
+        });
+      } else if (name === "propose_action") {
+        if (!lib.proposalActions[state.assistant.role].includes(input.action))
+          throw new PublicError("这个动作不能由助理代办。");
+        const definition = lib.actionDetails[input.action];
+        if (!definition) throw new PublicError("请通过事项详情核对这个操作。");
+        const action = {
+          assistantId: scope.assistantId,
+          channel: definition.channel,
+          action: input.action,
+          input: input.input,
+          label: definition.label,
+        };
+        // Model-written consent fields have no effect; a later owner action supplies them.
+        if (input.action === "draftSubmit")
+          action.input = {
+            ...action.input,
+            data: {
+              ...action.input.data,
+              identity_confirmed: false,
+              rights_confirmed: false,
+              share_confirmed: false,
+            },
+          };
+        await prepareBusiness(owner, "business", action, crypto.randomUUID());
+        result = await call(owner, "makeProposal", {
+          ...scope,
+          executionId,
+          channel: definition.channel,
+          action: input.action,
+          input: action.input,
+          label: definition.label,
+          summary: summarizeProposal(state, input.action, action.input),
+        });
+      } else throw new PublicError("未知工具。");
+      if (
+        ["propose_action", "propose_memory"].includes(name) &&
+        result?.requiresConfirmation &&
+        typeof input.assistantTitle === "string"
+      )
+        result = {
+          ...result,
+          assistantTitle: input.assistantTitle.slice(0, 24),
+        };
+      result = bound(result);
+      await call(owner, "stepFinish", { ...scope, executionId, result });
+      return result;
+    } catch (error) {
+      if (!(error instanceof PublicError) && name !== "find_properties") throw error;
+      const result = {
+        ok: false,
+        error: error instanceof PublicError ? error.message : "房源查询暂时失败，请稍后再试。",
+        requiresCorrection: true,
+      };
+      await call(owner, "stepFail", { ...scope, executionId, result });
+      return result;
+    }
+  }
+  async function finish(owner, scope, raw, metadata = {}) {
+    const { job, context } = await info(owner, scope);
+    const text = typeof raw === "string" ? raw : "";
+    if (!text.trim()) throw new PublicError("执行器没有返回可显示的结果。");
+    if (job.source === "chat") {
+      const state = await call(owner, "state", {
+        assistantId: scope.assistantId,
+      });
+      if (!state.steps.some((step) => step.job_id === scope.jobId))
+        throw new PublicError(
+          "小安还没有完成这次核对，也没有生成待确认建议。请重试，或从事项详情继续。",
+        );
+      const failures = await call(owner, "jobFailures", scope);
+      const reply = parseReply(text);
+      if (metadata.profile) reply.profile = { ...reply.profile, ...metadata.profile };
+      if (metadata.home) reply.home = { ...reply.home, ...metadata.home };
+      if (!reply.title && typeof metadata.assistantTitle === "string")
+        reply.title = metadata.assistantTitle.slice(0, 24);
+      if (failures.blocked)
+        reply.text =
+          "这次操作建议尚未生成，也没有执行。" +
+          failures.message +
+          " 你可以补充信息后再试，或从事项详情继续。";
+      const response = intakeReply(reply, state, scope.jobId);
+      if (metadata.lookupFailed && response.profilePatch && !failures.blocked)
+        response.text = "找房条件已保存。房源查询暂时没成功，可以点下方的需求卡重试。";
+      return call(owner, "jobFinish", { ...scope, ...response });
+    }
+    return call(owner, "jobFinish", {
+      ...scope,
+      result: {
+        text: text.slice(0, 3000),
+        model: context.connection.settings.model,
+        runtime:
+          context.connection.settings.execution === "local" &&
+          context.connection.settings.localRuntime === "codex"
+            ? "codex-local"
+            : "pi-cloudbase",
+        invocation: metadata.invocation || crypto.randomUUID(),
+        context_sha256: job.contextHash,
+        tool_calls: metadata.toolCalls || 0,
+      },
+    });
+  }
+  async function fail(owner, scope, error) {
+    const { context } = await info(owner, scope);
+    const text = error instanceof PublicError ? error.message : failure;
+    return call(owner, "jobFail", {
+      ...scope,
+      error: text,
+      result: {
+        text,
+        error: true,
+        model: context.connection?.settings?.model || "unconfigured",
+        invocation: crypto.randomUUID(),
+        runtime:
+          context.connection?.settings?.execution === "local" &&
+          context.connection.settings.localRuntime === "codex"
+            ? "codex-local"
+            : "pi-cloudbase",
+      },
+    });
+  }
+  async function execute(owner, assistantId, jobId, mode = "cloud", onReply) {
+    const scope = { assistantId, jobId, attemptId: crypto.randomUUID() };
+    const current = await call(owner, "runtimeContext", { assistantId });
+    if ((current.connection?.settings?.execution || "cloud") !== mode)
+      return call(owner, "state", { assistantId });
+    const claimed = await call(owner, "jobClaim", { ...scope, mode });
+    if (!claimed.claimed) return call(owner, "state", { assistantId });
+    try {
+      const loaded = await info(owner, scope);
+      if (mode === "cloud" && complete) {
+        const connection = loaded.context.connection;
+        const plan = await quickIntake(loaded, (messages) =>
+          complete(connection.settings, box.open(connection.secret), messages),
+        );
+        if (plan) {
+          const executionId = (plan.direct ? "direct-" : "extract-") + scope.attemptId;
+          await tool(owner, scope, "inspect_anjia", plan.payload, executionId);
+          if (plan.readKey) {
+            const detail = await tool(
+              owner,
+              scope,
+              "read_property",
+              { key: plan.readKey },
+              "detail-" + scope.attemptId,
+              undefined,
+              plan.guideView,
+            );
+            if (!plan.guideView || !detail?.key || detail.ok === false)
+              plan.answer.reply = describeProperty(detail);
+            else if (
+              plan.wantsPicture &&
+              !selectPictures(detail.pictures || [], plan.guideView).length
+            ) {
+              plan.answer.reply +=
+                plan.guideView.startsWith("floorplan") && detail.evidence?.hasPlanSource
+                  ? "\n暂无对应的已核户型图，点项目名称可查看户型资料来源。"
+                  : "\n目前没有这项资料的已核图片。";
+            }
+          }
+          let lookupFailed = false;
+          if (plan.search) {
+            const result = await tool(
+              owner,
+              scope,
+              "find_properties",
+              plan.search,
+              `lookup-${scope.attemptId}`,
+              plan.payload.profile,
+            );
+            lookupFailed = result?.ok === false;
+            plan.answer.reply = lookupText(result);
+          }
+          return await finish(owner, scope, JSON.stringify(plan.answer), {
+            ...plan.payload,
+            lookupFailed,
+          });
+        }
+      }
+      const prepared = await request(owner, scope, {
+        includeSecret: true,
+        loaded,
+      });
+      // A standalone preparation question needs one read, with no action or private write.
+      const advice =
+        mode === "cloud" &&
+        prepared.job.source === "chat" &&
+        !prepared.job.checkpoint &&
+        isShowingQuestion(prepared.request.prompt, loaded.context.state);
+      if (advice) {
+        const checked = await tool(owner, scope, "inspect_anjia", {}, `showing-${scope.attemptId}`);
+        if (checked?.ok === false) throw new PublicError(checked.error);
+        prepared.request.history = [];
+        prepared.request.tools = [];
+        prepared.request.instructions = require("./showing.prompt.ts").showingInstructions(
+          loaded.context.state.assistant.role,
+        );
+        prepared.runtimeOptions.requireToolUse = false;
+      }
+      const lib = await runtime(),
+        engine = new lib.PiCloudRuntime(prepared.runtimeOptions);
+      let answer = "",
+        assistantTitle = "";
+      const intake = {};
+      const preview =
+        onReply && prepared.job.source === "chat" && !prepared.job.checkpoint
+          ? require("./reply-stream").replyStream(onReply)
+          : null;
+      let readable = advice,
+        mutating = false;
+      const controller = new AbortController();
+      const leaseWatch = setInterval(() => {
+        void info(owner, scope).catch(() => controller.abort());
+      }, 8000);
+      leaseWatch.unref?.();
+      const timeout = setTimeout(() => controller.abort(), 120000);
+      timeout.unref?.();
+      prepared.request.executeTool = async (name, input, id) => {
+        preview?.reset();
+        if (name === "propose_action" || name === "propose_memory") mutating = true;
+        if (name === "inspect_anjia" && input.profile && typeof input.profile === "object")
+          intake.profile = { ...intake.profile, ...input.profile };
+        if (name === "inspect_anjia" && input.home && typeof input.home === "object")
+          intake.home = { ...intake.home, ...input.home };
+        if (name === "propose_action" && ["create", "save"].includes(input.action))
+          return { requiresConfirmation: false, saved: false };
+        if (name === "propose_memory" && Object.keys(intake.home || intake.profile || {}).length)
+          return {
+            requiresConfirmation: false,
+            saved: false,
+            duplicateHome: true,
+          };
+        const value = await tool(owner, scope, name, input, id, intake.profile);
+        if (name === "inspect_anjia") readable = true;
+        if (value?.ok === false) mutating = true;
+        if (name === "find_properties") intake.lookupFailed = value?.ok === false;
+        if (value?.assistantTitle) assistantTitle = value.assistantTitle;
+        return value;
+      };
+      prepared.request.onCheckpoint = (capture) =>
+        call(owner, "jobCheckpoint", { ...scope, checkpoint: capture() });
+      try {
+        for await (const event of engine.run(prepared.request, {
+          signal: controller.signal,
+        })) {
+          if (event.type === "text" && readable && !mutating) preview?.append(event.text);
+          if (event.type === "done") answer = event.text;
+        }
+      } finally {
+        clearInterval(leaseWatch);
+        clearTimeout(timeout);
+      }
+      if (advice && answer.trim())
+        answer = JSON.stringify({
+          reply: parseReply(answer).text,
+          summaryTopic: "appointment",
+        });
+      return await finish(owner, scope, answer, { assistantTitle, ...intake });
+    } catch (error) {
+      return fail(owner, scope, error);
+    }
+  }
+  async function drain(owner, mode = "cloud", force = false) {
+    if (defer && !force) return;
+    const started = Date.now();
+    for (let n = 0; n < 4 && Date.now() - started < 20000; n++) {
+      const next = await call(owner, "runtimeReady", { mode });
+      if (next.idle) break;
+      await execute(owner, next.assistant_id, next.id, mode);
+    }
+  }
+  async function approve(owner, arg) {
+    const p = await call(owner, "proposalInfo", {
+      assistantId: arg.assistantId,
+      id: arg.id,
+    });
+    if (p.status === "confirmed") return p.result;
+    if (arg.agreed !== true) throw new PublicError("请核对内容并确认本次操作。");
+    let business;
+    if (p.channel !== "memory") {
+      const input = structuredClone(p.input);
+      if (p.action === "draftSubmit")
+        input.data = {
+          ...input.data,
+          identity_confirmed: true,
+          rights_confirmed: true,
+          share_confirmed: true,
+        };
+      business = {
+        assistantId: arg.assistantId,
+        channel: p.channel,
+        action: p.action,
+        input,
+        label: p.label,
+      };
+      await prepareBusiness(owner, "business", business, p.id);
+    }
+    const result = await call(owner, "commitProposal", {
+      assistantId: arg.assistantId,
+      id: p.id,
+      agreed: true,
+      business,
+    });
+    await drain(owner, "cloud", true);
+    return result?.state
+      ? {
+          ...result,
+          state: await call(owner, "state", { assistantId: arg.assistantId }),
+        }
+      : result;
+  }
+  return {
+    request,
+    tool,
+    finish,
+    fail,
+    execute,
+    drain,
+    approve,
+    lease: async (owner, scope) => {
+      await info(owner, scope);
+      return { valid: true };
+    },
+  };
+}
+module.exports = { createAgentHost };

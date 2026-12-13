@@ -1,0 +1,17 @@
+{
+  "name": "soulmate-cloudbase",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.0",
+    "undici": "6.29.1",
+    "tencentcloud-sdk-nodejs-scf": "4.1.168"
+  },
+  "overrides": {
+    "axios": "0.34.0",
+    "undici": "6.29.1",
+    "@fastify/busboy": "3.2.2",
+    "uuid": "11.1.1"
+  }
+}

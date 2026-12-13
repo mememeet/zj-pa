@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { database } from "./fixture.mjs";
+
+const require = createRequire(import.meta.url);
+const { createService } = require("../functions/soulmate/service.js");
+const { decisionFor, planFor } = require("../functions/soulmate/overview.js");
+const owner = "overview-test-owner",
+  other = "overview-other-owner";
+const plan = (extra) => ({
+  action: "route",
+  domain: "anjia",
+  role: "buyer",
+  city: "上海",
+  assistantIds: [],
+  forceNew: false,
+  historyOnly: false,
+  scopes: [],
+  reply: "",
+  ...extra,
+});
+test("overview names, routing receipts, owner boundaries and scoped grants", async (t) => {
+  const { db, rpc } = await database();
+  let chosen = plan(),
+    calls = 0;
+  const contexts = [];
+  const service = createService({
+    rpc: async (...args) => {
+      const value = await rpc(...args);
+      return args[1] === "overviewReceipt" && value === null ? {} : value;
+    },
+    box: { open: () => "test-key" },
+    defaultConnection: () => ({ settings: { model: "fixture" }, encryptedSecret: "fixture" }),
+    complete: async (_s, _k, m) => {
+      calls++;
+      contexts.push(JSON.parse(m[1].content));
+      return JSON.stringify(chosen);
+    },
+  });
+  const dispatch = (op, input = {}, requestId = randomUUID(), who = owner) =>
+    service.dispatch(who, { op, input, requestId });
+  try {
+    await t.test("mandatory name and Unicode length validation", async () => {
+      await assert.rejects(dispatch("overviewSend", { text: "帮我找房子" }), /命名/);
+      assert.equal(calls, 0);
+      await assert.rejects(dispatch("overviewName", { name: "" }), /名字/);
+      await assert.rejects(
+        dispatch("overviewName", { name: "一二三四五六七八九十一二三" }),
+        /名字/,
+      );
+      const openMini = () => dispatch("overviewState", { useDefaultName: true });
+      assert.equal((await openMini()).name, "小安");
+      await dispatch("overviewName", { name: "小知" });
+      assert.equal((await openMini()).name, "小知");
+      assert.equal((await dispatch("overviewState")).name, "小知");
+    });
+    let first;
+    await t.test("new route creates one assistant and no duplicate domain message", async () => {
+      const req = randomUUID();
+      first = await dispatch("overviewSend", { text: "帮我找上海的房子" }, req);
+      assert.equal(first.kind, "route");
+      assert.equal(first.created, true);
+      assert.equal(first.text, "帮我找上海的房子");
+      const twice = await dispatch("overviewSend", { text: "帮我找上海的房子" }, req);
+      assert.deepEqual(first, twice);
+      assert.equal((await rpc(owner, "bootstrap")).assistants.length, 1);
+      assert.equal(
+        (await rpc(owner, "state", { assistantId: first.assistantId })).messages.length,
+        1,
+      );
+      await assert.rejects(dispatch("overviewSend", { text: "另一条想法" }, req), /操作编号/);
+    });
+    await t.test("existing/history/explicit-new/ambiguity/closed domains", async () => {
+      chosen = plan({ assistantIds: [first.assistantId], historyOnly: true });
+      const history = await dispatch("overviewSend", { text: "继续上次的聊天" });
+      assert.equal(history.assistantId, first.assistantId);
+      assert.equal(history.text, "");
+      chosen = plan({ forceNew: true });
+      await dispatch("overviewSend", { text: "另外新建买房知己" });
+      assert.equal((await rpc(owner, "bootstrap")).assistants.length, 2);
+      chosen = plan({ city: "" });
+      const choice = await dispatch("overviewSend", { text: "帮我找房子" });
+      assert.equal(choice.kind, "choice");
+      assert.equal(choice.choices.length, 2);
+      const selected = await dispatch("overviewChoose", {
+        turnId: choice.turnId,
+        assistantId: first.assistantId,
+      });
+      assert.equal(selected.assistantId, first.assistantId);
+      assert.equal(selected.text, "帮我找房子");
+      chosen = plan({ domain: "food", role: null });
+      const closed = await dispatch("overviewSend", { text: "想吃好吃的" });
+      assert.equal(closed.kind, "notice");
+      assert.equal((await rpc(owner, "bootstrap")).assistants.length, 2);
+    });
+    await t.test(
+      "default context and progress never include raw messages or memories",
+      async () => {
+        await rpc(owner, "saveMemory", {
+          assistantId: first.assistantId,
+          text: "PRIVATE-MEMORY-MARKER",
+        });
+        await db.query(
+          "INSERT INTO soulmate_web.message(assistant_id,kind,body) VALUES($1,'user','RAW-CHAT-MARKER')",
+          [first.assistantId],
+        );
+        chosen = plan({ action: "summary", city: "" });
+        const result = await dispatch("overviewSend", { text: "看看各位知己的进展" });
+        assert.equal(result.kind, "summary");
+        assert.equal(result.sources.length, 2);
+        const context = contexts.at(-1);
+        assert.doesNotMatch(JSON.stringify(context), /PRIVATE-MEMORY-MARKER|RAW-CHAT-MARKER/);
+        assert.doesNotMatch(JSON.stringify(result), /PRIVATE-MEMORY-MARKER|RAW-CHAT-MARKER/);
+      },
+    );
+    await t.test(
+      "message digest contains only a validated topic from a completed domain turn",
+      async () => {
+        const sent = await rpc(owner, "send", {
+          assistantId: first.assistantId,
+          text: "RAW-DOMAIN-QUESTION",
+          assets: [],
+        });
+        const attemptId = randomUUID();
+        await rpc(owner, "claimRun", {
+          assistantId: first.assistantId,
+          runId: sent.runId,
+          attemptId,
+        });
+        await rpc(owner, "finishRun", {
+          assistantId: first.assistantId,
+          runId: sent.runId,
+          attemptId: randomUUID(),
+          text: "PRIVATE-REPLY",
+          summaryTopic: "budget",
+        });
+        assert.equal(
+          (await rpc(owner, "overviewContext")).assistants.find((a) => a.id === first.assistantId)
+            .topic,
+          null,
+        );
+        await rpc(owner, "finishRun", {
+          assistantId: first.assistantId,
+          runId: sent.runId,
+          attemptId,
+          text: "PRIVATE-REPLY",
+          summaryTopic: "commute",
+        });
+        const context = await rpc(owner, "overviewContext");
+        assert.equal(context.assistants.find((a) => a.id === first.assistantId).topic, "commute");
+        assert.doesNotMatch(JSON.stringify(context), /RAW-DOMAIN-QUESTION|PRIVATE-REPLY/);
+      },
+    );
+    await t.test(
+      "private access requires explicit scope, owner, session and nonexpired grant",
+      async () => {
+        const sessionId = randomUUID();
+        await dispatch("overviewName", { name: "别人的知己" }, randomUUID(), other);
+        const otherBot = await rpc(other, "createAssistant", { role: "seller" });
+        await assert.rejects(
+          dispatch("overviewGrant", {
+            assistantId: otherBot.assistant.id,
+            scopes: ["memory"],
+            duration: "once",
+            sessionId,
+            agreed: true,
+          }),
+          /权限/,
+        );
+        await assert.rejects(
+          dispatch("overviewGrant", {
+            assistantId: first.assistantId,
+            scopes: ["memory"],
+            duration: "once",
+            sessionId,
+            agreed: false,
+          }),
+          /确认/,
+        );
+        const grant = await dispatch("overviewGrant", {
+          assistantId: first.assistantId,
+          scopes: ["memory"],
+          duration: "once",
+          sessionId,
+          agreed: true,
+        });
+        await assert.rejects(
+          dispatch("overviewRead", { grantId: grant.grantId, sessionId: randomUUID() }),
+          /失效/,
+        );
+        const memory = await dispatch("overviewRead", { grantId: grant.grantId, sessionId });
+        assert.equal(memory.memories[0].body, "PRIVATE-MEMORY-MARKER");
+        assert.equal(memory.messages, undefined);
+        await assert.rejects(
+          dispatch("overviewRead", { grantId: grant.grantId, sessionId }),
+          /失效/,
+        );
+        const reusable = await dispatch("overviewGrant", {
+          assistantId: first.assistantId,
+          scopes: ["messages"],
+          duration: "session",
+          sessionId,
+          agreed: true,
+        });
+        const read = await dispatch("overviewRead", { grantId: reusable.grantId, sessionId });
+        assert.ok(read.messages.some((m) => m.body === "RAW-CHAT-MARKER"));
+        assert.equal(read.memories, undefined);
+        await dispatch("overviewRevoke", { grantId: reusable.grantId });
+        await assert.rejects(
+          dispatch("overviewRead", { grantId: reusable.grantId, sessionId }),
+          /失效/,
+        );
+        const expired = await dispatch("overviewGrant", {
+          assistantId: first.assistantId,
+          scopes: ["memory"],
+          duration: "session",
+          sessionId,
+          agreed: true,
+        });
+        await db.query(
+          "UPDATE soulmate_web.overview_grant SET expires_at=now()-interval '1 minute' WHERE id=$1",
+          [expired.grantId],
+        );
+        await assert.rejects(
+          dispatch("overviewRead", { grantId: expired.grantId, sessionId }),
+          /失效/,
+        );
+        assert.doesNotMatch(
+          JSON.stringify(await dispatch("overviewState")),
+          /PRIVATE-MEMORY-MARKER|RAW-CHAT-MARKER/,
+        );
+      },
+    );
+    await t.test(
+      "foreign model targets and client-supplied internal decisions are refused",
+      async () => {
+        chosen = plan({ assistantIds: [randomUUID()] });
+        await assert.rejects(dispatch("overviewSend", { text: "打开别人的聊天" }));
+        await assert.rejects(
+          dispatch("overviewApply", { decision: { kind: "route", create: true, role: "buyer" } }),
+          /不可用/,
+        );
+        await dispatch("overviewName", { name: "小满" });
+        assert.equal((await rpc(owner, "bootstrap")).overview.name, "小满");
+        assert.equal((await rpc(owner, "bootstrap")).assistants.length, 2);
+      },
+    );
+  } finally {
+    await db.close();
+  }
+});
+test("routing validates model structure, filters city and preserves clarification", () => {
+  const assistants = [
+    { id: randomUUID(), role: "buyer", city: "上海" },
+    { id: randomUUID(), role: "seller", city: "杭州" },
+  ];
+  const context = { assistants };
+  assert.throws(() => planFor("not JSON", context));
+  assert.throws(() => planFor(JSON.stringify(plan({ role: "admin" })), context));
+  assert.equal(decisionFor(plan({ city: "杭州" }), context).create, true);
+  assert.equal(
+    decisionFor(plan({ action: "clarify", reply: "先买房还是卖房？" }), context).kind,
+    "chat",
+  );
+  assert.equal(
+    decisionFor(
+      plan({ action: "private", assistantIds: [assistants[0].id], scopes: ["memory"] }),
+      context,
+    ).kind,
+    "permission",
+  );
+});
+
+test("domain topic parsing accepts enum metadata and never carries free-form private text", () => {
+  const { parseReply } = require("../functions/soulmate/reply.js");
+  assert.deepEqual(
+    parseReply(JSON.stringify({ reply: "正文", title: "名称", summaryTopic: "commute" })),
+    { text: "正文", title: "名称", summaryTopic: "commute" },
+  );
+  assert.equal(
+    parseReply(JSON.stringify({ reply: "正文", title: "名称", summaryTopic: "private text" }))
+      .summaryTopic,
+    undefined,
+  );
+});

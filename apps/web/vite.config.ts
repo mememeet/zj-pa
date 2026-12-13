@@ -29,20 +29,36 @@ export default defineConfig(({ command, mode }) => {
   // Names this build in every API request; the dev server has none, so the handshake stays off.
   const buildId = command === "build" ? buildIdAt(new Date()) : "";
   const rootEnv = loadEnv(mode, path.resolve(import.meta.dirname, "../.."), "");
+  const webEnv = loadEnv(mode, import.meta.dirname, "VITE_SOULMATE_");
   const webPort = Number(process.env.WEB_PORT ?? rootEnv.WEB_PORT ?? 5173);
   const settings = webServerSettings(
-    (name) => process.env[name] ?? rootEnv[name],
+    (name) => process.env[name] ?? webEnv[name] ?? rootEnv[name],
     createServiceLogger({ service: "rakazo-web" }),
   );
   const { api, allowedHosts, appPolicy, instanceTheme } = settings;
   // Set by the server built from this config; reusing one config object for two servers would
   // leave the last one's list.
   let proxyHosts: readonly string[] | true = [];
-  const proxy = apiProxy(api, () => proxyHosts);
+  const proxy = {
+    ...apiProxy(api, () => proxyHosts),
+    ...(process.env.SOULMATE_REVIEW_BRIDGE === "1" || process.env.SOULMATE_LOCAL_RUNTIME === "1"
+      ? {
+          "/soulmate-runtime": {
+            target: "http://127.0.0.1:19732",
+            rewrite: (url: string) => url.replace(/^\/soulmate-runtime/, ""),
+          },
+        }
+      : {}),
+  };
   return {
     build: {
       sourcemap: true,
       rolldownOptions: {
+        input: {
+          app: path.resolve(import.meta.dirname, "index.html"),
+          soulmate: path.resolve(import.meta.dirname, "soulmate/index.html"),
+          soulmateAdmin: path.resolve(import.meta.dirname, "admin/soulmate/index.html"),
+        },
         output: {
           codeSplitting: {
             // Shared chunks that build schemas run before the entry chunk's body, so the Zod

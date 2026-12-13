@@ -1,6 +1,14 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalPassThroughEnv": ["COREPACK_ENABLE_DOWNLOAD_PROMPT"],
+  "globalPassThroughEnv": [
+    "COREPACK_ENABLE_DOWNLOAD_PROMPT",
+    "SOULMATE_LOCAL_RUNTIME",
+    "SOULMATE_REVIEW_BRIDGE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "NODE_USE_ENV_PROXY"
+  ],
   "globalDependencies": ["scripts/build-server.mjs", "tsconfig.base.json"],
   "tasks": {
     "generate": {

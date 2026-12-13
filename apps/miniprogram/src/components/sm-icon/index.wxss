@@ -1,0 +1,1 @@
+:host{display:inline-flex;align-items:center;justify-content:center;flex:none;line-height:0;}.icon{display:block;flex:none;}.spin{animation:spin .9s linear infinite;}@keyframes spin{to{transform:rotate(360deg);}}@media(prefers-reduced-motion:reduce){.spin{animation:none;opacity:.65;}}

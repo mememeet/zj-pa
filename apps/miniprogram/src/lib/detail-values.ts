@@ -1,0 +1,83 @@
+import type { Field } from "./details";
+
+export const status = (value: string) =>
+  ({
+    draft: "草稿",
+    pending: "待审核",
+    published: "在售",
+    withdrawn: "已下架",
+    waiting: "等待对方",
+    active: "进行中",
+    consensus: "已达成共识",
+    completed: "已完成",
+    closed: "已结束",
+    dispute: "核查中",
+    approved: "已审核",
+    returned: "待补正",
+    suspended: "服务暂停",
+    rejected: "待补充",
+    proposed: "待确认",
+    countered: "待确认改期",
+    confirmed: "已确认",
+    canceled: "已取消",
+    paid: "已支付",
+    processing: "处理中",
+    refund_review: "退款核查中",
+    offered: "待接单",
+    accepted: "已接单",
+    declined: "未接单",
+    queued: "等待执行",
+    running: "正在处理",
+    failed: "暂未完成",
+  })[value] || "待核实";
+export const names: Record<string, string> = {
+  city: "城市",
+  budget: "预算",
+  rooms: "户型",
+  commute: "通勤",
+  area: "区域",
+  size: "面积",
+  preferences: "其他偏好",
+  price: "总价（万元）",
+  conditions: "具体交易条件",
+  scope: "服务范围",
+  fee: "约定费用（元）",
+  text: "内容",
+  time: "预约时间（北京时间）",
+  place: "会合地点",
+  note: "补充说明",
+  title: "房屋名称",
+  facts: "已核实的房屋情况",
+  name: "姓名",
+  organization: "所属机构",
+  verificationRef: "核验资料凭据",
+  question: "想向卖家核实什么？",
+  answer: "我的核实答复",
+  reference: "凭据说明",
+};
+export const object = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+export const beijingTime = (value: unknown) => {
+  const date = new Date(String(value));
+  if (!Number.isFinite(date.getTime())) return "时间待核实";
+  return (
+    new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 16) +
+    "（北京时间）"
+  );
+};
+export const fields = (keys: string[], values: Record<string, unknown> = {}): Field[] =>
+  keys.map((key) => ({
+    key,
+    label: names[key] || "内容",
+    value: String(values[key] ?? ""),
+    required: true,
+    type: ["price", "fee"].includes(key)
+      ? "number"
+      : key === "time"
+        ? "datetime"
+        : ["text", "conditions", "note", "facts", "answer", "question"].includes(key)
+          ? "textarea"
+          : "text",
+  }));

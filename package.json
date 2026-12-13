@@ -9,6 +9,10 @@
     "node": "^24.15.0 || >=26.0.0"
   },
   "scripts": {
+    "mini:build": "node apps/miniprogram/scripts/build.mjs",
+    "mini:check": "tsc --noEmit -p apps/miniprogram/tsconfig.json",
+    "mini:test": "node --test apps/miniprogram/tests/*.test.mjs",
+    "workbench": "node cloudbase/soulmate/scripts/workbench.mjs",
     "dev": "node scripts/dev.mjs",
     "setup:worktree": "node scripts/setup-worktree.mjs",
     "gallery": "pnpm --filter @rakazo/web dev --open /e2e/fixtures/gallery.html",
@@ -46,10 +50,16 @@
     "compose:up": "docker compose --env-file .env -f infra/compose/docker-compose.yml up --build",
     "compose:down": "docker compose --env-file .env -f infra/compose/docker-compose.yml down",
     "intl:extract": "lingui extract --clean",
-    "intl:compile": "lingui compile"
+    "intl:compile": "lingui compile",
+    "mini:assets": "node apps/miniprogram/scripts/assets.mjs",
+    "mini:review": "node apps/miniprogram/scripts/build.mjs --review buyer",
+    "mini:reference": "node apps/miniprogram/review/web-reference.mjs"
   },
   "devDependencies": {
+    "@rakazo/adapters": "workspace:*",
+    "@rakazo/core": "workspace:*",
     "@biomejs/biome": "2.6.6",
+    "@electric-sql/pglite": "0.6.1",
     "@lingui/cli": "6.12.0",
     "@lingui/conf": "6.12.0",
     "@lingui/format-po": "6.12.0",

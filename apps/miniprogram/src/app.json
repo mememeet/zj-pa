@@ -1,0 +1,25 @@
+{
+  "pages": ["pages/home/index", "pages/create/index", "pages/chat/index", "pages/overview/index"],
+  "window": {
+    "navigationStyle": "custom",
+    "navigationBarTitleText": "知己",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#ffffff"
+  },
+  "darkmode": true,
+  "themeLocation": "theme.json",
+  "lazyCodeLoading": "requiredComponents",
+  "usingComponents": {
+    "detail-sheet": "/components/detail-sheet/index",
+    "sm-icon": "/components/sm-icon/index",
+    "sm-state": "/components/sm-state/index",
+    "sm-feedback": "/components/sm-feedback/index",
+    "sm-sheet": "/components/sm-sheet/index",
+    "sm-sidebar": "/components/sm-sidebar/index",
+    "sm-markdown": "/components/sm-markdown/index",
+    "sm-bot-face": "/components/sm-bot-face/index",
+    "sm-overview-name": "/components/sm-overview-name/index",
+    "sm-voice": "/components/sm-voice/index"
+  }
+}

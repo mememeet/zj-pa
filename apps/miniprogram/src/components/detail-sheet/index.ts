@@ -1,0 +1,669 @@
+import { boot, bootstrap, call, openAsset, toast } from "../../lib/api";
+import type { Action, Field, Row } from "../../lib/details";
+import { Details } from "../../lib/details";
+import { feedback } from "../../lib/feedback";
+import { intakeSummary } from "../../lib/intake";
+import { propertyView } from "../../lib/property-cards";
+
+function galleryTabs(gallery: Row[]) {
+  const groups = [...new Set(gallery.map((x) => x.group || "参考图"))];
+  const priority = ["户型图", "区位与周边", "楼栋分布", "样板间"];
+  return [
+    "全部",
+    ...priority.filter((x) => groups.includes(x)),
+    ...groups.filter((x) => !priority.includes(x)),
+  ];
+}
+Component({
+  options: { styleIsolation: "apply-shared" },
+  properties: {
+    kind: { type: String, value: "" },
+    recordId: { type: String, value: "" },
+    assistantId: { type: String, value: "" },
+  },
+  data: {
+    title: "",
+    transition: "",
+    rows: [],
+    currentKind: "",
+    loading: false,
+    busy: false,
+    pendingKey: "",
+    error: "",
+    form: null,
+    values: {},
+    fields: [],
+    fieldErrors: {},
+    focused: "",
+    consent: false,
+    canShare: false,
+    sharing: false,
+    shareText: "",
+    copied: false,
+    canBack: false,
+    photoTabs: [] as string[],
+    photoGroup: "全部",
+    gallery: [] as import("../../lib/details").Row[],
+    expandedChecklist: "",
+    scrollTop: 0,
+    filter: { city: "", district: "", query: "" },
+    filterError: "",
+    filterSummary: "",
+    filtersOpen: false,
+    mortgage: { amount: "200", years: "30", rate: "3" },
+    monthly: "8432.08",
+    mortgageError: "",
+    compareTitles: [],
+    mortgageKey: "",
+    interest: "",
+    principalPercent: 0,
+    compareRows: [],
+    openingAsset: "",
+  },
+  observers: {
+    "kind, recordId, assistantId": function (kind: string) {
+      if (kind) void this.open(kind, this.properties.recordId);
+      else {
+        this._generation = (this._generation || 0) + 1;
+        this.clearSensitive();
+      }
+    },
+  },
+  lifetimes: {
+    detached() {
+      this._generation = (this._generation || 0) + 1;
+    },
+  },
+  methods: {
+    async open(kind: string, id = "") {
+      const generation = (this._generation || 0) + 1;
+      this._generation = generation;
+      this._stack = [];
+      this._navigating = false;
+      this.setData({
+        transition: "",
+        title: "",
+        canBack: false,
+        canShare: false,
+      });
+      this.clearSensitive();
+      this._action = null;
+      this._scroll = 0;
+      this._positions = this._positions || {};
+      this._views = this._views || new Map();
+      this.setData({
+        loading: true,
+        error: "",
+        form: null,
+        expandedChecklist: "",
+        sharing: false,
+        fieldErrors: {},
+        focused: "",
+        scrollTop: 0,
+      });
+      try {
+        const b = boot() || (await bootstrap()),
+          t = this.properties.assistantId
+            ? await call("state", { assistantId: this.properties.assistantId })
+            : undefined;
+        if (generation !== this._generation) return;
+        let view = this._views.get(this.properties.assistantId || "account") as Details | undefined;
+        if (!view) {
+          view = new Details(
+            { call },
+            b,
+            t,
+            (thread, newBoot) => {
+              if (thread) this.triggerEvent("threadchange", thread);
+              if (newBoot) this.triggerEvent("bootchange", newBoot);
+            },
+            async (next, record) => {
+              this._positions[this.pageKey()] = this._scroll;
+              this._stack.push({ kind: this._view.kind, id: this._view.id });
+              await this.navigate(next, record);
+            },
+            (value) => this.triggerEvent("appearance", { value }),
+            () => {
+              this.close();
+              this.triggerEvent("logout");
+            },
+          );
+          this._views.set(this.properties.assistantId || "account", view);
+        }
+        view.boot = b;
+        if (
+          kind === "properties" ||
+          view.thread?.business.demand?.revision !== t?.business.demand?.revision
+        ) {
+          view.filters = null;
+          view.catalog = [];
+          view.pending = [];
+          view.listings = [];
+          view.selection.clear();
+        }
+        view.thread = t;
+        this._view = view;
+        await this.navigate(kind, id);
+        if (
+          kind === "broker" &&
+          t &&
+          !t.business.broker &&
+          t.assistant.role === "broker" &&
+          generation === this._generation
+        ) {
+          const key = view.rows.find((row) => row.kind === "action")?.key;
+          if (key) this.showForm(view.actions.get(key)!);
+        }
+      } catch (e) {
+        if (generation === this._generation)
+          this.setData({
+            error: e instanceof Error ? e.message : "暂时无法加载。",
+            loading: false,
+          });
+      }
+    },
+    pageKey() {
+      return `${this.properties.assistantId}:${this._view?.kind || ""}:${this._view?.id || ""}`;
+    },
+    async navigate(kind: string, id = "", back = false) {
+      const generation = this._generation,
+        view = this._view;
+      this._navigating = true;
+      this._action = null;
+      this.setData({
+        transition: "",
+        error: "",
+        form: null,
+        expandedChecklist: "",
+        sharing: false,
+        fieldErrors: {},
+        focused: "",
+      });
+      try {
+        if (
+          kind === "properties" &&
+          !view.filters &&
+          id !== "chat" &&
+          !view.thread?.business.demand &&
+          !view.thread?.assistant.facts.city
+        ) {
+          const saved = wx.getStorageSync(`soulmate:filter:${this.properties.assistantId}`);
+          if (saved?.city) await view.search(saved);
+        }
+        await view.load(kind, id);
+        if (generation !== this._generation || view !== this._view) return;
+        this.paint();
+        const scrollTop = this._positions[this.pageKey()] || 0;
+        this.setData({
+          scrollTop,
+          transition: back ? "slide-back" : this._stack.length ? "slide-in" : "",
+        });
+        this._scroll = scrollTop;
+      } catch (e) {
+        if (generation === this._generation)
+          this.setData({
+            loading: false,
+            error: e instanceof Error ? e.message : "暂时无法加载。",
+          });
+        throw e;
+      } finally {
+        if (generation === this._generation) this._navigating = false;
+      }
+    },
+    paint() {
+      const view = this._view;
+      const gallery = (view as Details).rows.filter((x) => x.kind === "image" && x.image);
+      const photoTabs = galleryTabs(gallery);
+      const rows = (view as Details).rows.filter((x) => x.kind !== "image" || x === gallery[0]);
+      this.setData({
+        title: view.title,
+        gallery,
+        photoTabs,
+        photoGroup: "全部",
+        rows,
+        currentKind: view.kind,
+        canShare: !!view.shareText(),
+        loading: false,
+        canBack: !!this._stack.length,
+        filtersOpen: !view.filters?.city,
+        filterSummary: view.filters
+          ? [
+              view.filters.city + (view.filters.district || ""),
+              view.filters.query,
+              view.thread && intakeSummary(view.thread).criteria,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "",
+        filter: view.filters || {
+          city: view.thread?.assistant.facts.city || "",
+          district: "",
+          query: "",
+        },
+      });
+      if (view.kind === "compare") {
+        const items = (view as Details).compared().map(propertyView);
+        const compareRows = [
+          { label: "参考总价", values: items.map((x) => x.price) },
+          { label: "建筑面积", values: items.map((x) => x.area) },
+          { label: "户型", values: items.map((x) => x.rooms) },
+          { label: "位置", values: items.map((x) => x.address || "待核实") },
+          {
+            label: "交通参考",
+            values: items.map((x) => x.station || "待核实"),
+          },
+          {
+            label: "类型",
+            values: items.map((x) => x.kind + (x.pending ? " · 条件待核实" : "")),
+          },
+        ];
+        const mapPins = items.flatMap((item, index) =>
+          item.marker
+            ? [
+                {
+                  ...item.marker,
+                  id: index + 1,
+                  title: item.title,
+                  callout: { content: item.title, display: "ALWAYS" },
+                },
+              ]
+            : [],
+        );
+        const actions = (view as Details).rows.filter((r) => r.kind === "action");
+        this.setData({
+          compareTitles: items.map((x, i) => ({
+            title: x.title,
+            key: actions[i]?.key,
+            image: x.image,
+          })),
+          compareRows,
+          mapPins,
+          mortgageKey: actions[items.length]?.key || "",
+        });
+      }
+      if (view.kind === "mortgage") this.calculate();
+    },
+    scroll(e: WechatMiniprogram.ScrollViewScroll) {
+      this._scroll = e.detail.scrollTop;
+    },
+    async tap(e: WechatMiniprogram.BaseEvent) {
+      if (this.data.busy || this.data.loading || this._navigating) return;
+      const key = e.currentTarget.dataset.key;
+      if (key === "source-link" || key === "guide-link") {
+        const url =
+          key === "guide-link" ? this._view.detail?.guide?.link : this._view.detail?.source?.url;
+        if (typeof url !== "string" || !/^https:\/\//.test(url)) return;
+        const answer = await wx.showModal({
+          title: key === "guide-link" ? "户型图来源" : "查看原始来源",
+          content:
+            key === "guide-link"
+              ? "房天下 · " + this._view.title + "，复制链接后可在浏览器查看户型原图。"
+              : url,
+          confirmText: "复制链接",
+        });
+        if (answer.confirm) wx.setClipboardData({ data: url });
+        return;
+      }
+      if (this._view.kind === "assets") {
+        const asset = this._view.thread?.assets.find(
+          (a: import("../../lib/api").Asset) => a.id === key,
+        );
+        if (!asset) return;
+        this.setData({ openingAsset: key });
+        try {
+          await openAsset(this.properties.assistantId, asset);
+        } catch (e) {
+          toast(e);
+        } finally {
+          this.setData({ openingAsset: "" });
+        }
+        return;
+      }
+      const action: Action | undefined = this._view.actions.get(key);
+      if (!action) return;
+      if (action.fields?.length || action.consent) {
+        this.showForm(action);
+        return;
+      }
+      await this.perform(action, {}, key);
+    },
+    showForm(action: Action) {
+      this._action = action;
+      this._formKey = this.formKey(action.formId || action.label);
+      this._positions[this.pageKey()] = this._scroll;
+      const saved = wx.getStorageSync(this._formKey) || {};
+      const values = Object.fromEntries(
+        (action.fields || []).map((f) => [
+          f.key,
+          f.sensitive
+            ? ""
+            : ["broker", "demand"].includes(this._view.kind)
+              ? f.value || saved[f.key] || ""
+              : (saved[f.key] ?? f.value ?? ""),
+        ]),
+      );
+      this.setData({
+        transition: "slide-in",
+        form: {
+          label: action.label,
+          submitLabel: action.submitLabel || "",
+          consent: action.consent || "",
+        },
+        values,
+        consent: false,
+        expandedChecklist: "",
+        sharing: false,
+        fieldErrors: {},
+        error: "",
+        scrollTop: 0,
+      });
+      this.paintFields();
+    },
+    formKey(label: string) {
+      return `soulmate:form:${this.properties.assistantId || "account"}:${this._view.kind}:${this._view.id}:${label}`;
+    },
+    paintFields() {
+      const values = this.data.values;
+      this.setData({
+        fields: (this._action.fields || [])
+          .filter((f: Field) => !f.when || values[f.when.key] === f.when.value)
+          .map((f: Field) => ({
+            ...f,
+            value: values[f.key] || "",
+            display: f.options?.find((o) => o.value === values[f.key])?.label || "请选择",
+            date: (values[f.key] || "").slice(0, 10),
+            time: (values[f.key] || "").slice(11, 16),
+          })),
+      });
+    },
+    input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const key = e.currentTarget.dataset.key,
+        values = { ...this.data.values, [key]: e.detail.value };
+      this.setData({
+        values,
+        fieldErrors: { ...this.data.fieldErrors, [key]: "" },
+      });
+      const safe = Object.fromEntries(
+        Object.entries(values).filter(
+          ([key]) => !(this._action.fields || []).some((f: Field) => f.key === key && f.sensitive),
+        ),
+      );
+      wx.setStorageSync(this._formKey, safe);
+      this.paintFields();
+    },
+    focus(e: WechatMiniprogram.BaseEvent) {
+      this.setData({ focused: e.currentTarget.dataset.key });
+    },
+    blur() {
+      this.setData({ focused: "" });
+    },
+    pick(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const field = this.data.fields.find((f: Field) => f.key === e.currentTarget.dataset.key);
+      if (!field?.options) return;
+      this.input({
+        currentTarget: e.currentTarget,
+        detail: { value: field.options[Number(e.detail.value)].value },
+      });
+    },
+    date(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const key = e.currentTarget.dataset.key,
+        current = this.data.values[key] || "";
+      this.input({
+        currentTarget: e.currentTarget,
+        detail: {
+          value: `${e.detail.value} ${current.slice(11, 16) || "09:00"}`,
+        },
+      });
+    },
+    time(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const key = e.currentTarget.dataset.key,
+        current = this.data.values[key] || "";
+      this.input({
+        currentTarget: e.currentTarget,
+        detail: { value: `${current.slice(0, 10)} ${e.detail.value}` },
+      });
+    },
+    consent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+      this.setData({ consent: e.detail.value.includes("yes") });
+    },
+    async submit() {
+      if (this.data.busy || !this._action) return;
+      if (this._action.consent && !this.data.consent) {
+        this.setData({ error: "请先核对并确认本次操作。" });
+        return;
+      }
+      const values: Record<string, string> = {},
+        errors: Record<string, string> = {};
+      for (const field of this.data.fields) {
+        const value = String(this.data.values[field.key] || "").trim();
+        if (field.required && !value) errors[field.key] = `请填写${field.label}。`;
+        else if (field.type === "url" && value && !/^https:\/\/[^\s]+$/.test(value))
+          errors[field.key] = "请填写有效的 HTTPS 服务地址。";
+        else if (
+          field.type === "number" &&
+          value &&
+          (!Number.isFinite(Number(value)) || Number(value) < 0)
+        )
+          errors[field.key] = "请填写有效的非负数值。";
+        else if (
+          field.type === "datetime" &&
+          value &&
+          !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)
+        )
+          errors[field.key] = "请选择完整的日期和时间。";
+        values[field.key] = value;
+      }
+      if (Object.keys(errors).length) {
+        this.setData({ fieldErrors: errors, error: "请核对标出的内容。" });
+        return;
+      }
+      await this.perform(this._action, values, "form");
+    },
+    async perform(action: Action, values: Record<string, string>, key = "") {
+      const generation = this._generation,
+        view = this._view,
+        formKey = key === "form" ? this._formKey : undefined;
+      this.setData({ busy: true, pendingKey: key, error: "" });
+      try {
+        await action.run(values);
+        if (generation !== this._generation) return;
+        if (formKey) wx.removeStorageSync(formKey);
+        this.clearSensitive();
+        if (formKey)
+          this.setData({
+            transition: "slide-back",
+            scrollTop: this._positions[this.pageKey()] || 0,
+          });
+        this.setData({ form: null, values: {}, fieldErrors: {} });
+        view.render();
+        this.paint();
+        if (action.fields?.length || action.consent) feedback("操作成功", "success");
+      } catch (e) {
+        if (generation === this._generation)
+          this.setData({
+            error: e instanceof Error ? e.message : "暂时无法完成，内容已保留。",
+            loading: false,
+          });
+      } finally {
+        if (generation === this._generation) this.setData({ busy: false, pendingKey: "" });
+      }
+    },
+    back() {
+      if (this.data.busy || this._navigating) return;
+      if (this.data.sharing) {
+        this.setData({
+          transition: "slide-back",
+          expandedChecklist: "",
+          sharing: false,
+          scrollTop: this._positions[this.pageKey()] || 0,
+        });
+        return;
+      }
+      if (this.data.form) {
+        this.clearSensitive();
+        this.setData({
+          transition: "slide-back",
+          form: null,
+          error: "",
+          values: {},
+          fields: [],
+          scrollTop: this._positions[this.pageKey()] || 0,
+        });
+        return;
+      }
+      const last = this._stack.pop();
+      if (last) void this.navigate(last.kind, last.id, true).catch(() => {});
+      else this.close();
+    },
+    clearSensitive() {
+      if (!this.data.values) return;
+      const safe = { ...this.data.values };
+      for (const f of this._action?.fields || []) if (f.sensitive) delete safe[f.key];
+      this.setData({ values: safe });
+    },
+    close() {
+      if (this.data.busy) return;
+      this.clearSensitive();
+      this._generation = (this._generation || 0) + 1;
+      this.triggerEvent("close");
+    },
+    retry() {
+      void this.open(this.properties.kind, this.properties.recordId);
+    },
+    share() {
+      if (this.data.form || this.data.busy) return;
+      this._positions[this.pageKey()] = this._scroll;
+      this.setData({
+        transition: "slide-in",
+        sharing: true,
+        shareText: this._view.shareText(),
+        copied: false,
+        scrollTop: 0,
+      });
+    },
+    copyShare() {
+      wx.setClipboardData({
+        data: this._view.shareText(),
+        success: () => this.setData({ copied: true }),
+      });
+    },
+    async exportShare() {
+      try {
+        const filePath = `${wx.env.USER_DATA_PATH}/soulmate-share-${Date.now()}.txt`;
+        wx.getFileSystemManager().writeFileSync(filePath, this._view.shareText(), "utf8");
+        await wx.shareFileMessage({ filePath, fileName: "安家详情.txt" });
+      } catch (e) {
+        if (!String((e as { errMsg?: string }).errMsg || "").includes("cancel"))
+          toast(Error("暂时无法导出，请重试。"));
+      }
+    },
+    sellerPhotos() {
+      if (!this.data.busy && this._view.kind === "seller") this.triggerEvent("sellerphotos");
+    },
+    checklist(e: WechatMiniprogram.BaseEvent) {
+      const key = e.currentTarget.dataset.key;
+      this.setData({
+        expandedChecklist: this.data.expandedChecklist === key ? "" : key,
+      });
+    },
+    chooseGroup(e: WechatMiniprogram.BaseEvent) {
+      this.setData({ photoGroup: e.currentTarget.dataset.group });
+    },
+    failedImage(e: WechatMiniprogram.BaseEvent) {
+      const gallery = this.data.gallery.flatMap((x: Row) =>
+        x.image !== e.currentTarget.dataset.url
+          ? [x]
+          : x.original && x.original !== x.image
+            ? [{ ...x, image: x.original, original: undefined }]
+            : [],
+      );
+      const photoTabs = galleryTabs(gallery);
+      this.setData({
+        gallery,
+        photoTabs,
+        photoGroup: photoTabs.includes(this.data.photoGroup) ? this.data.photoGroup : "全部",
+      });
+    },
+    preview(e: WechatMiniprogram.BaseEvent) {
+      wx.previewImage({
+        current:
+          this.data.gallery.find((x: Row) => x.image === e.currentTarget.dataset.url)?.original ||
+          e.currentTarget.dataset.url,
+        urls: this.data.gallery
+          .filter((x: Row) => this.data.photoGroup === "全部" || x.group === this.data.photoGroup)
+          .map((x: Row) => x.original || x.image!),
+      });
+    },
+    toggleFilters() {
+      this.setData({ filtersOpen: !this.data.filtersOpen });
+    },
+    filterInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const filter = {
+        ...this.data.filter,
+        [e.currentTarget.dataset.key]: e.detail.value,
+      };
+      this.setData({ filter, filterError: "" });
+      wx.setStorageSync(`soulmate:filter:${this.properties.assistantId}`, filter);
+    },
+    async filterSubmit() {
+      if (this.data.busy) return;
+      if (!this.data.filter.city.trim()) {
+        this.setData({ filterError: "请填写城市。" });
+        return;
+      }
+      this.setData({ busy: true, pendingKey: "filter", error: "" });
+      try {
+        await this._view.search(this.data.filter);
+        this._view.render();
+        this.paint();
+      } catch (e) {
+        this.setData({
+          error: e instanceof Error ? e.message : "暂时无法筛选，请重试。",
+        });
+      } finally {
+        this.setData({ busy: false, pendingKey: "" });
+      }
+    },
+    mortgageInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      this.setData({
+        mortgage: {
+          ...this.data.mortgage,
+          [e.currentTarget.dataset.key]: e.detail.value,
+        },
+      });
+      this.calculate();
+    },
+    calculate() {
+      const v = this.data.mortgage,
+        amount = Number(v.amount) * 10000,
+        years = Number(v.years),
+        rate = Number(v.rate) / 1200,
+        months = years * 12;
+      if (
+        !v.years ||
+        !v.rate ||
+        !v.amount ||
+        !Number.isInteger(years) ||
+        !Number.isFinite(amount + years + rate) ||
+        amount <= 0 ||
+        years < 1 ||
+        years > 40 ||
+        rate < 0
+      ) {
+        this.setData({
+          monthly: "—",
+          mortgageError: "请核对金额、年限和利率。",
+        });
+        return;
+      }
+      const monthly =
+        rate === 0 ? amount / months : (amount * rate) / -Math.expm1(-months * Math.log1p(rate));
+      this.setData({
+        interest: (Math.max(0, monthly * months - amount) / 10000).toFixed(2),
+        principalPercent: Math.round((100 * amount) / (monthly * months)),
+        monthly: Number.isFinite(monthly) ? monthly.toFixed(2) : "—",
+        mortgageError: "",
+      });
+    },
+  },
+});
