@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "name": "示例花园",
+  "projectKey": "p",
+  "itemKey": "sample-item",
+  "kind": "new_home_product",
+  "aliases": ["示例园"],
+  "sources": [{ "id": "book", "title": "示例设计图册", "date": "2025-03-01" }],
+  "units": [
+    {
+      "code": "A",
+      "min": 100,
+      "max": 100,
+      "rooms": 3,
+      "halls": 2,
+      "baths": 2,
+      "picture": "floorplan",
+      "source": "book",
+      "locator": "第3页"
+    },
+    {
+      "code": "B",
+      "min": 110,
+      "max": 110,
+      "rooms": 3,
+      "halls": 2,
+      "baths": 2,
+      "picture": null,
+      "source": "book",
+      "locator": "第4页"
+    }
+  ],
+  "facts": [
+    {
+      "scope": "layout:A",
+      "topic": "厨房开窗",
+      "status": "verified",
+      "value": "厨房设有外窗",
+      "source": "book",
+      "locator": "第3页"
+    },
+    {
+      "scope": "layout:A",
+      "topic": "暗卫",
+      "status": "verified",
+      "value": "两间均为明卫",
+      "source": "book",
+      "locator": "第3页"
+    },
+    {
+      "scope": "building:2",
+      "topic": "朝向",
+      "status": "verified",
+      "value": "南偏东",
+      "source": "book",
+      "locator": "第2页"
+    },
+    {
+      "scope": "project",
+      "topic": "交通",
+      "status": "historical",
+      "value": "规划有轨道交通",
+      "source": "book",
+      "locator": "第1页"
+    },
+    {
+      "scope": "project",
+      "topic": "物业费",
+      "status": "conflict",
+      "value": "不公开的冲突值",
+      "source": "book",
+      "locator": "第5、6页"
+    },
+    {
+      "scope": "project",
+      "topic": "采光",
+      "status": "pending",
+      "value": "",
+      "source": "book",
+      "locator": "第2页"
+    }
+  ]
+}

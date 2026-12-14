@@ -1,3 +1,5 @@
+const { locationPrefix } = require("./intake-location");
+
 class PublicError extends Error {}
 function requireValue(condition, message) {
   if (!condition) throw new PublicError(message);
@@ -36,11 +38,26 @@ function extract(text, current = fields({})) {
   const commute = text.match(/(?:通勤|单程)[^，。；,]{0,8}?(\d+)\s*分钟(以内|以下|左右|内)?/);
   if (commute) next.commute = `${commute[1]}分钟${commute[2] || "（范围待确认）"}`;
   else if (/通勤太远|通勤近|离公司近/.test(text)) next.commute = "希望通勤近一点";
-  const district = text.split(/[，。；,;！!？?]/).find((part) => part.includes("宝山"));
-  if (district) {
-    if (/不想|不考虑|不要|排除|不选|除了|除外/.test(district)) {
-      if (next.area === "宝山") next.area = "";
-    } else if (!/或者|还是|和|或|以外/.test(district)) next.area = "宝山";
+  const parts = text.split(/[，。；,;！!？?]/).map((part) => part.trim());
+  const places = parts
+    .map((part) =>
+      locationPrefix(
+        part
+          .replace(/^(?:我想在|我想买|想在|买房城市[：:])/, "")
+          .replace(/(?:的)?(?:新房|二手房)?(?:[二两三四五2345][居房室])?$/, ""),
+      ),
+    )
+    .filter(Boolean);
+  if (places.length === 1 && !/或者|还是|不想|不考虑|不要|排除|不选|除了|除外|以外/.test(text)) {
+    next.city = places[0].city;
+    if (places[0].area) next.area = places[0].area;
+  } else if (!places.length) {
+    const district = parts.find((part) => part.includes("宝山"));
+    if (district) {
+      if (/不想|不考虑|不要|排除|不选|除了|除外/.test(district)) {
+        if (next.area === "宝山") next.area = "";
+      } else if (!/或者|还是|和|或|以外/.test(district)) next.area = "宝山";
+    }
   }
   return next;
 }

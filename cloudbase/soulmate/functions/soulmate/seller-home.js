@@ -186,6 +186,22 @@ function reviewedHome(input) {
     data.share_confirmed !== true
   )
     throw new PublicError("请本人核对身份、发布权和展示范围。");
+  if (input.approvedPhotos !== undefined) {
+    const photos = input.approvedPhotos;
+    if (
+      !Array.isArray(photos) ||
+      photos.length > 8 ||
+      new Set(photos).size !== photos.length ||
+      photos.some(
+        (id) =>
+          typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id),
+      ) ||
+      Object.keys(data).some(
+        (key) => !["identity_confirmed", "rights_confirmed", "share_confirmed"].includes(key),
+      )
+    )
+      throw new PublicError("请重新选择要随挂牌公开的房屋照片。");
+  }
   const fields = {};
   for (const key of ["title", "city", "area", "rooms", "facts", "evidence_ref"]) {
     const v = review[key];

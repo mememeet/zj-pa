@@ -1,5 +1,12 @@
 {
-  "pages": ["pages/home/index", "pages/create/index", "pages/chat/index", "pages/overview/index"],
+  "pages": [
+    "pages/home/index",
+    "pages/create/index",
+    "pages/chat/index",
+    "pages/overview/index",
+    "pages/admin/index",
+    "pages/discover/index"
+  ],
   "window": {
     "navigationStyle": "custom",
     "navigationBarTitleText": "知己",

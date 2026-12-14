@@ -117,10 +117,8 @@ function nextQuestion(role, f) {
   if (role === "broker") {
     if (!f.city) return "你主要在哪个城市、哪些区域提供经纪服务？";
     if (!f.area) return "你主要服务哪些区域？";
-    if (!f.name && !f.organization) return "你的姓名和所属机构是？";
     if (!f.name) return "你的姓名是？";
-    if (!f.organization) return "你在哪家机构工作？";
-    return "姓名和机构已填好，无需重填。点「补充核验资料」，填好核验凭据并同意服务约定，再点「提交审核」。";
+    return "已有信息不用重填。点「补充核验资料」，在审核页上传身份证正反面和资格证，机构另附营业执照。核对服务约定后点「提交审核」。";
   }
   if (role === "buyer") {
     if (!f.city) return "你想在哪个城市买房？";
@@ -337,11 +335,11 @@ function quickIntake({ job, context }) {
     const missing = [
       !fields.city && "服务城市",
       !fields.name && "姓名",
-      !fields.organization && "所属机构",
+      !fields.area && "服务区域",
     ].filter(Boolean);
     const reply =
-      (missing.length ? "先补充" + missing.join("、") + "。" : "已有的姓名、机构和城市不用重填。") +
-      "在服务资料里填写核验凭据并确认服务约定，再点「提交审核」。请勿在聊天中发送证件号码。";
+      (missing.length ? "先补充" + missing.join("、") + "。" : "已有的服务信息不用重填。") +
+      "在审核页上传身份证正反面和资格证，机构另附营业执照。确认服务约定，再点「提交审核」。请勿在聊天中发送证件号码。";
     return {
       direct: true,
       payload: {},
@@ -459,8 +457,8 @@ function quickIntake({ job, context }) {
       search = { city: fields.city, ...(quote ? { requestQuote: quote } : {}) };
   }
   let reply =
-    guide && fields.city && fields.area && fields.name && fields.organization
-      ? "点下方「补充核验资料」就能继续。姓名和机构不用重填，补好凭据、同意服务约定后，点「提交审核」。"
+    guide && fields.city && fields.area && fields.name
+      ? "点下方「补充核验资料」就能继续。已有信息不用重填，在审核页上传证件照片、同意服务约定后，点「提交审核」。"
       : nextQuestion(role, fields);
   if (!guide && !search) {
     if (role === "buyer" && state.propertyCards?.items?.length) return null;

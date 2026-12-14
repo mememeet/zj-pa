@@ -59,7 +59,7 @@
       <button wx:if="{{intake.more}}" bindtap="toggleExtras">{{extraFields?'收起': '＋ '}}{{intake.more}}</button>
       <button wx:if="{{intake.role==='seller'}}" bindtap="attach"><sm-icon name="paperclip" size="15"/>照片、视频或资料</button>
     </view>
-    <view class="intake-note">{{intake.role==='broker'?'核验凭据在下一步填写，请勿填写证件号码。':intake.role==='seller'?'仅自己可见，保存后可继续补充。':'需求仅自己可见，共享前会请你确认。'}}</view>
+    <view class="intake-note">{{intake.role==='broker'?'证件照片在审核页单独上传，请勿在聊天中发送。':intake.role==='seller'?'仅自己可见，保存后可继续补充。':'需求仅自己可见，共享前会请你确认。'}}</view>
     <button class="sm-button sm-button-primary intake-submit" bindtap="submitIntake" hover-class="sm-pressed" disabled="{{busy || voiceOpen}}">{{intake.action}}</button>
   </view>
 </view>

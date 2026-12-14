@@ -1,0 +1,1 @@
+.project{display:flex;flex-direction:column;gap:32rpx;padding:48rpx}

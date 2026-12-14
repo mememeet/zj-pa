@@ -6,6 +6,7 @@ import { fields, names } from "./detail-values";
 import type { Details } from "./details";
 import { intakeSummary } from "./intake";
 import { describeFit, photoLabel, propertyView, unitArea } from "./property-cards";
+import { renderListingPhotos } from "./seller-home";
 
 export const buyerNames: Record<string, string> = {
   ...names,
@@ -73,9 +74,7 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
   const demand = thread.business.demand;
   const current = (thread.journeys.cases as CaseSnapshot[]).find(
     (c) =>
-      c.side === "buyer" &&
-      c.listing_id === listing.id &&
-      (!c.demand_id || c.demand_id === demand?.id),
+      c.side === "buyer" && c.listing_id === listing.id && !!demand && c.demand_id === demand.id,
   );
   if (current) {
     const changed =
@@ -105,6 +104,7 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
         "open",
         {
           listing: listing.id,
+          listing_revision: revision,
           demand: demand.id,
           demand_revision: demandRevision,
           data: { consult_consent: true, question: v.question },
@@ -119,7 +119,7 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
   );
   const action = panel.actions.get(key)!;
   action.submitLabel = "发送咨询";
-  action.formId = `contact:${listing.revision}:${demand.id}:${demand.revision}`;
+  action.formId = `contact:${listing.id}:${listing.revision}:${demand.id}:${demand.revision}`;
   panel.text("共同会话开通后，可提出看房时间。");
 }
 
@@ -211,6 +211,7 @@ export function renderBuyer(panel: Details, t: Thread) {
         [],
         "我确认由这位经纪人跟进当前找房需求。",
       );
+    panel.showMandates?.();
     return;
   }
   if (panel.kind === "properties") {
@@ -326,6 +327,7 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.text([published.city, published.area, published.rooms].filter(Boolean).join(" · "));
       panel.row("price", String(published.price_wan), "万元");
       panel.text(published.facts);
+      renderListingPhotos(panel, published);
       panel.button("选定这套", choose(panel, panel.id));
       panel.link("房贷试算", "mortgage", panel.id);
     } else if (panel.detail) {

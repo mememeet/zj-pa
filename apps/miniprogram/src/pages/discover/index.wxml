@@ -1,0 +1,17 @@
+<view class="sm-shell theme-{{appearance}}" style="{{shellStyle}}">
+ <view class="sm-chrome"/>
+ <view class="sm-topbar"><button class="sm-menu" bindtap="home" aria-label="首页"><sm-icon name="house" size="21"/></button><view class="sm-current-title">项目参考</view></view>
+ <view class="project">
+  <sm-state wx:if="{{loading}}" label="正在核对项目"/>
+  <block wx:elif="{{error}}"><text>{{error}}</text><button class="sm-button sm-outline" bindtap="loadProject">重试</button></block>
+  <block wx:elif="{{project}}">
+   <view class="sm-muted">{{project.city}} · {{project.district}} · 新房项目</view>
+   <view class="sm-title">{{project.name}}</view>
+   <view wx:if="{{project.fromWan}}">{{project.fromWan}} 万元起</view>
+   <view class="sm-caption">{{project.asOf}} 参考资料，价格与在售情况待核实</view>
+   <button class="sm-button sm-button-primary" bindtap="details" disabled="{{busy}}">{{assistantId?'查看项目详情':'新建买房对话并查看详情'}}</button>
+  </block>
+  <block wx:else><text>项目资料已更新或链接已失效。</text><button class="sm-button sm-outline" bindtap="home">回到首页</button></block>
+ </view>
+ <sm-feedback/>
+</view>

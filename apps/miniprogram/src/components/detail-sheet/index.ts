@@ -1,9 +1,11 @@
 import { boot, bootstrap, call, openAsset, toast } from "../../lib/api";
+import { chooseBrokerDocument } from "../../lib/broker-intake";
 import { buyerView, propertyChoice } from "../../lib/buyer-details";
 import type { Action, Field, Row } from "../../lib/details";
 import { Details } from "../../lib/details";
 import { feedback } from "../../lib/feedback";
 import { intakeSummary } from "../../lib/intake";
+import { sellerPreview } from "../../lib/seller-home";
 
 function galleryTabs(gallery: Row[]) {
   const groups = [...new Set(gallery.map((x) => x.group || "参考图"))];
@@ -33,6 +35,7 @@ Component({
     busy: false,
     pendingKey: "",
     error: "",
+    sellerSummary: "",
     form: null,
     values: {},
     fields: [],
@@ -416,6 +419,7 @@ Component({
       await this.perform(action, {}, key);
     },
     showForm(action: Action) {
+      this._documents = {};
       this._action = action;
       this._formKey = this.formKey(action.formId || action.label);
       this._positions[this.pageKey()] = this._scroll;
@@ -451,13 +455,50 @@ Component({
     formKey(label: string) {
       return `soulmate:form:${this.properties.assistantId || "account"}:${this._view.kind}:${this._view.id}:${label}`;
     },
+    async selectDocument(e: WechatMiniprogram.BaseEvent) {
+      const key = e.currentTarget.dataset.key;
+      const action = this._action;
+      const docs = this._documents;
+      if (
+        this.data.busy ||
+        this._choosing ||
+        !this.data.fields.some((f: Field) => f.key === key && f.type === "brokerDocument")
+      )
+        return;
+      this._choosing = true;
+      try {
+        const photo = await chooseBrokerDocument();
+        if (
+          photo &&
+          action === this._action &&
+          docs === this._documents &&
+          this.data.form &&
+          !this.data.busy
+        ) {
+          docs[key] = photo;
+          this.setData({
+            values: { ...this.data.values, [key]: "已选择" },
+            fieldErrors: { ...this.data.fieldErrors, [key]: "" },
+          });
+          this.paintFields();
+        }
+      } catch (error) {
+        toast(error);
+      } finally {
+        this._choosing = false;
+      }
+    },
     paintFields() {
       const values = this.data.values;
       this.setData({
+        sellerSummary: sellerPreview(this._action, values),
         fields: (this._action.fields || [])
           .filter((f: Field) => !f.when || values[f.when.key] === f.when.value)
           .map((f: Field) => ({
             ...f,
+            ...(f.key === "organization" && values.kind === "organization"
+              ? { label: "所属机构", required: true }
+              : {}),
             value: values[f.key] || "",
             display: f.options?.find((o) => o.value === values[f.key])?.label || "请选择",
             date: (values[f.key] || "").slice(0, 10),
@@ -540,7 +581,8 @@ Component({
           !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)
         )
           errors[field.key] = "请选择完整的日期和时间。";
-        values[field.key] = value;
+        values[field.key] =
+          field.type === "brokerDocument" ? this._documents[field.key] || "" : value;
       }
       if (Object.keys(errors).length) {
         this.setData({ fieldErrors: errors, error: "请核对标出的内容。" });
@@ -605,10 +647,11 @@ Component({
       else this.close();
     },
     clearSensitive() {
+      this._documents = {};
       if (!this.data.values) return;
       const safe = { ...this.data.values };
       for (const f of this._action?.fields || []) if (f.sensitive) delete safe[f.key];
-      this.setData({ values: safe });
+      this.setData({ values: safe, fields: [], sellerSummary: "" });
     },
     close() {
       if (this.data.busy) return;

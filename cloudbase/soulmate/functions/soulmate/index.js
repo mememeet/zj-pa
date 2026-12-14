@@ -229,7 +229,12 @@ exports.main = async (event, context) => {
         fullSignedURL: storageLink(upload.fullSignedURL || upload.signedUrl),
       };
     }
-    if (event.op === "assetUrl" && data.bucket && data.path) {
+    if (
+      (event.op === "assetUrl" ||
+        (event.op === "sellerMarket" && event.input?.action === "photo")) &&
+      data.bucket &&
+      data.path
+    ) {
       const { data: link, error } = await storageApp()
         .storage.from(data.bucket)
         .createSignedUrl(data.path, 120);

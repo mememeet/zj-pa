@@ -531,7 +531,9 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
     input: Record<string, unknown> = {},
     requestId?: string,
   ): Promise<T> {
-    const writing = !["metroRoutes", "bootstrap", "state", "businessRead", "assetUrl"].includes(op);
+    const writing =
+      !(op === "mandates" && input.action === "list") &&
+      !["metroRoutes", "bootstrap", "state", "businessRead", "assetUrl"].includes(op);
     if (writing)
       ledger.push({ op, ...(typeof input.action === "string" ? { action: input.action } : {}) });
     await pause(scenario === "loading" ? 4000 : writing ? latency * 3 : latency);
@@ -545,6 +547,9 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
     if (writing && requestId && receipts.has(requestId)) return clone(receipts.get(requestId)) as T;
     const thread = state.threads[String(input.assistantId)];
     let result: unknown = thread;
+    if (op === "mandates" && input.action === "list")
+      return { sources: [], requests: [], work: [] } as T;
+    if (op === "brokerIntake") throw Error("本地演示不接收真实证件。");
     if (op === "metroRoutes") {
       if (typeof __METRO_PREVIEW__ === "undefined" || !__METRO_PREVIEW__)
         throw Error("无本地线路资料");

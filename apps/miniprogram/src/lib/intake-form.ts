@@ -34,7 +34,7 @@ const basic: Record<Role, Field[]> = {
     ["city", "服务城市", "如上海"],
     ["area", "服务区域", "如宝山、杨浦"],
     ["name", "姓名", "从业姓名", true],
-    ["organization", "所属机构", "公司或门店全称", true],
+    ["organization", "所属机构", "个人选填，机构请填全称", true],
   ],
 };
 const optional: Record<Role, Field[]> = {
@@ -153,7 +153,7 @@ export function prepareIntake(role: Role, values: Values, count: number) {
     return invalid("挂牌价和到手价请按万元填写正数");
   if (/\d{7,}/.test(text)) return invalid("请勿填写证件号码或联系方式");
   if (!text) return invalid("填一项就可以开始，也可以直接和小安聊");
-  if (role === "broker" && count) return invalid("请移除附件，在审核页填写核验凭据");
+  if (role === "broker" && count) return invalid("请移除附件，在审核页上传证件照片");
 
   return { text, error: "" };
 }

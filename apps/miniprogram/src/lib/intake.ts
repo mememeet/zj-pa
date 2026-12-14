@@ -28,9 +28,9 @@ export function intakeCard(thread: Thread, confirmed: string) {
   const missing = [
     !service.city && "服务城市",
     !service.name && "姓名",
-    !service.organization && "机构",
+    !thread.business.brokerDraft?.area && "服务区域",
   ].filter(Boolean);
-  const guidance = missing.length ? `${missing.join("、")}待补充` : "核验凭据和服务约定待确认";
+  const guidance = missing.length ? `${missing.join("、")}待补充` : "证件照片和服务约定待确认";
   return {
     kind: "broker",
     icon: "briefcase-business",

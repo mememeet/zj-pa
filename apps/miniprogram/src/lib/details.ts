@@ -7,15 +7,17 @@ import type {
   Thread,
 } from "@rakazo/contracts/soulmate-client";
 import { confirmedSummary } from "./assistant-summary";
+import { loadBrokerReviews, renderBrokerIntake, renderBrokerReviews } from "./broker-intake";
 import type { BuyerCard, propertyChoice } from "./buyer-details";
 import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
 import type { CaseSnapshot } from "./detail-case";
-import { caseStatus, renderCase } from "./detail-case";
-import { fields, names, status } from "./detail-values";
+import { caseStatus, renderCase, renderSellerCases } from "./detail-case";
+import { names, status } from "./detail-values";
 import { intakeSummary } from "./intake";
+import { findMandateListing, hasMandateWork, loadMandates, renderMandates } from "./mandates";
 import { propertyView } from "./property-cards";
-import { renderPrivateHomes, sellerCard } from "./seller-home";
+import { renderSeller, sellerCard } from "./seller-home";
 
 export interface Field {
   key: string;
@@ -98,6 +100,7 @@ const titles: Record<string, string> = {
   compare: "房源对比",
   mortgage: "房贷试算",
   seller: "我的房屋",
+  brokerReviews: "经纪人入驻审核",
   broker: "经纪服务",
   case: "事项详情",
   assets: "我的素材",
@@ -122,7 +125,7 @@ export class Details {
   editIntake?: () => void;
   chooseProperty?: (property: ReturnType<typeof propertyChoice>) => void;
   viewing?: { key: string; text: string };
-  brokerSeed?: Partial<Record<"name" | "city" | "organization", string>>;
+  brokerSeed?: Partial<Record<"name" | "city" | "organization" | "area", string>>;
   notice = "";
   overview: OverviewState | undefined;
   total = 0;
@@ -225,6 +228,7 @@ export class Details {
     });
     this.thread = value.state;
     this.changed(value.state);
+    if (this.kind === "demand" && action === "save") await loadMandates(this);
     return value.result;
   }
   async refreshBoot(op: string, input: Record<string, unknown>) {
@@ -339,6 +343,9 @@ export class Details {
       form,
     );
   }
+  showMandates() {
+    renderMandates(this);
+  }
   async load(kind: string, id = "") {
     this.kind = kind;
     this.id = id;
@@ -380,6 +387,8 @@ export class Details {
     }
     if (this.thread && kind === "broker" && this.thread.business.broker?.status === "approved")
       this.board = await this.read<BrokerBoardItem[]>("business", "board");
+    if (kind === "brokerReviews" && this.boot.brokerReviewer) await loadBrokerReviews(this);
+    if (this.thread && ["broker", "seller", "demand"].includes(kind)) await loadMandates(this);
     if (kind === "overviewPermissions")
       this.overview = await this.client.call<OverviewState>("overviewState");
     this.render();
@@ -411,7 +420,7 @@ export class Details {
         ...(thread.lastSearch ? { searchMessageId: thread.lastSearch.messageId } : {}),
       },
     );
-    return listings.find((l) => `published:${l.id}` === key);
+    return listings.find((l) => `published:${l.id}` === key) ?? findMandateListing(this, key);
   }
   async search(values: Record<string, string>, more = false) {
     const offset = more ? this.offset + 30 : 0;
@@ -524,7 +533,16 @@ export class Details {
       if (!this.overview?.grants.length) this.text("还没有额外授权记录。");
       return;
     }
+    if (this.kind === "brokerReviews") {
+      if (b.brokerReviewer) renderBrokerReviews(this);
+      else this.text("当前账号没有审核权限。");
+      return;
+    }
     if (this.kind === "my") {
+      if (b.brokerReviewer)
+        this.action("经纪人入驻审核", async () => {
+          await wx.navigateTo({ url: "/pages/admin/index" });
+        });
       this.action(
         "修改总览知己名称",
         async (values) => {
@@ -743,83 +761,12 @@ export class Details {
     )
       return renderBuyer(this, t);
     if (this.kind === "seller") {
-      renderPrivateHomes(this, t);
-      for (const row of this.rows) {
-        if (row.kind === "record" && t.assets?.some((asset) => asset.id === row.key))
-          row.kind = "action";
-      }
-      if (sellerCard(t))
-        this.rows.push({
-          key: "seller-photos",
-          kind: "checklist",
-          label: "拍哪些照片，怎么选封面？",
-          body: "先拍客厅全景，再拍卧室、厨房、卫生间和阳台。白天取景，保持画面水平，保留真实采光。\n\n封面优先选能看清空间布局的横图。发送前请遮挡人脸、门牌、证件和私人照片。",
-        });
-      if (sellerCard(t))
-        this.rows.push({
-          kind: "checklist",
-          key: "seller-check",
-          label: "带看前准备什么",
-          body: "核对挂牌价和到手价，单列车位、家具和家电。\n\n按房间准备近期实拍，遮挡证件和私人信息。\n\n整理朝向、采光、噪声、维修记录与每月费用，留出可带看时段。",
-        });
-      for (const l of t.business.list || []) {
-        const actions: NonNullable<Row["actions"]> = [];
-        const pending = l.status === "pending";
-        if (l.status !== "withdrawn")
-          actions.push({
-            key: this.command(
-              pending ? "撤回审核" : "下架房屋",
-              async () => {
-                await this.business(
-                  "business",
-                  "unlist",
-                  { listing: l.id, revision: l.revision },
-                  pending ? "撤回审核" : "下架房屋",
-                );
-              },
-              [],
-              pending ? "我确认撤回本次房屋审核申请。" : "我确认下架该房屋，相关对接按原规则处理。",
-            ),
-            label: pending ? "撤回审核" : "下架",
-            destructive: true,
-          });
-        this.rows.push({
-          key: `listing-${l.id}`,
-          kind: "record",
-          label: l.title,
-          caption: [l.city, l.area, l.rooms].filter(Boolean).join(" · "),
-          price: `${l.price_wan} 万元`,
-          badge: status(l.status || "pending"),
-          body: l.facts,
-          actions,
-        });
-      }
-      for (const q of t.business.questions || []) {
-        const actions: NonNullable<Row["actions"]> = [];
-        if (!q.answer)
-          actions.push({
-            key: this.command(
-              "回复咨询",
-              async (v) => {
-                await this.business(
-                  "business",
-                  "answer",
-                  { id: q.id, answer: v.answer },
-                  "提交核实答复",
-                );
-              },
-              fields(["answer"]),
-            ),
-            label: "回复咨询",
-          });
-        this.rows.push({
-          key: `question-${q.id}`,
-          kind: "record",
-          label: q.title,
-          body: [q.question, q.answer].filter(Boolean).join("\n"),
-          actions,
-        });
-      }
+      renderSeller(this, t, (state) => {
+        this.thread = state;
+        this.changed(state);
+      });
+      renderSellerCases(this, t);
+      this.showMandates();
       return;
     }
     if (this.kind === "broker") {
@@ -842,7 +789,7 @@ export class Details {
             label: "接待与带看核对单",
             body: "先问预算上限、可接受板块和不可妥协的条件。\n\n对齐项目、分期、楼栋和房号。分清参考起价与单套报价、样板间与合同交标、规划与现状。\n\n核对客户授权和时间，记录待确认事项及下次反馈日期。",
           });
-        if (broker.status === "approved" && !this.board.length)
+        if (broker.status === "approved" && !this.board.length && !hasMandateWork(this))
           this.text("暂时没有可跟进的授权需求。");
       } else if (info.started)
         this.text(
@@ -850,35 +797,12 @@ export class Details {
             .filter(Boolean)
             .join(" · "),
         );
-      if (info.editable) {
-        const applyKey = this.button(
-          broker ? "补正并重新提交" : "提交服务资料",
-          async (v) => {
-            await this.business(
-              "business",
-              "applyBroker",
-              { ...v, agreed: true },
-              "提交经纪服务资料",
-            );
-          },
-          fields(["name", "city", "organization", "verificationRef"], {
-            name: this.brokerSeed?.name?.trim() || info.service.name,
-            city: this.brokerSeed?.city?.trim() || info.service.city,
-            organization: this.brokerSeed?.organization?.trim() || info.service.organization,
-          }).map((f) =>
-            f.key === "verificationRef"
-              ? {
-                  ...f,
-                  sensitive: true,
-                  label: "核验资料凭据（请勿填写证件号码）",
-                }
-              : f,
-          ),
-          "我同意服务约定，确认提交真实资料并等待审核。",
-        );
-        const action = this.actions.get(applyKey);
-        if (action) action.submitLabel = broker ? "重新提交审核" : "提交审核";
-      }
+      if (info.editable)
+        renderBrokerIntake(this, (state) => {
+          this.thread = state;
+          this.changed(state);
+        });
+      if (broker?.status === "approved") this.showMandates();
       if (broker?.status === "approved")
         for (const item of this.board) {
           const apply = this.command(

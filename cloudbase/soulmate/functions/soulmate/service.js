@@ -105,6 +105,12 @@ const publicOps = new Set([
   "assetIntent",
   "assetCommit",
   "assetUrl",
+  "projectQuestion",
+  "discoverySearch",
+  "discoveryResolve",
+  "sellerMarket",
+  "mandates",
+  "brokerIntake",
   "metroRoutes",
   "businessRead",
   "business",
@@ -469,6 +475,15 @@ function createService({
       .update(JSON.stringify([op, arg]))
       .digest("hex");
     const call = (operation, input = arg) => rpc(owner, operation, input, requestId);
+    if (op === "projectQuestion")
+      return require("./project-guide").dispatch(owner, op, arg, requestId, rpc);
+    if (op === "discoverySearch" || op === "discoveryResolve")
+      return require("./discovery").dispatch(owner, op, arg, requestId, rpc);
+    if (op === "sellerMarket")
+      return require("./seller-market").dispatch(owner, op, arg, requestId, rpc);
+    if (op === "brokerIntake")
+      return require("./broker-intake").dispatch(owner, op, arg, requestId, rpc);
+    if (op === "mandates") return require("./mandates").dispatch(owner, op, arg, requestId, rpc);
     if (op === "metroRoutes") {
       const state = await call("state", { assistantId: id(arg.assistantId) });
       requireValue(state.assistant.role === "buyer", "请在买房知己中查看路线。");

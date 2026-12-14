@@ -1,0 +1,1 @@
+<view class="sm-shell theme-{{appearance}}"><detail-sheet kind="{{kind}}" bindclose="close"/><sm-feedback/></view>

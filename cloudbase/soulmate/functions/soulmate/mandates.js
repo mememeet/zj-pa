@@ -1,0 +1,53 @@
+const { PublicError } = require("./business");
+
+const uuid = (value) =>
+  typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+const version = (value) => Number.isInteger(value) && value > 0 && value <= 2147483647;
+const actions = {
+  list: {},
+  grant: {
+    source: uuid,
+    broker: uuid,
+    scope: (value) => ["prepare", "post"].includes(value),
+    consentVersion: (value) => value === 0 || version(value),
+  },
+  prepare: {
+    id: uuid,
+    focus: (value) => ["area", "rooms", "price", "budget", "city"].includes(value),
+  },
+  confirm: { id: uuid },
+  post: { id: uuid },
+  revoke: { id: uuid },
+  respond: { id: uuid, listing: uuid, listingRevision: version },
+};
+
+async function dispatch(owner, op, arg, requestId, rpc) {
+  if (
+    op !== "mandates" ||
+    typeof owner !== "string" ||
+    !owner.trim() ||
+    owner.length >= 300 ||
+    !arg ||
+    typeof arg !== "object" ||
+    Array.isArray(arg) ||
+    typeof arg.action !== "string" ||
+    !Object.hasOwn(actions, arg.action)
+  )
+    throw new PublicError("请选择有效的委托操作。");
+  const write = arg.action !== "list";
+  if (write && !uuid(requestId)) throw new PublicError("缺少操作编号。");
+  const fields = {
+    assistantId: uuid,
+    ...(write ? { agreed: (value) => value === true, revision: version } : {}),
+    ...actions[arg.action],
+  };
+  if (
+    !Object.hasOwn(arg, "action") ||
+    Object.keys(arg).length !== Object.keys(fields).length + 1 ||
+    !Object.entries(fields).every(([key, check]) => Object.hasOwn(arg, key) && check(arg[key]))
+  )
+    throw new PublicError("请核对委托对象、版本和授权范围。");
+  return rpc(owner, op, arg, requestId);
+}
+
+module.exports = { dispatch };

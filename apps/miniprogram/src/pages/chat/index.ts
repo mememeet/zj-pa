@@ -99,7 +99,8 @@ Page({
   onResize() {
     this.setData({ shellStyle: shellStyle() });
   },
-  onLoad(query: { id?: string; returning?: string }) {
+  onLoad(query: { id?: string; returning?: string; ref?: string }) {
+    this._discovery = query.ref;
     this._alive = true;
     this._generation = 0;
     const id = query.id || "";
@@ -171,6 +172,15 @@ Page({
       this._savedDraft = thread.assistant.draft;
       if (boot()?.preferences.lastAssistant !== id)
         void call("preferences", { lastAssistant: id }).catch(() => undefined);
+      if (this._discovery && thread.assistant.role === "buyer") {
+        const { items } = await call<{ items: { key: string }[] }>("discoveryResolve", {
+          ref: this._discovery,
+        });
+        if (!this._alive || generation !== this._generation || id !== this.data.id) return;
+        this._discovery = undefined;
+        if (items[0]) this.setData({ sheet: "listing", sheetId: items[0].key });
+        else this.setData({ error: "项目资料已更新或链接已失效。" });
+      }
       await this.receiveHandoff();
     } catch (e) {
       if (this._alive)
@@ -278,7 +288,7 @@ Page({
         icon: "briefcase-business",
         label: "经纪服务",
         title: "完善服务资料",
-        note: "填写服务信息 · 补充核验凭据 · 提交审核",
+        note: "填写服务信息 · 上传证件照片 · 提交审核",
       });
     for (const c of thread.journeys.cases)
       cards.push({

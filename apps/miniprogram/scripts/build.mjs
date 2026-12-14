@@ -65,7 +65,7 @@ await build({
   format: "cjs",
   target: "es2020",
   supported: { "dynamic-import": false },
-  minifyWhitespace: !reviewing,
+  minify: !reviewing,
   define: definitions,
 });
 if (httpAuth && !reviewing) {
@@ -90,6 +90,7 @@ await build({
     join(source, "lib/intake.ts"),
     join(source, "lib/intake-form.ts"),
   ],
+  external: ["./mandates"],
   outdir: join(out, "miniprogram/lib"),
   bundle: true,
   platform: "neutral",

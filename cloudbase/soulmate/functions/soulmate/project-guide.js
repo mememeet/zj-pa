@@ -1,4 +1,5 @@
-const { displayedItems, propertyOrder } = require("./property-visuals");
+const { displayedItems, propertyOrder, selectPictures } = require("./property-visuals");
+const { PublicError, normalize } = require("./business");
 // The rules route questions to reviewed fields. Unknowns and compound requests
 // remain with the agent, which has access to the same project evidence.
 const topics = [
@@ -85,10 +86,11 @@ function simpleFact(text, guide) {
   );
 }
 function guideAnswer(text, guide) {
+  if (!guide?.facts || !Array.isArray(guide.units) || !guide.citation || !text || text.length > 82)
+    return;
+  const scoped = scopedAnswer(text, guide);
+  if (scoped) return scoped;
   if (
-    !guide ||
-    !text ||
-    text.length > 82 ||
     !simpleFact(text, guide) ||
     /预约|联系|帮我找|查查|找房|委托|申请|提交|发给|挂牌|我的|不想|不要|暂时|对比|比较|哪个好|值不值|最新政策|首付|贷款|税费|中介费|备案|合同条款|[0-9]{7}|在售|库存|还有房|实拍|视频|外观图/.test(
       text,
@@ -164,9 +166,9 @@ function guideAnswer(text, guide) {
       const size = Number(areas[0]?.[1]);
       const candidates = guide.units.filter((u) => !count || u.rooms === count);
       const units = candidates.filter((u) => !size || (size >= u.min && size <= u.max));
-      if (view === "floorplan" && (size || count)) {
+      if (view === "floorplan" && (size || count || units.some((u) => u.picture !== undefined))) {
         // Persist the selected sizes with the read so earlier turns keep their own images.
-        view = "floorplan:" + units.map((u) => u.min + "-" + u.max).join(",");
+        view = planView(guide, units);
       }
       const historic =
         /旧稿|早期/.test(text) ||
@@ -187,7 +189,8 @@ function guideAnswer(text, guide) {
               u.halls +
               "厅" +
               u.baths +
-              "卫",
+              "卫" +
+              (u.citation ? "（" + u.citation + "）" : ""),
           )
           .join("、");
       if (facts["面积差异"] && /95|97/.test(text)) value += "。" + facts["面积差异"];
@@ -215,7 +218,15 @@ function guideAnswer(text, guide) {
       ].includes(k)
     )
       return value;
-    return k + (/^(?:以|按|待|暂无|尚未)/.test(value) ? "" : "为") + value;
+    return (
+      k +
+      (/^(?:以|按|待|暂无|尚未|尚待)/.test(value)
+        ? ""
+        : /^(?:历史资料|资料存在)/.test(value)
+          ? " · "
+          : "为") +
+      value
+    );
   });
   if (
     !keys.some((k) => facts[k]) &&
@@ -229,4 +240,195 @@ function guideAnswer(text, guide) {
     reply: guide.name + "\n" + lines.join("。") + "。\n资料来自" + guide.citation + "。",
   };
 }
-module.exports = { resolveGuide, guideAnswer };
+const knowledgeTopics = [
+  ...topics.map(([key]) => key),
+  "厨房开窗",
+  "采光",
+  "朝向",
+  "暗卫",
+  "价格",
+  "供应",
+  "面积差异",
+];
+
+function planView(guide, units) {
+  // Existing media matches size ranges, not layout codes. A shared range
+  // cannot identify a specific plan. A null picture explicitly opts out.
+  const sizes = units
+    .filter(
+      (u) =>
+        u.picture !== null &&
+        !guide.units.some((other) => other !== u && u.min === other.min && u.max === other.max),
+    )
+    .map((u) => u.min + "-" + u.max);
+  return sizes.length ? "floorplan:" + sizes.join(",") : "facts";
+}
+
+const exactTopics = topics.map(([topic, re]) => [
+  topic,
+  new RegExp("^(?:" + re.source + ")(?:多少|是多少|在哪|在哪里|怎么样)?$", "u"),
+]);
+const questions = [
+  ["厨房开窗", /^厨房(?:有无|有没有|有|带|是否有|是否带|能否开|能开|开)窗(?:户)?$/u],
+  ["暗卫", /^(?:有无|有没有|有|是不是|是否有)?(?:暗卫|明卫)$|^卫生间(?:有没有|有|带)窗(?:户)?$/u],
+  ["采光", /^(?:采光|日照)(?:如何|怎么样|好吗|好不好)?$/u],
+  ["朝向", /^(?:朝向|朝哪边|朝哪个方向|什么朝向|朝向如何|朝向是什么)$/u],
+  [
+    "供应",
+    /^(?:现在|目前|今天)?(?:还有房|还有房源|有房源|有房|还在售|在售|还在卖|是否在售|卖完了)$/u,
+  ],
+  ["价格", /^(?:现在|目前|今天)?(?:房价|价格|单价|总价|售价|报价)(?:多少|是多少|多少钱)?$/u],
+  ["联系", /^(?:能|可以|能不能|能否)联系(?:房东|业主|卖家)$/u],
+  ["学区", /^(?:有|能保证|能否保证)?(?:学校|对口学校|对口哪所学校|入学|学区资格|学区)$/u],
+  ["装修", /^(?:装修|装修标准|装修怎么样)$/u],
+  ["配套", /^(?:周边)?配套(?:有哪些|怎么样)?$/u],
+];
+
+function scopedAnswer(text, guide) {
+  let q = text.trim();
+  for (const name of [guide.name, ...(guide.aliases || [])].sort((a, b) => b.length - a.length))
+    if (name && q.startsWith(name)) {
+      q = q.slice(name.length);
+      break;
+    }
+  q = q
+    .replace(
+      /^(?:第[一二两三123](?:个|套|项|处|家|款|间|座|盘)|这个项目|这个楼盘|这个户型|这套房|这套|它|项目)?的?/u,
+      "",
+    )
+    .replace(/[？?。！!]+$/u, "")
+    .replace(/[吗呢啊]$/u, "")
+    .replace(/\s+/gu, "");
+  const subject = q.match(
+    /^(?:(\d{1,4})号楼|([A-Z][A-Z0-9-]{0,11})户型|(?:约)?(\d{2,4}(?:\.\d+)?)(?:平米?|㎡)(?:户型)?)的?/iu,
+  );
+  if (subject) q = q.slice(subject[0].length);
+  const [, building, code, size] = subject || [];
+  const layout = !!(size || code);
+  const units = layout
+    ? guide.units.filter((u) =>
+        code ? u.code === code.toUpperCase() : +size >= u.min && +size <= u.max,
+      )
+    : [];
+  const unit = units.length === 1 ? units[0] : undefined;
+  const scope = building
+    ? building + "号楼"
+    : unit
+      ? unit.code + "户型"
+      : layout
+        ? subject[0].replace(/的$/u, "")
+        : "";
+  const { facts } = guide;
+  const answer = (line, view = "facts") => ({
+    view,
+    reply:
+      guide.name +
+      (scope ? " · " + scope : "") +
+      "\n" +
+      line +
+      "。\n资料来自" +
+      guide.citation +
+      "。",
+  });
+  if (
+    layout &&
+    /^(?:户型图|房型图|图|几房|几室|几卫|户型|房型)?$/u.test(q) &&
+    (code || q || /户型/.test(subject[0]))
+  ) {
+    if (!unit) return answer("没有唯一匹配的已核户型，请确认户型编号");
+    return answer(
+      unit.min +
+        (unit.min === unit.max ? "" : "–" + unit.max) +
+        "㎡ " +
+        unit.rooms +
+        "房" +
+        unit.halls +
+        "厅" +
+        unit.baths +
+        "卫" +
+        (unit.citation ? "（" + unit.citation + "）" : ""),
+      planView(guide, units),
+    );
+  }
+  let topic = questions.find(([, re]) => re.test(q))?.[0];
+  if (!topic) {
+    const match = exactTopics.find(([, re]) => re.test(q))?.[0];
+    if (match && (subject || facts["本套·" + match])) topic = match;
+  }
+  if (!topic) return;
+  if (topic === "联系") return answer("项目资料无法确认房东联系方式，请先核实在售情况和授权联系人");
+  if (topic === "学区")
+    return answer(
+      (!subject && facts.学区 ? facts.学区 + "。" : "") +
+        "学校配套不能确认入学资格，请按具体门牌核实当年区教育部门公示",
+    );
+  if (topic === "供应" || topic === "价格")
+    return answer(
+      (facts.供应 ? "历史记录仅供核对。" : "") +
+        "项目资料无法确认当前" +
+        (topic === "供应" ? "在售情况" : "报价") +
+        "，请按具体房号核实最新销控和报价",
+    );
+  const field = scope ? scope + "·" + topic : topic;
+  const value =
+    layout && !unit ? undefined : !subject ? facts["本套·" + topic] || facts[field] : facts[field];
+  const view = unit ? planView(guide, units) : "facts";
+  if (value) return answer(topic + " · " + value, view);
+  const next = building
+    ? "请核对该楼栋的设计资料"
+    : layout && !unit
+      ? "请确认户型编号"
+      : topic === "采光"
+        ? "请核对楼层、遮挡和日照报告"
+        : topic === "装修"
+          ? "请核对交付标准和合同附件"
+          : topic === "配套"
+            ? "请核实现有设施及开放情况"
+            : "请按具体户型核对标注图或现场确认";
+  return answer(topic + "尚未核实，" + next, view);
+}
+
+async function dispatch(owner, op, arg, requestId, rpc) {
+  if (
+    op !== "projectQuestion" ||
+    typeof owner !== "string" ||
+    !owner.trim() ||
+    owner.length >= 300 ||
+    !arg ||
+    typeof arg !== "object" ||
+    Array.isArray(arg) ||
+    !Object.keys(arg).every((k) => ["assistantId", "key", "question"].includes(k)) ||
+    typeof arg.assistantId !== "string" ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(arg.assistantId) ||
+    typeof arg.question !== "string" ||
+    !arg.question.trim() ||
+    arg.question.length > 82
+  )
+    throw new PublicError("请核对项目和问题。");
+  const { assistantId, question } = arg;
+  const { key } = normalize("catalogDetail", { key: arg.key });
+  const state = await rpc(owner, "state", { assistantId }, requestId);
+  if (state?.assistant?.id !== assistantId || state.assistant.role !== "buyer")
+    throw new PublicError("请在自己的买房知己中查看。");
+  const { result } = await rpc(
+    owner,
+    "businessRead",
+    { assistantId, channel: "catalog", action: "catalogDetail", input: { key } },
+    requestId,
+  );
+  if (result?.key !== key || result.status === "withdrawn")
+    throw new PublicError("暂无可查的项目资料。");
+  const guide = result.guide;
+  const answer =
+    propertyOrder(question) === undefined && guide?.citation && guideAnswer(question, guide);
+  if (!answer)
+    return { reply: "暂无可核实的对应资料，请确认项目和具体问题。", view: "facts", pictures: [] };
+  const pictures = selectPictures(result.media || [], answer.view).map(({ kind, caption }) => ({
+    kind,
+    caption: caption || "",
+  }));
+  if (!pictures.length && (answer.view.startsWith("floorplan") || /图|照片|示意/.test(question)))
+    answer.reply += "\n暂无对应的已核图片。";
+  return { ...answer, pictures };
+}
+module.exports = { resolveGuide, guideAnswer, dispatch, knowledgeTopics };

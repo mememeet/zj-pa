@@ -394,6 +394,10 @@ test("broker details prefill service fields and never request opportunities befo
   const view = new Details(
     {
       call: async (op, input) => {
+        if (op === "mandates") {
+          calls.push(input.action);
+          return { sources: [], work: [], requests: [] };
+        }
         assert.equal(op, "businessRead");
         calls.push(input.action);
         return { result: [] };
@@ -408,7 +412,9 @@ test("broker details prefill service fields and never request opportunities befo
   assert.ok(action.consent);
   assert.equal(action.submitLabel, "提交审核");
   assert.equal(action.fields.find((f) => f.key === "organization").value, draft.organization);
-  assert.equal(action.fields.find((f) => f.key === "verificationRef").sensitive, true);
+  assert.equal(action.fields.find((f) => f.key === "area").value, draft.area);
+  for (const key of ["idFront", "idBack", "qualification", "license"])
+    assert.equal(action.fields.find((f) => f.key === key).sensitive, true);
   t.business.broker = { ...draft, status: "pending" };
   await view.load("broker");
   assert.equal(view.actions.size, 0);
@@ -419,7 +425,7 @@ test("broker details prefill service fields and never request opportunities befo
   assert.equal(calls.length, 0);
   t.business.broker.status = "approved";
   await view.load("broker");
-  assert.deepEqual(calls, ["board"]);
+  assert.deepEqual(calls, ["board", "list"]);
 });
 
 test("buyer results load the current saved area and revision, including pagination", async () => {
@@ -687,6 +693,8 @@ async function detailSheet() {
           if (op === "bootstrap") data = { assistants: [], preferences: {} };
           else if (op === "state") data = thread;
           else if (op === "assetUrl") data = { url: "https://example.com/" + input.id };
+          else if (op === "mandates" && input.action === "list")
+            data = { sources: [], requests: [], work: [] };
           else if (op === "businessRead") {
             const list = [project, resale];
             data = {
@@ -880,7 +888,17 @@ test("inline intake is opt-in and service seeds never imply credential or consen
   assert.equal(sheet._view.title, "经纪服务");
   assert.deepEqual(
     { ...sheet.data.values },
-    { name: "示例", city: "上海", organization: "示例机构", verificationRef: "" },
+    {
+      kind: "personal",
+      name: "示例",
+      city: "上海",
+      area: "",
+      organization: "示例机构",
+      idFront: "",
+      idBack: "",
+      qualification: "",
+      license: "",
+    },
   );
   assert.equal(sheet.data.consent, false);
   assert.equal(writes.length, 0);

@@ -1,4 +1,4 @@
-import type { Journey } from "@rakazo/contracts/soulmate-client";
+import type { Journey, Thread } from "@rakazo/contracts/soulmate-client";
 import { appointmentCalendar } from "./connectors";
 import { beijingTime, fields, object, status } from "./detail-values";
 import type { Details, Field } from "./details";
@@ -7,6 +7,7 @@ import type { Details, Field } from "./details";
 export type CaseSnapshot = Journey & {
   listing_id?: string;
   listing_status?: string;
+  listing_city?: string;
   listing_revision?: number;
   demand_id?: string;
   demand_revision?: number;
@@ -18,84 +19,119 @@ export function caseStatus(c: Journey) {
   return status(c.status);
 }
 
+export function renderSellerCases(view: Details, thread: Thread) {
+  if (thread.assistant.role !== "seller") return;
+  for (const listing of thread.business.list || []) {
+    const row = view.rows.find((r) => r.key === `listing-${listing.id}`);
+    if (!row) continue;
+    const cases = (thread.journeys.cases as CaseSnapshot[]).filter(
+      (c) => c.side === "seller" && c.listing_id === listing.id && !endedCase(c),
+    );
+    const actions = cases.map((c, i) => {
+      const a = object(c.data.appointment);
+      const label =
+        cases.length === 1
+          ? "咨询与约看"
+          : `咨询 ${i + 1} · ${a.time ? beijingTime(a.time).slice(5, 16) : String(c.data.question || caseStatus(c)).slice(0, 14)}`;
+      return { label, key: view.command(label, () => view.navigate("case", c.id)) };
+    });
+    if (actions.length) row.actions = [...actions, ...(row.actions || [])];
+  }
+}
+
 function endedCase(c: Journey) {
   return ["closed", "completed", "dispute", "withdrawal_review"].includes(c.status);
+}
+
+function changedCase(view: Details, c: CaseSnapshot) {
+  const demand = view.thread?.business.demand;
+  return (
+    c.data.conditions_changed === true ||
+    (c.listing_status && c.listing_status !== "published") ||
+    (c.side === "buyer" &&
+      demand &&
+      c.demand_id === demand.id &&
+      c.demand_revision &&
+      c.demand_revision !== demand.revision)
+  );
 }
 
 export function renderAppointment(view: Details, c: CaseSnapshot) {
   const data = object(c.data);
   const appointment = object(data.appointment);
   const party = c.side === "buyer" || c.side === "seller";
-  const demand = view.thread?.business.demand;
-  const changed =
-    data.conditions_changed ||
-    (c.listing_status && c.listing_status !== "published") ||
-    (c.side === "buyer" &&
-      demand &&
-      c.demand_id === demand.id &&
-      c.demand_revision &&
-      c.demand_revision !== demand.revision);
-  if (!party && !appointment.time) return;
+  const open = data.conversation_open === true;
+  if (!party && (c.side !== "broker" || !open)) return;
   view.heading("预约与看房");
-  if (appointment.time)
-    view.text(`${beijingTime(appointment.time)} · ${status(String(appointment.status || ""))}`);
-  if (appointment.place) view.text(String(appointment.place));
-  if (!party) return;
-  if (endedCase(c) || changed) {
-    if (changed) view.text("请先核对已变更的对接条件。");
-    else view.text("当前事项已停止预约。");
+  if (endedCase(c) || changedCase(view, c)) {
+    view.text(endedCase(c) ? "当前事项已停止预约。" : "请先核对已变更的对接条件。");
     return;
   }
-  if (appointment.status === "confirmed") {
-    if (c.side === "buyer")
-      view.rows.push({
-        kind: "checklist",
-        key: "buyer-check",
-        label: "看房时问什么",
-        body: [
-          "实际房况与照片一致吗？有过漏水或维修吗？",
-          "窗外是道路、坡道还是空地？早晚噪声和遮挡怎么样？",
-          "从小区门口走到地铁站要多久？车位已装充电桩还是仅预留？",
-          "物业、停车每月分别多少钱？交付时间写进合同了吗？",
-        ].join("\n\n"),
-      });
-    appointmentCalendar(view, c);
-    view.caseAction(c, "记录看房反馈", "visit", {}, fields(["text"]));
+  if (!open) {
+    view.text("共同会话开通后，买卖双方可提出看房时间。");
     return;
   }
-  if (appointment.status === "proposed") {
-    if (c.side === "buyer") view.text("等待卖家确认看房时间。");
-    else
+  const phase = String(appointment.status || "");
+  const time = beijingTime(appointment.time);
+  const confirmed = phase === "confirmed";
+  const pending = phase === "proposed" || phase === "countered";
+  if (appointment.time) {
+    const label = phase === "declined" ? "已婉拒" : phase === "expired" ? "已失效" : status(phase);
+    view.text(`${time} · ${label}`);
+  }
+  if (!pending && !confirmed) {
+    if (!phase || ["declined", "canceled", "expired"].includes(phase))
       view.caseAction(
         c,
-        "回复预约",
-        "bookingReply",
+        party ? "提出看房预约" : "建议看房时间",
+        "book",
         {},
-        [
-          {
-            key: "decision",
-            label: "预约回复",
-            required: true,
-            options: [
-              { value: "confirm", label: "确认时间" },
-              { value: "counter", label: "提出改期" },
-              { value: "cancel", label: "取消预约" },
-            ],
-          },
-          ...fields(["time"]).map((f) => ({ ...f, when: { key: "decision", value: "counter" } })),
-        ],
-        `我确认回复「${c.title}」的看房预约（${beijingTime(appointment.time)}）。`,
+        fields(["time"]),
+        party
+          ? `我确认「${c.title}」的看房时间，发送后待对方确认。`
+          : `向「${c.title}」的买卖双方建议此时间，由双方本人确认。`,
       );
     return;
   }
-  if (appointment.status === "countered") {
-    if (c.side === "seller") view.text("等待买家确认新的看房时间。");
-    else
+  if (appointment.place) view.text(String(appointment.place));
+  const version =
+    typeof appointment.revision === "number" ? { appointment_revision: appointment.revision } : {};
+  const buyer = confirmed || (appointment.buyer_confirmed ?? phase === "proposed");
+  const seller = confirmed || (appointment.seller_confirmed ?? phase === "countered");
+  const agreed = c.side === "buyer" ? buyer : seller;
+  if (confirmed) {
+    view.rows.push({
+      kind: "checklist",
+      key: "buyer-check",
+      label: "看房准备清单",
+      body: [
+        "实际房况与照片一致吗？有过漏水或维修吗？",
+        "窗外是道路、坡道还是空地？早晚噪声和遮挡怎么样？",
+        "从小区门口走到地铁站要多久？车位已装充电桩还是仅预留？",
+        "物业、停车每月分别多少钱？交付时间写进合同了吗？",
+      ].join("\n\n"),
+    });
+    appointmentCalendar(view, c);
+    if (!party) return;
+    view.caseAction(c, "记录看房反馈", "visit", version, fields(["text"]));
+    if (
+      data.visit_buyer ||
+      data.visit_seller ||
+      data.terms ||
+      Date.parse(String(appointment.time)) <= Date.now()
+    )
+      return;
+  } else {
+    const source = appointment.proposed_by === "broker" ? "经纪人建议 · " : "";
+    view.text(`${source}等待${buyer ? "卖家" : seller ? "买家" : "买卖双方"}确认。`);
+    if (!party) return;
+    // Existing unversioned seller counteroffers retain their original reply form.
+    if (phase === "countered" && c.side === "buyer" && !appointment.proposed_by) {
       view.caseAction(
         c,
         "回复改期",
         "bookingAccept",
-        {},
+        version,
         [
           {
             key: "accept",
@@ -107,25 +143,34 @@ export function renderAppointment(view: Details, c: CaseSnapshot) {
             ],
           },
         ],
-        `我确认回复「${c.title}」的新时间（${beijingTime(appointment.time)}）。`,
+        `我确认回复「${c.title}」的新时间（${time}）。`,
       );
-    return;
+      return;
+    }
   }
-  if (data.conversation_open !== true) {
-    view.text("共同会话开通后，可由买家提出看房时间。");
-  } else if (c.side === "buyer" && (!appointment.status || appointment.status === "canceled")) {
-    view.caseAction(
-      c,
-      "提出看房预约",
-      "book",
-      {},
-      fields(["time"]),
-      `我确认向「${c.title}」的卖家提出此时间，待对方确认。`,
-    );
-  } else if (c.side === "seller") view.text("等待买家提出看房时间。");
+  view.caseAction(
+    c,
+    agreed ? "调整预约" : phase === "countered" ? "回复改期" : "回复预约",
+    "bookingReply",
+    version,
+    [
+      {
+        key: "decision",
+        label: "预约回复",
+        required: true,
+        options: [
+          ...(!agreed ? [{ value: "confirm", label: "确认时间" }] : []),
+          { value: "counter", label: "提出改期" },
+          { value: "cancel", label: agreed ? "取消预约" : "婉拒预约" },
+        ],
+      },
+      ...fields(["time"]).map((f) => ({ ...f, when: { key: "decision", value: "counter" } })),
+    ],
+    `我确认向共同会话发送对「${c.title}」预约（${time}）的回复。`,
+  );
 }
 
-export function renderCase(view: Details, c: Journey) {
+export function renderCase(view: Details, c: CaseSnapshot) {
   view.title = c.title;
   const data = object(c.data),
     appointment = object(data.appointment),
@@ -137,10 +182,12 @@ export function renderCase(view: Details, c: Journey) {
     key: "broker",
     label: "经纪人",
     required: true,
-    options: (view.thread?.journeys.brokers || []).map((b) => ({
-      value: b.id,
-      label: `${b.name}（${b.city}）`,
-    })),
+    options: (view.thread?.journeys.brokers || [])
+      .filter((b) => !c.listing_city || b.city === c.listing_city)
+      .map((b) => ({
+        value: b.id,
+        label: `${b.name}（${b.city}）`,
+      })),
   };
   view.rows.push({
     key: "case-summary",
@@ -159,14 +206,53 @@ export function renderCase(view: Details, c: Journey) {
         done:
           index === 0 ||
           (index === 1 && data.conversation_open === true) ||
-          (index === 2 && appointment.status === "confirmed") ||
+          (index === 2 && appointment.status === "confirmed" && !changedCase(view, c)) ||
           (index === 3 && !!terms.version) ||
           (index === 4 && c.status === "completed"),
       }),
     ),
   });
-  view.heading("共同会话");
-  for (const message of c.messages) view.row("quote", message.body);
+  view.heading(data.conversation_open ? "共同会话" : "房源咨询");
+  if (party && data.question) view.row("quote", `买家提问 · ${data.question}`);
+  for (const message of c.messages) {
+    const source =
+      (
+        {
+          buyer_agent: "买家知己",
+          seller_agent: "卖家知己",
+          seller_verified: "卖家本人",
+        } as Record<string, string>
+      )[message.kind] ||
+      ({ buyer: "买家", seller: "卖家", broker: "经纪人" } as Record<string, string>)[
+        String(object(message).sender_role)
+      ];
+    view.row("quote", source ? `${source} · ${message.body}` : message.body);
+  }
+  if (!party && !data.conversation_open && !ended)
+    view.text("双方开通并授权共同会话后，可参与沟通和建议时间。");
+  if (!ended && changedCase(view, c)) {
+    view.text("挂牌或需求已变更，请核对原事项。");
+    if (party) {
+      if (data.own_grant)
+        view.caseAction(
+          c,
+          "结束我的经纪委托",
+          "revoke",
+          {},
+          [],
+          "我确认结束我在本事项中的经纪委托。",
+        );
+      view.caseAction(
+        c,
+        "关闭本次对接",
+        "close",
+        {},
+        fields(["text"]),
+        "我确认关闭本次对接，未结事项按原规则处理。",
+      );
+    }
+    return;
+  }
   if (!ended) {
     if (data.conversation_open)
       view.caseAction(c, "发送共同会话消息", "message", {}, fields(["text"]));
@@ -194,7 +280,8 @@ export function renderCase(view: Details, c: Journey) {
       view.caseAction(c, "核实房屋答复", "humanAnswer", {}, fields(["text"]));
   }
   renderAppointment(view, c);
-  view.heading("交易条件");
+  if (!party && !data.handling_buyer && !data.handling_seller) return;
+  if (party && (terms.version || (data.visit_buyer && data.visit_seller))) view.heading("交易条件");
   if (terms.version) {
     view.text(`第 ${terms.version} 版 · ${terms.price} 万元`);
     view.text(String(terms.conditions || ""));
@@ -202,7 +289,7 @@ export function renderCase(view: Details, c: Journey) {
       `买家：${data.terms_buyer ? "已确认" : "待确认"} · 卖家：${data.terms_seller ? "已确认" : "待确认"}`,
     );
   }
-  if (!ended && party) {
+  if (!ended && party && (terms.version || (data.visit_buyer && data.visit_seller))) {
     view.caseAction(
       c,
       "提出交易条件",
@@ -221,7 +308,8 @@ export function renderCase(view: Details, c: Journey) {
         "我确认页面展示的这一版价格和全部交易条件。",
       );
   }
-  view.heading("办理与交割");
+  const handlingReady = c.status === "consensus";
+  if (handlingReady || handling.mode || c.evidence.length) view.heading("办理与交割");
   if (handling.mode)
     view.text(
       `${handling.mode === "self" ? "自行办理" : "经纪服务"} · ${status(String(handling.status || ""))}`,
@@ -232,7 +320,7 @@ export function renderCase(view: Details, c: Journey) {
     view.text(
       `${({ contract: "合同凭据", registration: "登记凭据", funds: "资金凭据", handover: "交接凭据" } as Record<string, string>)[evidence.kind] || "办理凭据"}：${evidence.reference}`,
     );
-  if (!ended && party) {
+  if (!ended && party && handlingReady) {
     view.caseAction(
       c,
       "选择自行办理",
@@ -283,24 +371,41 @@ export function renderCase(view: Details, c: Journey) {
   }
   if (!ended && party) {
     view.heading("授权与事项管理");
-    view.caseAction(
-      c,
-      "授权经纪人跟进",
-      "delegate",
-      { consent: true },
-      [brokers],
-      "我同意把本事项所需条件摘要共享给所选经纪人，不含私人对话。",
-    );
-    view.caseAction(
-      c,
-      "允许经纪人加入共同会话",
-      "jointConsent",
-      { consent: true },
-      [],
-      "我同意受托经纪人查看和参与本事项共同会话。",
-    );
-    view.caseAction(c, "结束我的经纪委托", "revoke", {}, [], "我确认结束我在本事项中的经纪委托。");
-    if (c.side === "buyer")
+    const delegates = Array.isArray(data.delegates) ? data.delegates.map(object) : [];
+    const names = delegates.map((d) => String(d.name)).join("、");
+    if (names) view.text(`当前受托经纪人 · ${names}`);
+    if (brokers.options?.length)
+      view.caseAction(
+        c,
+        "授权经纪人跟进",
+        "delegate",
+        { consent: true },
+        [brokers],
+        "我同意把本事项所需条件摘要共享给所选经纪人，不含私人对话。",
+      );
+    if (names) {
+      const allowed = data[`joint_${c.side}`] === true;
+      view.caseAction(
+        c,
+        allowed ? "撤回共同会话授权" : "允许经纪人加入共同会话",
+        "jointConsent",
+        { consent: !allowed },
+        [],
+        allowed
+          ? "我确认停止向经纪人共享共同会话和预约。"
+          : `我同意${names}查看、参与共同会话及建议看房时间。预约由买卖双方确认。`,
+      );
+    }
+    if (data.own_grant || delegates.some((d) => d.side === c.side))
+      view.caseAction(
+        c,
+        "结束我的经纪委托",
+        "revoke",
+        {},
+        [],
+        "我确认结束我在本事项中的经纪委托。",
+      );
+    if (c.side === "buyer" && data.buyer_search === "paused" && !data.own_grant)
       view.caseAction(
         c,
         "恢复自主找房",

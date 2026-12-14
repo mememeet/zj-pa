@@ -30,6 +30,7 @@ export interface Connection {
   assistant_ids: string[];
 }
 export interface Bootstrap {
+  brokerReviewer?: boolean;
   overview?: { name: string };
   review?: { seat: Role | "ops"; isolated: boolean };
   localRunner?: boolean;
