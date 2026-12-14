@@ -639,3 +639,272 @@ test("map overview keeps distinct links for a shared station, verified project a
   assert.equal(map.rows[2].location, "项目位置已核实");
   assert.equal(map.rows[3].location, "位置待核实");
 });
+
+async function detailSheet() {
+  const project = {
+    key: "a",
+    kind: "new_home_product",
+    title: "甲园",
+    source_as_of: "2026-10-01",
+    price_min_wan: 410,
+  };
+  const resale = { key: "b", kind: "resale_listing", title: "乙园", price_min_wan: 500 };
+  const listing = {
+    id: "l",
+    title: "乙园",
+    revision: 3,
+    city: "上海",
+    area: "宝山",
+    rooms: "三房",
+    price_wan: 460,
+  };
+  const thread = {
+    assistant: {
+      id: "buyer",
+      role: "buyer",
+      facts: {},
+      buyer_private: { id: "d", fields: { workArea: "静安", family: "需电梯" } },
+    },
+    business: {
+      demand: { id: "d", revision: 7, fields: { city: "上海", commute: "地铁500米内" } },
+    },
+    journeys: { cases: [] },
+  };
+  const writes = [],
+    events = [];
+  let definition;
+  await load("components/detail-sheet/index.ts", {
+    Component: (v) => {
+      definition = v;
+    },
+    wx: {
+      getStorageSync: () => undefined,
+      getRandomValues: ({ length }) => ({ randomValues: new ArrayBuffer(length) }),
+      previewMedia: ({ sources }) => events.push({ name: "preview", sources }),
+      cloud: {
+        callFunction: ({ data: { op, input } }) => {
+          let data;
+          if (op === "bootstrap") data = { assistants: [], preferences: {} };
+          else if (op === "state") data = thread;
+          else if (op === "assetUrl") data = { url: "https://example.com/" + input.id };
+          else if (op === "businessRead") {
+            const list = [project, resale];
+            data = {
+              result:
+                input.action === "catalogDetail"
+                  ? list.find((x) => x.key === input.input.key)
+                  : { list: input.action === "listings" ? [listing] : list },
+            };
+          } else {
+            writes.push(input);
+            data = { state: thread, result: { id: "case" } };
+          }
+          return { result: { data } };
+        },
+      },
+    },
+  });
+  const sheet = {
+    ...definition.methods,
+    data: { ...definition.data },
+    properties: { assistantId: "buyer", canEditIntake: true },
+    setData(v) {
+      Object.assign(this.data, v);
+    },
+    triggerEvent(name, detail) {
+      events.push({ name, detail });
+    },
+  };
+  const tap = (key) => sheet.tap({ currentTarget: { dataset: { key } } });
+  const action = (label) => [...sheet._view.actions.values()].find((a) => a.label === label);
+  return { sheet, events, writes, thread, listing, action, tap };
+}
+
+test("a comparison emits the displayed subset and selecting a column keeps its stable key and revision", async () => {
+  const { sheet, events, writes, tap, action } = await detailSheet();
+  await sheet.open("properties");
+  const cards = sheet.data.rows.filter((r) => r.kind === "property");
+  await tap(cards[2].selectionKey);
+  await tap(cards[0].selectionKey);
+  await sheet.compare();
+  assert.equal(events[0].name, "compareorder");
+  assert.deepEqual(
+    Array.from(events[0].detail.items, (x) => ({ ...x })),
+    [
+      { key: "a", title: "甲园", kind: "new_home_product", revision: "2026-10-01" },
+      { key: "published:l", title: "乙园", kind: "published", revision: 3 },
+    ],
+  );
+  await tap(sheet.data.compareTitles[1].selectionKey);
+  assert.equal(sheet.data.currentKind, "selected");
+  assert.equal(events[1].name, "chooseproperty");
+  assert.deepEqual(events[1].detail, events[0].detail.items[1]);
+  assert.ok(action("联系卖家").consent);
+  assert.equal(writes.length, 0);
+  await sheet.open("listing", "a");
+  await action("选定这套").run({});
+  assert.deepEqual(events[2].detail, events[0].detail.items[0]);
+  assert.ok(action("核实在售情况"));
+  assert.equal(action("联系卖家"), undefined);
+  assert.equal(action("提出看房预约"), undefined);
+  assert.ok(!sheet.data.rows.some((r) => r.key === "buyer-check"));
+  assert.equal(writes.length, 0);
+});
+
+test("a starting price needs an explicit total and switching records clears previous loan assumptions", async () => {
+  const { sheet, listing, action, writes } = await detailSheet();
+  const input = (key, value) =>
+    sheet.mortgageInput({ currentTarget: { dataset: { key } }, detail: { value } });
+  await sheet.open("mortgage", "b");
+  assert.equal(sheet.data.mortgage.total, "500");
+  assert.equal(sheet.data.mortgage.amount, "350");
+  await sheet.open("selected", "a");
+  await action("房贷试算").run({});
+  assert.equal(sheet.data.mortgageTitle, "甲园");
+  assert.match(sheet.data.mortgagePrice, /410万起/);
+  assert.equal(sheet.data.monthly, "");
+  assert.equal(sheet.data.mortgage.total, "");
+  input("total", "600");
+  input("rate", "0");
+  assert.equal(sheet.data.monthly, "11666.67");
+  input("amount", "601");
+  assert.ok(sheet.data.mortgageError);
+  assert.equal(sheet.data.monthly, "");
+  await sheet.open("mortgage", "published:l");
+  assert.equal(sheet.data.mortgage.total, "460");
+  assert.equal(sheet.data.mortgage.rate, "3");
+  assert.equal(sheet.data.downPayment, "138.00");
+  listing.status = "withdrawn";
+  await sheet.open("mortgage", "published:l");
+  assert.equal(sheet.data.mortgageUnavailable, true);
+  assert.equal(sheet.data.monthly, "");
+  await sheet.open("mortgage");
+  input("rate", "0");
+  assert.equal(sheet.data.monthly, "5555.56");
+  assert.equal(writes.length, 0);
+});
+
+test("seller contact rechecks the listing and sends only the confirmed demand version and question", async () => {
+  const { sheet, listing, action, writes } = await detailSheet();
+  await sheet.open("selected", "published:l");
+  const contact = action("联系卖家");
+  assert.match(contact.consent, /乙园.*上海/);
+  assert.doesNotMatch(contact.consent, /静安|需电梯/);
+  sheet.showForm(contact);
+  await sheet.submit();
+  assert.match(sheet.data.error, /确认/);
+  listing.revision++;
+  await assert.rejects(contact.run({ question: "可看吗" }), /挂牌已更新/);
+  assert.equal(writes.length, 0);
+  await sheet.open("selected", "published:l");
+  await action("联系卖家").run({ question: "可看吗" });
+  assert.equal(writes[0].action, "open");
+  assert.equal(writes[0].input.listing, "l");
+  assert.equal(writes[0].input.demand_revision, 7);
+  assert.deepEqual({ ...writes[0].input.data }, { consult_consent: true, question: "可看吗" });
+  assert.equal(sheet._view.id, "case");
+});
+
+test("appointments use only the matching open case, require confirmation and defer the checklist", async () => {
+  const { sheet, thread, action, writes } = await detailSheet();
+  const c = {
+    id: "case",
+    listing_id: "l",
+    demand_id: "d",
+    revision: 4,
+    side: "buyer",
+    status: "connected",
+    title: "乙园",
+    data: {},
+    messages: [],
+    evidence: [],
+  };
+  thread.journeys.cases = [
+    { ...c, id: "other", listing_id: "different", data: { conversation_open: true } },
+    c,
+  ];
+  sheet.properties.viewingNote = "选第二套 算月供 周六想去看";
+  await sheet.open("mortgage", "published:l");
+  await sheet.loanProperty();
+  assert.equal(action("联系卖家"), undefined);
+  assert.equal(action("提出看房预约"), undefined);
+  c.data.conversation_open = true;
+  await sheet.open("selected", "published:l");
+  const book = action("提出看房预约");
+  sheet.showForm(book);
+  assert.match(sheet.data.form.note, /周六/);
+  assert.equal(sheet.data.consent, false);
+  assert.equal(sheet.data.values.time, "");
+  await book.run({ time: "2099-01-01 10:00" });
+  assert.equal(writes[0].input.case, "case");
+  assert.equal(writes[0].input.revision, 4);
+  assert.deepEqual({ ...writes[0].input.data }, { time: "2099-01-01T02:00:00.000Z" });
+  c.data.appointment = { time: "2099-01-01T02:00:00Z", status: "proposed" };
+  await sheet.open("case", "case");
+  assert.equal(action("提出看房预约"), undefined);
+  assert.equal(sheet.data.rows.find((r) => r.kind === "timeline").steps[2].done, false);
+  assert.ok(!sheet.data.rows.some((r) => r.key === "buyer-check"));
+  c.data.appointment.status = "countered";
+  await sheet.open("selected", "published:l");
+  await action("回复改期").run({ accept: "false" });
+  assert.equal(writes[1].input.data.accept, false);
+  c.data.appointment.status = "confirmed";
+  await sheet.open("case", "case");
+  assert.ok(sheet.data.rows.some((r) => r.key === "buyer-check"));
+  assert.equal(sheet.data.rows.find((r) => r.kind === "timeline").steps[2].done, true);
+});
+
+test("inline intake is opt-in and service seeds never imply credential or consent", async () => {
+  const { sheet, thread, action, events, writes } = await detailSheet();
+  await sheet.open("demand");
+  await action("编辑条件").run({});
+  assert.equal(events[0].name, "editintake");
+  assert.ok(sheet.data.rows.some((r) => r.label === "工作片区" && r.value === "静安"));
+  assert.doesNotMatch(sheet._view.shareText(), /静安|需电梯/);
+  assert.doesNotMatch(action("共享找房需求").consent, /静安|需电梯/);
+  sheet.properties.canEditIntake = false;
+  await sheet.open("demand");
+  assert.ok(action("编辑条件").fields.length);
+  thread.assistant = { role: "broker", id: "broker" };
+  thread.business = {};
+  sheet.properties.assistantId = "broker";
+  sheet.properties.brokerSeed = {
+    name: "示例",
+    city: "上海",
+    organization: "示例机构",
+    verificationRef: "ignored",
+    agreed: true,
+  };
+  await sheet.open("broker");
+  assert.equal(sheet.data.error, "");
+  assert.equal(sheet._view.title, "经纪服务");
+  assert.deepEqual(
+    { ...sheet.data.values },
+    { name: "示例", city: "上海", organization: "示例机构", verificationRef: "" },
+  );
+  assert.equal(sheet.data.consent, false);
+  assert.equal(writes.length, 0);
+});
+
+test("seller attachment rows preview only files from this thread and leave business actions intact", async () => {
+  const { sheet, thread, tap, events, writes } = await detailSheet();
+  sheet.properties.assistantId = "seller";
+  thread.assistant = { id: "seller", role: "seller", facts: {} };
+  thread.business = {};
+  thread.assets = [{ id: "video", name: "客厅.mp4", mime: "video/mp4" }];
+  thread.journeys.drafts = [
+    { id: "home", revision: 2, body: { title: "示例房屋", videoAssetIds: ["video", "missing"] } },
+  ];
+  await sheet.open("seller");
+  assert.equal(sheet.data.rows.find((r) => r.key === "video").kind, "action");
+  assert.ok(!sheet.data.rows.some((r) => r.key === "missing"));
+  await tap("video");
+  assert.equal(events[0].sources[0].url, "https://example.com/video");
+  assert.equal(sheet.data.openingAsset, "");
+  await tap(sheet.data.rows.find((r) => r.label === "准备挂牌").key);
+  assert.equal(sheet.data.form.label, "准备挂牌");
+  assert.equal(writes.length, 0);
+  thread.assets = [];
+  await sheet.open("assets");
+  assert.equal(sheet.data.rows[0].label, "在对话中添加图片、视频、PDF 或文本素材。");
+});

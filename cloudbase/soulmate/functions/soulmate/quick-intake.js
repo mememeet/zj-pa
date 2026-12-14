@@ -1,7 +1,7 @@
 const { parseTurn } = require("./buyer-search");
 const { guideAnswer, resolveGuide } = require("./project-guide");
 const { displayedItems, pickProperty } = require("./property-visuals");
-const { profilePatch, lookupReady } = require("./intake");
+const { privateForm, profilePatch, lookupReady } = require("./intake");
 const { homes, sellerReply } = require("./seller-home");
 
 const { locationPrefix, knownBlock } = require("./intake-location");
@@ -128,9 +128,8 @@ function nextQuestion(role, f) {
     if (!f.budget) return "总价预算大概多少？";
     return "要按这些条件看看房源吗？";
   }
-  if (!f.city) return "这套房在哪个城市？";
-  if (!f.block && !f.community)
-    return f.size ? "房子在哪个板块或小区？" : "房子在哪个板块或小区，面积大概多少？";
+
+  if (!f.block && !f.community) return "这套房在哪个小区？也可以告诉我大致地址。";
   if (!f.size) return "这套房面积大概多少？";
   if (!f.rooms) return "房子的户型是怎样的？";
   if (f.unclassifiedWan) return `${f.unclassifiedWan}万是你希望的到手价，还是对外挂牌价？`;
@@ -231,6 +230,19 @@ function describeResults(result) {
       : "当前资料里暂时没有匹配的房源。要调整找房条件吗？";
   return "房源查询暂时没有返回完整结果，请稍后再试。";
 }
+function searchPlan(turn, text) {
+  const { city, area } = turn.search.fields;
+  return {
+    direct: true,
+    payload: { profile: turn.profile },
+    search: turn.privateFields ? { city } : { city, district: area || "", requestQuote: text },
+    answer: {
+      reply: "",
+      title: [city, area, turn.search.kind === "new_home_product" ? "新房" : "找房"].join(""),
+      summaryTopic: "properties",
+    },
+  };
+}
 function quickIntake({ job, context }) {
   if (job.source !== "chat" || job.checkpoint || !context.connection) return null;
   const state = context.state,
@@ -238,9 +250,6 @@ function quickIntake({ job, context }) {
   const { business, journeys } = state;
   if (
     !["buyer", "seller", "broker"].includes(role) ||
-    journeys?.cases?.length ||
-    state.assets?.length ||
-    state.proposals?.some((p) => p.status === "pending") ||
     state.steps?.some((s) => s.job_id === job.id)
   )
     return null;
@@ -248,6 +257,37 @@ function quickIntake({ job, context }) {
   const index = state.messages.findIndex((m) => m.id === id && m.kind === "user");
   const text = state.messages[index]?.body?.trim();
   if (!text) return null;
+  const form = privateForm(state, job.id);
+  if (form)
+    return {
+      direct: true,
+      payload: form.profilePatch ? { profile: form.profilePatch } : {},
+      answer: { reply: form.text, summaryTopic: role === "broker" ? "service" : "requirements" },
+    };
+  if (role === "buyer" && /^找房条件\r?\n/.test(text) && text.endsWith("保存到我的需求并找房")) {
+    const turn = parseTurn(state, job.id);
+    if (turn) return searchPlan(turn, text);
+    return { direct: true, payload: {}, answer: { reply: "请核对城市和找房条件，再确认找房。" } };
+  }
+  if (
+    journeys?.cases?.length ||
+    state.assets?.length ||
+    state.proposals?.some((p) => p.status === "pending")
+  )
+    return null;
+  if (role === "buyer") {
+    const place = locationPrefix(text.replace(/[。！]$/u, ""));
+    if (place && !place.area) {
+      return {
+        direct: true,
+        payload: { profile: place },
+        answer: {
+          reply: nextQuestion(role, { ...business.demand?.fields, ...place }),
+          summaryTopic: "location",
+        },
+      };
+    }
+  }
   const history = state.messages.slice(0, index);
   const previous = history.findLast((m) => m.kind === "assistant")?.body || "";
   const selectedGuide = resolveGuide(text, { ...state, messages: history }, context.guides);
@@ -329,19 +369,7 @@ function quickIntake({ job, context }) {
       answer: { reply: "" },
     };
   const turn = role === "buyer" && parseTurn(state, job.id);
-  if (turn) {
-    const { city, area } = turn.search.fields;
-    return {
-      direct: true,
-      payload: { profile: turn.profile },
-      search: { city, district: area || "", requestQuote: text },
-      answer: {
-        reply: "",
-        title: [city, area, turn.search.kind === "new_home_product" ? "新房" : "找房"].join(""),
-        summaryTopic: "properties",
-      },
-    };
-  }
+  if (turn) return searchPlan(turn, text);
   if (text.length > 120 || /\d{7}|[{}<>@]/u.test(text)) return null;
   const old =
     (role === "buyer"

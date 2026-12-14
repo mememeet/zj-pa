@@ -1,4 +1,5 @@
 const { PublicError } = require("./business");
+const { districts } = require("./intake-location");
 
 function homes(state) {
   return (state.journeys?.drafts || []).filter((d) => !d.listing_id);
@@ -17,7 +18,22 @@ function sellerReply(reply, state, runId) {
   const draft = drafts[0],
     old = draft?.body || {},
     data = {};
-  for (const key of ["city", "area", "block", "community", "size", "rooms", "features", "plan"]) {
+  for (const key of [
+    "city",
+    "area",
+    "block",
+    "community",
+    "size",
+    "rooms",
+    "features",
+    "plan",
+    "orientation",
+    "floor",
+    "decoration",
+    "transport",
+    "surroundings",
+    "viewingTime",
+  ]) {
     const value = home[key];
     if (
       typeof value !== "string" ||
@@ -54,15 +70,111 @@ function sellerReply(reply, state, runId) {
     data[priceKey] = wan;
     if (priceKey !== "unclassifiedWan") data.unclassifiedWan = null;
   }
-  if (!Object.keys(data).length) return answer;
-  const next = { ...old, ...data };
-  if (!draft || old.intake) {
+  const change = homeChange(draft, data);
+  if (change) answer.sellerHome = change;
+  return answer;
+}
+
+function homeChange(draft, data) {
+  if (!Object.keys(data).length) return;
+  const next = { ...draft?.body, ...data };
+  if (!draft || next.intake) {
     data.intake = true;
     data.title =
       [next.city, next.area, next.block, next.community].filter(Boolean).join(" · ") || "我的房屋";
   }
-  answer.sellerHome = { ...(draft ? { draft: draft.id, revision: draft.revision } : {}), data };
-  return answer;
+  return { ...(draft ? { draft: draft.id, revision: draft.revision } : {}), data };
+}
+
+const labels = {
+  小区或地址: "community",
+  城市: "city",
+  区域: "area",
+  面积: "size",
+  户型: "rooms",
+  朝向: "orientation",
+  楼层: "floor",
+  装修: "decoration",
+  挂牌价: "askingWan",
+  到手价: "netWan",
+  交通: "transport",
+  周边: "surroundings",
+  可看时间: "viewingTime",
+};
+
+const attachmentKeys = {
+  "image/jpeg": "photoAssetIds",
+  "image/png": "photoAssetIds",
+  "image/webp": "photoAssetIds",
+  "video/mp4": "videoAssetIds",
+  "application/pdf": "documentAssetIds",
+  "text/plain": "documentAssetIds",
+};
+
+// Only the current message can supply form values and attachment references. Rebuild
+// this patch at finish time, independent of any tool arguments or model output.
+function sellerForm(state, message) {
+  if (state.assistant.role !== "seller" || message?.kind !== "user") return;
+  const lines = message.body
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (lines.shift() !== "房屋信息" || lines.pop() !== "保存到我的房屋") return;
+  const drafts = homes(state);
+  const draft = drafts[0];
+  if (drafts.length > 1 || draft?.body?.source === "broker")
+    return { text: "请在「我的房屋」里选择要修改的房屋。" };
+  if (!draft && (state.business.list?.length || state.journeys?.drafts?.length))
+    return { text: "这套房屋已经提交。要登记另一套，请新建卖房知己。" };
+  const old = draft?.body || {};
+  const data = {};
+  const seen = new Set();
+  for (const line of lines) {
+    const match = line.match(/^([^：:]+)[：:](.*)$/u);
+    if (!match || !Object.hasOwn(labels, match[1]) || seen.has(match[1]))
+      return { text: "房屋信息中有重复或无法识别的项目，请核对后再保存。" };
+    const [, label, raw] = match;
+    seen.add(label);
+    const key = labels[label];
+    let value = raw.trim();
+    if (!value) continue;
+    if (key === "askingWan" || key === "netWan") {
+      const amount = value.match(/^(\d{1,6}(?:\.\d+)?)\s*(?:万元?)?$/u);
+      if (!amount || !(Number(amount[1]) > 0))
+        return { text: label + "请按万元填写正数，核对后再保存。" };
+      value = Number(amount[1]);
+      if (old.unclassifiedWan === value) data.unclassifiedWan = null;
+    } else if (value.length > 400 || /\d{7}/u.test(value)) {
+      return { text: "请精简" + label + "，不要填写联系方式或证件号码。" };
+    }
+    if (value !== old[key]) data[key] = value;
+  }
+  // A city name alone can be part of a community name. Only use an
+  // explicit administrative prefix and never override the supplied fields.
+  if (data.community && !old.city && !data.city) {
+    const city = Object.keys(districts).find((name) => data.community.startsWith(name + "市"));
+    if (city) {
+      data.city = city;
+      const street = data.community.slice(city.length + 1);
+      const area = districts[city].split(" ").find((name) => street.startsWith(name + "区"));
+      if (area && !old.area && !data.area) data.area = area;
+    }
+  }
+  for (const id of message.parts || []) {
+    const asset = state.assets?.find((item) => item.id === id && item.file_id);
+    if (!asset || !Object.hasOwn(attachmentKeys, asset.mime))
+      return { text: "请核对房屋附件是否上传成功，再保存房屋信息。" };
+    const key = attachmentKeys[asset.mime];
+    const ids = data[key] || old[key] || [];
+    if (!ids.includes(id)) data[key] = [...ids, id];
+  }
+  const sellerHome = homeChange(draft, data);
+  if (!sellerHome)
+    return {
+      text: draft ? "房屋信息没有变化，仍仅自己可见。" : "请填写一项房屋信息或添加房屋附件。",
+    };
+  return { text: "已保存到「我的房屋」，仅自己可见。", sellerHome };
 }
 
 function reviewedHome(input) {
@@ -85,4 +197,4 @@ function reviewedHome(input) {
     throw new PublicError("请填写对外挂牌价。");
   return { ...fields, price: review.price };
 }
-module.exports = { sellerReply, reviewedHome, homes };
+module.exports = { sellerForm, sellerReply, reviewedHome, homes };

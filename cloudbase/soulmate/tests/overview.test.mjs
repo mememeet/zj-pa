@@ -93,8 +93,8 @@ test("overview names, routing receipts, owner boundaries and scoped grants", asy
           const previous = await home(text);
           chosen = plan({ role, assistantIds: [previous.assistantId] });
           const next = await home(text);
-          assert.equal(next.created, true);
-          assert.notEqual(next.assistantId, previous.assistantId);
+          assert.equal(next.created, role === "seller");
+          assert.equal(next.assistantId === previous.assistantId, role === "broker");
           assert.equal(
             (await rpc("independent", "state", { assistantId: next.assistantId })).assistant.role,
             role,
@@ -343,4 +343,69 @@ test("domain topic parsing accepts enum metadata and never carries free-form pri
       .summaryTopic,
     undefined,
   );
+});
+
+test("onboarding keeps legacy messages and separate broker histories across both entry points", async (t) => {
+  const legacyOwner = "legacy-fixture";
+  const { db, rpc } = await database({
+    async beforeMigration(db, name) {
+      if (name !== "028_onboarding.sql") return;
+      await db.exec(`
+        INSERT INTO soulmate_web.account(owner_id) VALUES('legacy-fixture');
+        INSERT INTO soulmate_web.assistant(id,owner_id,role,name,created_at,overview_city)
+        VALUES ('11111111-1111-4111-8111-111111111111','legacy-fixture','broker','原会话甲','2026-01-01','上海'),
+               ('22222222-2222-4222-8222-222222222222','legacy-fixture','broker','原会话乙','2026-01-02','杭州');
+        INSERT INTO soulmate_web.message(assistant_id,kind,body)
+          SELECT id,'assistant','你好，我是小安，会帮你整理客户事项和服务进展。你主要在哪个城市提供服务？'
+          FROM soulmate_web.assistant WHERE owner_id='legacy-fixture';
+        INSERT INTO soulmate_web.message(assistant_id,kind,body)
+          SELECT id,'user',name FROM soulmate_web.assistant WHERE owner_id='legacy-fixture';
+      `);
+    },
+  });
+  t.after(() => db.close());
+  const existing = await rpc(legacyOwner, "createAssistant", { role: "broker" });
+  assert.equal(existing.assistant.name, "原会话甲");
+  assert.equal(existing.messages.length, 2);
+  assert.ok(existing.messages.some((m) => m.body.endsWith("你主要在哪个城市提供服务？")));
+  assert.ok(existing.messages.some((m) => m.kind === "user" && m.body === "原会话甲"));
+  const context = await rpc(legacyOwner, "overviewContext");
+  assert.equal(context.assistants.length, 2);
+  const fresh = plan({ role: "broker", city: "北京", forceNew: true });
+  const choice = decisionFor(fresh, context, "我要处理经纪服务");
+  assert.equal(choice.kind, "choice");
+  assert.equal(choice.choices.length, 2);
+  const selected = choice.choices.find((a) => a.name === "原会话乙");
+  const route = decisionFor({ ...fresh, assistantIds: [selected.id], historyOnly: true }, context);
+  assert.equal(route.assistantId, selected.id);
+  assert.ok(route.historyOnly);
+  const second = await rpc(legacyOwner, "state", { assistantId: selected.id });
+  assert.equal(second.messages.length, 2);
+  assert.ok(second.messages.some((m) => m.kind === "user" && m.body === "原会话乙"));
+
+  // Simulate a stale model decision made before a concurrent create committed.
+  const account = "stale-route";
+  await rpc(account, "overviewName", { name: "小安" });
+  const apply = (city, request) =>
+    rpc(
+      account,
+      "overviewApply",
+      {
+        text: "经纪服务",
+        decision: { kind: "route", create: true, role: "broker", city },
+      },
+      request,
+    );
+  const first = await apply("上海", randomUUID());
+  assert.ok(first.created);
+  const request = randomUUID();
+  const stale = await apply("杭州", request);
+  assert.deepEqual(await apply("杭州", request), stale);
+  assert.equal(stale.created, false);
+  assert.equal(stale.assistantId, first.assistantId);
+  const resumed = await rpc(account, "createAssistant", { role: "broker" });
+  assert.equal(resumed.assistant.id, first.assistantId);
+  assert.equal(resumed.assistant.overview_city, "上海");
+  assert.equal(resumed.messages.length, 1);
+  assert.equal((await rpc(account, "bootstrap")).assistants.length, 1);
 });

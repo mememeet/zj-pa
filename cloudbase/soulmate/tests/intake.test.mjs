@@ -16,6 +16,9 @@ test("wait for enough information unless this turn explicitly requests a lookup"
     assistant: { role: "buyer" },
     business: {},
   };
+  state.messages[0].body = "先看看";
+  assert.equal(lookupReady(state, "r", {}, "先看看"), false);
+  state.messages[0].body = "上海宝山";
   const location = { city: "上海", area: "宝山" };
   assert.equal(lookupReady(state, "r", location, "上海宝山"), false);
   state.business.demand = { fields: location };
@@ -106,7 +109,10 @@ test("buyer corrections stay private and broker onboarding follows account revie
   await b.write("withdraw", { demand: id, revision: shared.business.demand.revision, handoff });
   assert.equal((await b.read()).business.demand.fields.budget, "500万");
   const r = await setup("broker");
-  assert.match((await r.read()).messages[0].body, /哪些区域/);
+  assert.equal(
+    (await r.read()).messages[0].body,
+    "你好，我是小安。请告诉我你的服务范围和从业信息，我会帮你准备审核资料。",
+  );
   await r.send("上海宝山", { city: "上海", area: "宝山" });
   const application = {
     name: "测试经纪人",

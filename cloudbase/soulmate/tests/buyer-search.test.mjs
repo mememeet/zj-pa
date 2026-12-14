@@ -201,11 +201,11 @@ test("real database search changes after empty turns, numbered choices, paging a
   );
   assert.deepEqual(
     groups.similar.map((x) => x.key),
-    ["close", "small", "layouts", "a"],
+    ["close", "small", "layouts"],
   );
   assert.deepEqual(
     groups.similar.map((x) => x.fit.reason),
-    ["起价超预算12万", "比目标小14㎡", "比目标大18㎡", "2房，与需求相差1间"],
+    ["起价超预算12万", "比目标小14㎡", "比目标大18㎡"],
   );
   assert.deepEqual(layers.propertyCards.items[0].fit.basis, ["3房面积接近目标", "起价在预算内"]);
   assert.deepEqual(groups.list[0].fit.basis, layers.propertyCards.items[0].fit.basis);
@@ -239,11 +239,14 @@ test("real database search changes after empty turns, numbered choices, paging a
   assert.equal((await grouped(justSimilar)).total, 0);
   assert.equal((await send("查看全部结果")).propertyCards.items[0].key, "b");
   assert.equal((await grouped(await send("只看完全匹配"))).similar.length, 0);
-  assert.equal((await grouped(await send("不用那么严格"))).similar.length, 4);
+  assert.equal((await grouped(await send("不用那么严格"))).similar.length, 3);
   const capped = await send("上海宝山的新房，三房，最多600万，100平左右");
   assert.ok(!(await grouped(capped)).similar.some((x) => x.key === "close"));
   const strict = await send("上海宝山的新房，必须三房，500-600万，100平左右");
-  assert.deepEqual((await grouped(strict)).similar, []);
+  assert.deepEqual(
+    (await grouped(strict)).similar.map((x) => x.fit.rooms),
+    [3, 3, 3],
+  );
   const alternatives = await send("上海宝山的新房，三房，500-540万，100平左右");
   const alt = await grouped(alternatives);
   assert.equal(alt.total, 0);

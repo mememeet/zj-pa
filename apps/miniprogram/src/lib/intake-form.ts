@@ -1,0 +1,159 @@
+import type { Role, Thread } from "@rakazo/contracts/soulmate-client";
+import { intakeSummary, privateHomes } from "@rakazo/contracts/soulmate-client";
+
+export const greetings = {
+  buyer: "你好，我是小安，会陪你一起找房。请把你的需求告诉我。",
+  seller: "你好，我是小安，会陪你一起卖房。请把房屋信息告诉我。",
+  broker: "你好，我是小安。请告诉我你的服务范围和从业信息，我会帮你准备审核资料。",
+};
+const labels = {
+  buyer: ["找房条件", "确认并找房", "更多偏好", "保存到我的需求并找房"],
+  seller: ["房屋信息", "保存到我的房屋", "更多房屋情况", "保存到我的房屋"],
+  broker: ["服务资料", "下一步，核对服务资料", "", "保存服务资料草稿"],
+};
+type Values = Record<string, string>;
+type Field = [key: string, label: string, hint: string, wide?: boolean];
+const basic: Record<Role, Field[]> = {
+  buyer: [
+    ["city", "城市", "如上海"],
+    ["area", "区域", "区或板块"],
+    ["budget", "预算", "500万左右或以内"],
+    ["size", "面积", "100平左右或以上"],
+    ["rooms", "户型", "如三房"],
+    ["kind", "房源类型", "新房或二手房"],
+    ["commute", "交通要求", "如地铁500米内、附近有公交", true],
+  ],
+  seller: [
+    ["community", "小区或地址", "小区名或所在路段", true],
+    ["size", "面积", "如100平"],
+    ["rooms", "户型", "如三房两厅两卫"],
+    ["askingWan", "挂牌价", "对外报价（万）"],
+    ["netWan", "到手价", "个人预期（万）"],
+  ],
+  broker: [
+    ["city", "服务城市", "如上海"],
+    ["area", "服务区域", "如宝山、杨浦"],
+    ["name", "姓名", "从业姓名", true],
+    ["organization", "所属机构", "公司或门店全称", true],
+  ],
+};
+const optional: Record<Role, Field[]> = {
+  buyer: [
+    ["workArea", "工作片区", "只填片区即可"],
+    ["commuteTime", "可接受通勤", "如45分钟内"],
+    ["family", "家庭居住需要", "如无障碍、电梯", true],
+    ["priority", "优先考虑", "环境或价格"],
+    ["school", "学校", "如附近有小学"],
+    ["preferences", "其他偏好", "如南北通透", true],
+  ],
+  seller: [
+    ["city", "城市", "如上海"],
+    ["area", "区域", "区或板块"],
+    ["orientation", "朝向", "如朝南"],
+    ["floor", "楼层", "如8楼，共18层"],
+    ["decoration", "装修", "如简装"],
+    ["transport", "交通", "如步行到地铁"],
+    ["surroundings", "周边", "如近公园"],
+    ["viewingTime", "可看时间", "如周末下午"],
+  ],
+  broker: [],
+};
+const allFields = (role: Role) => [...basic[role], ...optional[role]];
+export function intakeForm(t: Thread, edits: Values = {}) {
+  const { role } = t.assistant;
+  const info = intakeSummary(t);
+  const homes = privateHomes(t.journeys.drafts);
+  const source: Record<string, unknown> =
+    role === "buyer"
+      ? {
+          ...info.fields,
+          ...(t.assistant.buyer_private?.id &&
+          t.assistant.buyer_private.id === t.business.demand?.id
+            ? t.assistant.buyer_private.fields
+            : {}),
+        }
+      : role === "broker"
+        ? { ...t.business.brokerDraft, ...info.service }
+        : { ...t.assistant.facts, ...homes[0]?.body };
+  const values: Values = {};
+  for (const [key] of allFields(role)) {
+    const saved = String(source[key] ?? "");
+    values[key] = edits[key] ?? saved;
+  }
+  const [title, action, more] = labels[role];
+  const describe = ([key, label, hint, wide]: Field) => ({ key, label, hint, wide: !!wide });
+  const available =
+    role === "seller"
+      ? homes.length === 1
+        ? !!homes[0].body.intake
+        : !homes.length && !t.business.list?.length && !t.journeys.drafts?.length
+      : role === "broker"
+        ? info.editable
+        : true;
+  const fresh =
+    available &&
+    !t.messages.some((m) => m.kind === "user") &&
+    !t.journeys.cases.length &&
+    !homes.length &&
+    !t.business.demand &&
+    !t.business.broker &&
+    !info.started;
+  return {
+    role,
+    title,
+    action,
+    more,
+    available,
+    fresh,
+    values,
+    basic: basic[role].map(describe),
+    optional: optional[role].map(describe),
+  };
+}
+function intakeText(role: Role, values: Values) {
+  const lines: string[] = [];
+  for (const [key, label] of allFields(role)) {
+    let v = values[key]?.trim().replace(/[\r\n]+/g, " ");
+    if (!v) continue;
+    if (role === "buyer" && key === "budget" && /^\d+(?:\.\d+)?(?:万元?)?$/.test(v))
+      v = Number.parseFloat(v) + "万左右";
+    if (role === "buyer" && key === "size" && /^\d+(?:\.\d+)?(?:平方米|平米|平|㎡)?$/.test(v))
+      v = Number.parseFloat(v) + "平左右";
+    if (/^\d+(?:\.\d+)?(?:[-至到~]\d+(?:\.\d+)?)?$/.test(v)) {
+      if (key === "size") v += "平";
+      if (["budget", "askingWan", "netWan"].includes(key)) v += "万";
+      if (key === "rooms") v += "房";
+      if (key === "commuteTime") v += "分钟";
+    }
+    lines.push(label + "：" + v);
+  }
+  return lines.length ? [labels[role][0], ...lines, labels[role][3]].join("\n") : "";
+}
+
+export function prepareIntake(role: Role, values: Values, count: number) {
+  const invalid = (error: string) => ({ text: "", error });
+  const text =
+    intakeText(role, values) || (role === "seller" && count ? "房屋信息\n保存到我的房屋" : "");
+  if (role === "buyer" && !values.city?.trim())
+    return invalid("请填写找房城市，或直接告诉小安你想住哪里");
+  if (
+    role === "buyer" &&
+    values.kind?.trim() &&
+    !["不限", "新房", "二手房"].includes(values.kind.trim())
+  )
+    return invalid("房源类型请填新房、二手房或不限");
+  if (
+    role === "seller" &&
+    [values.askingWan, values.netWan].some(
+      (v) =>
+        v?.trim() &&
+        (!/^\d{1,6}(?:\.\d+)?\s*(?:万元?)?$/.test(v.trim()) || Number.parseFloat(v) <= 0),
+    )
+  )
+    return invalid("挂牌价和到手价请按万元填写正数");
+  if (/\d{7,}/.test(text)) return invalid("请勿填写证件号码或联系方式");
+  if (!text) return invalid("填一项就可以开始，也可以直接和小安聊");
+  if (role === "broker" && count) return invalid("请移除附件，在审核页填写核验凭据");
+
+  return { text, error: "" };
+}

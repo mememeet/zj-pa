@@ -41,9 +41,9 @@
 .compare-project{width:100%;text-align:left;line-height:1.55;color:var(--sm-deep);}
 .compare-project image{display:block;width:100%;height:70px;border-radius:11px;margin-bottom:9px;}
 .compare-row:nth-child(2) .sm-numeric{font-size:15px;font-weight:650;color:var(--sm-deep)}
-.repay{height:8px;background:#b4c5ef;margin:16px 0 8px;border-radius:9px;overflow:hidden}
-.repay view{height:100%;background:#41598f}
-.seller-select,.compare+.sm-button{display:flex;width:100%;margin-top:16px}
+.repay{height:8px;background:var(--sm-blue);margin:16px 0 8px;border-radius:9px;overflow:hidden}
+.repay view{height:100%;background:var(--sm-deep)}
+.seller-select{display:flex;width:100%;margin-top:16px}
 
 .detail-layout{display:flex;flex-direction:column;height:100%;min-height:0;}
 .detail-scroll{height:0;min-height:0;flex:1;}
@@ -79,3 +79,10 @@
 .album-preview .album-tile:first-child{grid-row:span 2;}
 .album-preview .album-photo{height:100%;width:100%;margin:0;}
 .album-preview .sm-caption{position:absolute;left:4px;bottom:4px;background:rgba(17,19,31,.64);color:white;padding:2px 5px;border-radius:5px;font-size:11px;line-height:16px;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.compare-select{display:flex;width:100%;margin-top:8px;min-height:40px;}
+.loan-property{margin:4px 0 20px;overflow-wrap:anywhere;}
+.loan-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:18px;}
+.loan-fields .sm-field{margin:0;min-width:0;}
+.loan-fields .sm-field:first-child:nth-last-child(3){grid-column:1/-1;}
+.loan-note{margin:14px 0;line-height:1.6;overflow-wrap:anywhere;}
+.loan-note+.sm-button{display:flex;width:100%;}

@@ -34,7 +34,7 @@ export const names: Record<string, string> = {
   city: "城市",
   budget: "预算",
   rooms: "户型",
-  commute: "通勤",
+  commute: "交通要求",
   area: "区域",
   size: "面积",
   preferences: "其他偏好",

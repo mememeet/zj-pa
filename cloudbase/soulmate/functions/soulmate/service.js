@@ -1,4 +1,13 @@
-const { recommendationRules, splitListings, explainMatches } = require("./buyer-search");
+const {
+  recommendationRules,
+  splitListings,
+  explainMatches,
+  propertyKind,
+  privateChecks,
+  preferenceOrder,
+  savedPrivate,
+  saveBuyerForm,
+} = require("./buyer-search");
 const { chatRoute, localMetro } = require("./metro");
 const { intakeReply, criteria } = require("./intake");
 const { reviewedHome, homes } = require("./seller-home");
@@ -211,7 +220,7 @@ function createService({
     if (!claim.claimed) return rpc(owner, "state", { assistantId });
     try {
       const context = await internal("runtimeContext");
-      requireValue(context.connection, "请先在侧栏「连接」中，为这位助理配置模型连接。");
+      requireValue(context.connection, "小安暂时无法连接服务，请稍后重试。");
       const state = context.state;
       const history = state.messages
         .filter((m) => m.kind !== "event")
@@ -248,7 +257,8 @@ function createService({
           ...history,
         ],
       );
-      return await internal("finishRun", intakeReply(parseReply(response), state, runId));
+      const reply = intakeReply(parseReply(response), { runs: [], ...state }, runId);
+      return await internal("finishRun", saveBuyerForm(reply, state, runId));
     } catch (error) {
       return internal("failRun", {
         error:
@@ -309,8 +319,19 @@ function createService({
         ...(selected && changes?.id === selected.id ? changes.fields : {}),
       };
       filters = criteria(search?.fields ?? fields);
-      if (action !== "agentProperties" && state.assistant.role === "buyer")
-        rules = recommendationRules(search?.fields ?? fields, search);
+      if (action !== "agentProperties" && state.assistant.role === "buyer") {
+        rules = recommendationRules(
+          search?.fields ?? fields,
+          search ?? {
+            checks: privateChecks(savedPrivate(state.assistant, selected)),
+            priority: preferenceOrder(savedPrivate(state.assistant, selected).priority),
+          },
+        );
+        if (!search && fields.kind && !arg.input.kind) {
+          const kind = propertyKind(fields.kind);
+          if (kind) filters.kind = kind;
+        }
+      }
       if (filters.room_options) filters.bedrooms = filters.room_options[0];
       if (search) {
         filters._resolved = true;
@@ -321,7 +342,7 @@ function createService({
     if (channel === "business") {
       requireValue(
         businessRoles[state.assistant.role]?.has(action),
-        "当前助理身份不能执行此操作。",
+        "当前知己身份不能执行此操作。",
       );
       if (action === "listings" && arg.input.query) rules.query = string(arg.input.query, 100);
       arg.input = normalize(action, arg.input);
@@ -386,13 +407,13 @@ function createService({
     } else {
       requireValue(
         channel === "catalog" && state.assistant.role === "buyer" && read,
-        "当前助理无法查看这些房源。",
+        "当前知己无法查看这些房源。",
       );
       if (action !== "catalogDetail") {
         requireValue(string(arg.input.city || "", 30).length > 0, "请先选择找房城市。");
         arg.input = {
-          ...filters,
           ...arg.input,
+          ...filters,
           district: arg.input.district || filters.district || "",
         };
       }
@@ -450,7 +471,7 @@ function createService({
     const call = (operation, input = arg) => rpc(owner, operation, input, requestId);
     if (op === "metroRoutes") {
       const state = await call("state", { assistantId: id(arg.assistantId) });
-      requireValue(state.assistant.role === "buyer", "请在买房助理中查看路线。");
+      requireValue(state.assistant.role === "buyer", "请在买房知己中查看路线。");
       if (arg.exportData === true) {
         const data = localMetro()?.snapshot;
         requireValue(data, "暂无地铁线路资料。");
@@ -618,10 +639,15 @@ function createService({
         "单份素材需要在 10MB 以内。",
       );
       requireValue(
-        ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"].includes(
-          arg.mime,
-        ),
-        "暂时支持图片、PDF 和文本。",
+        [
+          "image/jpeg",
+          "image/png",
+          "image/webp",
+          "video/mp4",
+          "application/pdf",
+          "text/plain",
+        ].includes(arg.mime),
+        "暂时支持图片、MP4 视频、PDF 和文本。",
       );
     }
     if (op === "assetCommit") {
@@ -631,7 +657,7 @@ function createService({
     if (op === "assetUrl") {
       const state = await call("state", { assistantId: id(arg.assistantId) });
       const asset = state.assets.find((item) => item.id === id(arg.id) && item.file_id);
-      requireValue(asset, "素材不属于这位助理。");
+      requireValue(asset, "素材不属于这位知己。");
       if (asset.file_id.startsWith("cloud://")) return { url: await assetUrl(asset.file_id) };
       const slash = asset.file_id.indexOf("/");
       requireValue(slash > 0, "素材地址无效。");

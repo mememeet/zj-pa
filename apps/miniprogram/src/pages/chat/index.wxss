@@ -61,3 +61,36 @@
 .map-link text{flex:1;text-align:left;}
 .thumb text{max-width:calc(100% - 6px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .more-photos{font-weight:550;min-height:44px;font-size:13px;color:var(--sm-deep);width:100%;}
+
+.intake-box{padding:0 16px 16px;border:1px solid var(--sm-line);background:var(--sm-paper);border-radius:18px;margin:0 auto 8px;max-width:520px;}
+.intake-heading,.intake-tools,.resume-intake,.choice-bar,.choice-bar button,.intake-tools button{display:flex;align-items:center;gap:6px;}
+.intake-heading,.intake-tools{justify-content:space-between;flex-wrap:wrap;}
+.intake-heading{font-size:16px;font-weight:600;min-height:52px;}
+.fold-form,.intake-tools button,.resume-intake{font-size:13px;min-height:42px;color:var(--sm-deep);font-weight:500;}
+.fold-form{color:var(--sm-muted);}
+.intake-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.intake-control{display:block;min-width:0;}
+.intake-control text{font-size:13px;font-weight:550;display:block;margin-bottom:4px;}
+.intake-control input,.intake-picker{height:40px;min-width:0;width:100%;border-radius:10px;background:var(--sm-mist);font-size:14px;padding:0 10px;color:var(--sm-ink);}
+.intake-placeholder{font-size:12px;color:var(--sm-muted);}
+.intake-wide{grid-column:1 / -1;}
+.intake-note{font-size:12px;color:var(--sm-muted);line-height:18px;margin:4px 0 12px;}
+.intake-submit{width:100%;min-height:44px;}
+.choice-bar{padding:0 16px 0 22px;background:var(--sm-mist);font-size:13px;color:var(--sm-deep);flex:none;}
+.choice-bar button{min-height:44px;min-width:36px;justify-content:center;}
+.choice-bar .choice-link{flex:1;min-width:0;justify-content:flex-start;}
+.choice-link text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+
+.greeting .thread-intro{margin:0 0 8px;}
+.greeting .message{margin-bottom:14px;}
+.fold-form{display:flex;align-items:center;}
+.intake-tools:empty{margin-top:12px;}
+@media(max-height:740px){
+.greeting .thread-intro{display:none;}
+.intake-grid{gap:8px;}
+.intake-control input,.intake-picker{height:36px;}
+.intake-heading{min-height:44px;}
+}
+
+.intake-picker{display:flex;align-items:center;justify-content:space-between;}
+.intake-picker sm-icon{transform:rotate(90deg);}

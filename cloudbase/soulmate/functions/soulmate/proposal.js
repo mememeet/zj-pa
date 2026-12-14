@@ -52,7 +52,7 @@ function summarizeProposal(state, action, input) {
     rows.push(
       {
         label: "找房需求",
-        value: state.business.demand?.id === input.demand ? "当前助理的找房需求" : "所选找房需求",
+        value: state.business.demand?.id === input.demand ? "当前知己的找房需求" : "所选找房需求",
       },
       { label: "需求版本", value: String(input.revision || input.demand_revision || "当前") },
     );
@@ -62,7 +62,7 @@ function summarizeProposal(state, action, input) {
   }
   if (input.draft)
     rows.push(
-      { label: "房源草稿", value: "当前助理的房源草稿" },
+      { label: "房源草稿", value: "当前知己的房源草稿" },
       { label: "草稿版本", value: String(input.revision) },
     );
   if (input.broker || input.data?.broker) {

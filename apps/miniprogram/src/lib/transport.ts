@@ -33,6 +33,10 @@ export async function uploadBytes(url: string, file: { path: string; mime: strin
   );
 }
 export async function previewAsset(url: string, asset: { mime: string; name: string }) {
+  if (asset.mime === "video/mp4") {
+    await wx.previewMedia({ sources: [{ url, type: "video" }] });
+    return;
+  }
   if (asset.mime.startsWith("image/")) {
     await wx.previewImage({ current: url, urls: [url] });
     return;

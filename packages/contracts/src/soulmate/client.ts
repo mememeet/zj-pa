@@ -4,6 +4,7 @@ export interface Assistant {
   role: Role;
   name: string;
   facts: Record<string, string>;
+  buyer_private?: { id: string; fields: Record<string, string> };
   buyer_changes?: { id?: string; fields?: Record<string, string> };
   draft: string;
   updated_at: string;
@@ -188,6 +189,15 @@ export interface SellerHome {
     facts?: string;
     features?: string;
     plan?: string;
+    photoAssetIds?: string[];
+    videoAssetIds?: string[];
+    documentAssetIds?: string[];
+    orientation?: string;
+    floor?: string;
+    decoration?: string;
+    transport?: string;
+    surroundings?: string;
+    viewingTime?: string;
     evidence_ref?: string;
   };
 }
@@ -201,7 +211,9 @@ export function homeSummary({ body: b }: SellerHome) {
   return {
     visible:
       !b.intake ||
-      !!(area && (b.rooms || b.size || b.netWan || b.askingWan || b.unclassifiedWan || b.price)),
+      !!b.community ||
+      !!(area && (b.rooms || b.size || b.netWan || b.askingWan || b.unclassifiedWan || b.price)) ||
+      !!(b.photoAssetIds?.length || b.videoAssetIds?.length || b.documentAssetIds?.length),
     title: b.intake ? location : b.title || location,
     layout: [b.size, b.rooms].filter(Boolean).join(" · "),
     publicFields: {

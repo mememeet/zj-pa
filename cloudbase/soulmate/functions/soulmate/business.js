@@ -18,10 +18,9 @@ const keys = ["budget", "rooms", "commute", "area"];
 function fields(input) {
   requireValue(input && typeof input === "object", "请核对需求条件。");
   return Object.fromEntries(
-    [...keys, ...["city", "size", "preferences"].filter((key) => key in input)].map((key) => [
-      key,
-      value(input[key] || ""),
-    ]),
+    [...keys, ...["city", "size", "preferences", "kind"].filter((key) => key in input)].map(
+      (key) => [key, value(input[key] || "")],
+    ),
   );
 }
 // 提取明确表达过的条件。歧义或未提及的条件保留给用户确认。

@@ -517,3 +517,126 @@ test("mixed layouts show only the selected room sizes and load originals on expl
   assert.equal(instance.data.messages[1].properties[0].photos[0].url, "original");
   assert.equal(instance.data.messages[1].properties[1].photos[0].url, "preview");
 });
+
+const localDevice = () => {
+  const storage = new Map();
+  return {
+    getStorageSync: (key) => storage.get(key),
+    setStorageSync: (key, value) => storage.set(key, structuredClone(value)),
+    removeStorageSync: (key) => storage.delete(key),
+  };
+};
+test("new role forms coexist with free questions and scope unsent edits by assistant", async () => {
+  const device = localDevice();
+  const { instance: p } = await page({ device });
+  const t = thread();
+  t.proposals = [];
+  t.messages = [
+    {
+      id: "welcome",
+      kind: "assistant",
+      body: "你好，我是小安，会陪你一起找房。你想在哪个城市买房？",
+      parts: [],
+    },
+  ];
+  p.update(t);
+  assert.equal(p.data.intakeOpen, true);
+  assert.match(p.data.messages[0].body, /请把你的需求告诉我/);
+  p.fillIntake({ currentTarget: { dataset: { key: "budget" } }, detail: { value: "最多500万" } });
+  p.toggleIntake();
+  assert.equal(p.data.intakeOpen, false);
+  const seller = thread();
+  seller.assistant = { id: "seller", role: "seller", facts: {} };
+  p.update(seller);
+  assert.equal(p.data.intakeOpen, true);
+  assert.equal(p.data.intake.values.budget, undefined);
+  seller.journeys.drafts = [{ id: "one", body: { intake: true, community: "示例花园" } }];
+  p.update(seller);
+  assert.equal(p.data.cards[0].title, "示例花园");
+  assert.equal(p.data.intake.values.community, "示例花园");
+  const broker = thread();
+  broker.assistant = { id: "broker", role: "broker", facts: {} };
+  p.update(broker);
+  assert.equal(p.data.intakeOpen, true);
+  broker.business.broker = { status: "approved", city: "上海", name: "示例" };
+  p.update(broker);
+  assert.equal(p.data.intake.available, false);
+  t.messages.push({ kind: "user", id: "sent", body: "上海宝山", parts: [] });
+  t.business.demand = { id: "d", fields: { city: "上海", area: "宝山" } };
+  t.assistant.buyer_private = { id: "other", fields: { workArea: "静安" } };
+  p.update(t);
+  assert.equal(p.data.intakeOpen, false);
+  assert.equal(p.data.intake.values.budget, "最多500万");
+  assert.equal(p.data.intake.values.workArea, "");
+  p.update({
+    ...t,
+    assistant: {
+      ...t.assistant,
+      buyer_private: { id: "d", fields: { workArea: "静安" } },
+      buyer_changes: { id: "d", fields: { budget: "新预算" } },
+    },
+  });
+  assert.equal(p.data.intake.values.workArea, "静安");
+  assert.equal(p.data.intake.values.budget, "新预算");
+});
+test("submitting the buyer form preserves the message draft and never requests sharing", async () => {
+  const { instance: p, writes } = await page({ device: localDevice() });
+  const t = thread();
+  p.update(t);
+  p.data.text = "还有一个问题";
+  await p.submitIntake();
+  assert.equal(writes.length, 0);
+  Object.assign(p.data.intake.values, {
+    city: "上海",
+    area: "宝山",
+    budget: "500",
+    size: "100",
+    kind: "新房",
+    rooms: "三房",
+    workArea: "静安",
+    commute: "地铁站500米内",
+  });
+  await p.submitIntake();
+  assert.deepEqual(
+    writes.map((w) => w.op),
+    ["send"],
+  );
+  const text = writes[0].input.text;
+  assert.match(text, /找房条件\n城市：上海\n区域：宝山\n预算：500万左右\n面积：100平左右/);
+  assert.match(text, /交通要求：地铁站500米内\n工作片区：静安\n保存到我的需求并找房$/);
+  assert.equal(p.data.text, "还有一个问题");
+});
+test("select by comparison order, preserve identity across reorder, and do not consume visual queries", async () => {
+  const device = localDevice();
+  const { instance: p, writes } = await page({ device });
+  const t = thread();
+  const first = { key: "one", title: "甲", kind: "new_home_product", revision: "v1" },
+    second = { ...first, key: "two", title: "乙" };
+  t.propertyCards = { messageId: "initial", items: [first, second] };
+  p.update(t);
+  p.compareOrder({ detail: { items: [second, first] } });
+  p.data.text = "选第二套，算一下月供，周六想去看";
+  await p.send();
+  assert.equal(p.data.sheet, "mortgage");
+  assert.equal(p.data.sheetId, "one");
+  assert.match(p.data.viewingNote, /周六/);
+  assert.equal(p.data.chosen.revision, "v1");
+  assert.ok(!writes.some((w) => w.op === "send" || w.op === "business"));
+  p.close();
+  p.update({ ...t, propertyCards: { messageId: "another", items: [second, first] } });
+  p.data.text = "帮我算月供";
+  await p.send();
+  assert.equal(p.data.sheetId, "one");
+  p.close();
+  p.data.text = "就第一套";
+  await p.send();
+  assert.equal(p.data.chosen.key, "two");
+  assert.equal(p.data.viewingNote, "");
+  p.close();
+  p.data.text = "我想看第二套的户型图";
+  await p.send();
+  assert.equal(writes.at(-1).op, "send");
+  assert.equal(p.data.chosen.key, "two");
+  p.clearChoice();
+  assert.equal(device.getStorageSync("soulmate:choice:bot"), undefined);
+});

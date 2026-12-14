@@ -63,6 +63,32 @@ export function renderPrivateHomes(view: Details, t: Thread) {
       price: prices(home),
       body: [b.features, b.facts, b.plan].filter(Boolean).join(" · "),
     });
+    const features = [
+      b.orientation,
+      b.floor,
+      b.decoration,
+      b.transport,
+      b.surroundings,
+      b.viewingTime && "可看时间 " + b.viewingTime,
+    ].filter(Boolean);
+    if (features.length) view.text(features.join(" · "));
+    for (const [label, ids] of [
+      ["照片", b.photoAssetIds],
+      ["视频", b.videoAssetIds],
+      ["私人资料", b.documentAssetIds],
+    ] as const) {
+      for (const id of ids || []) {
+        const asset = t.assets.find((a) => a.id === id);
+        if (asset)
+          view.rows.push({
+            key: id,
+            kind: "record",
+            label: label + " · " + asset.name,
+            value: "打开素材",
+            icon: label === "照片" ? "image" : "file-text",
+          });
+      }
+    }
     const form = fields(["title", "city", "area", "rooms", "price", "facts"], publicFields);
     for (const field of form) {
       if (field.key === "price") field.label = "对外挂牌价（万元）";

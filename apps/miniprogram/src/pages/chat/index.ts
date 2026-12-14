@@ -12,13 +12,18 @@ import {
   upload,
 } from "../../lib/api";
 import { confirmedSummary, roleName } from "../../lib/assistant-summary";
+import type { UploadFile } from "../../lib/chat-files";
+import { pickFiles } from "../../lib/chat-files";
 import { allowed, available } from "../../lib/connectors";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { feedback } from "../../lib/feedback";
 import { intakeCard } from "../../lib/intake";
+import { greetings, intakeForm, prepareIntake } from "../../lib/intake-form";
 import { motion } from "../../lib/motion";
 import { clearOverview, overviewState } from "../../lib/overview";
 import { searchPresentation, visualReplies } from "../../lib/property-cards";
+import type { Choice } from "../../lib/property-choice";
+import { choiceAction } from "../../lib/property-choice";
 import { sellerCard } from "../../lib/seller-home";
 import { shellStyle } from "../../lib/theme";
 
@@ -38,7 +43,7 @@ const tools: Record<string, string> = {
   read_authorized_context: "核对已授权资料",
   search_authorized_candidates: "查看授权候选",
 };
-type UploadFile = { path: string; name: string; size: number; mime: string };
+
 Page({
   data: {
     appearance: "system",
@@ -83,6 +88,13 @@ Page({
     sendingText: "",
     partialReply: "",
     handoffError: "",
+    intake: null,
+    intakeOpen: false,
+    propertyTypes: ["不限", "新房", "二手房"],
+    extraFields: false,
+    brokerSeed: {},
+    chosen: null,
+    viewingNote: "",
   },
   onResize() {
     this.setData({ shellStyle: shellStyle() });
@@ -188,6 +200,23 @@ Page({
           : [],
       ),
     );
+    const id = thread.assistant.id;
+    const same = previous?.assistant.id === id;
+    if (!same || previous?.propertyCards?.messageId !== thread.propertyCards?.messageId)
+      this._comparison = undefined;
+    if (!same) {
+      this._intakeEdits = wx.getStorageSync?.(`soulmate:form:${id}`) || {};
+      this._intakeOpen = undefined;
+    } else if (previous && Object.keys(this._intakeEdits || {}).length) {
+      const old = intakeForm(previous).values,
+        next = intakeForm(thread).values;
+      for (const key of Object.keys(this._intakeEdits))
+        if (next[key] !== old[key]) delete this._intakeEdits[key];
+      wx.setStorageSync(`soulmate:form:${id}`, this._intakeEdits);
+    }
+    const intake = intakeForm(thread, this._intakeEdits);
+    const autoOpen = intake.fresh && !wx.getStorageSync?.(`soulmate:handoff:${id}`)?.text;
+    const intakeOpen = intake.available && (this._intakeOpen ?? autoOpen);
     const presentation = searchPresentation(thread);
     const replies = visualReplies(thread);
     const deck = thread.propertyCards;
@@ -199,6 +228,13 @@ Page({
     const messages = thread.messages.map((m) => ({
       queried: m.kind === "user" && queried.has(m.id),
       ...m,
+      body:
+        intake.fresh &&
+        m.kind === "assistant" &&
+        thread.messages.length === 1 &&
+        /哪个城市|我们可以先从你的期待|先把房子的情况聊清楚|我们一起整理客户的授权/.test(m.body)
+          ? greetings[intake.role]
+          : m.body,
       anchor: `message-${m.id}`,
       focus: replies.get(m.id) || null,
       metro: m.kind === "assistant" && m.id === metroReply?.id ? deck?.metroTarget : "",
@@ -277,6 +313,12 @@ Page({
       ...patch,
       thread,
       messages,
+      intake,
+      intakeOpen,
+      extraFields: same && this.data.extraFields && intakeOpen,
+      brokerSeed: null,
+      chosen: same ? this.data.chosen : wx.getStorageSync?.(`soulmate:choice:${id}`) || null,
+      viewingNote: same ? this.data.viewingNote : "",
       cards,
       confirmed,
       roleLabel: roleName(thread.assistant.role),
@@ -323,7 +365,65 @@ Page({
     if (forceScroll || (previous && messages.length > previous.messages.length && this._nearBottom))
       this.bottom();
   },
+  toggleIntake() {
+    this._intakeOpen = !this.data.intakeOpen;
+    this.setData({ intakeOpen: this._intakeOpen, extraFields: false, scrollInto: "" }, () => {
+      if (this._intakeOpen) this.setData({ scrollInto: "intake-form" });
+    });
+  },
+  editIntake() {
+    this.close();
+    this._intakeOpen = true;
+    this.setData({ intakeOpen: true, scrollInto: "" }, () =>
+      this.setData({ scrollInto: "intake-form" }),
+    );
+  },
+  toggleExtras() {
+    this.setData({ extraFields: !this.data.extraFields });
+  },
+  fillIntake(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    const key = e.currentTarget.dataset.key;
+    const value = key === "kind" ? this.data.propertyTypes[Number(e.detail.value)] : e.detail.value;
+    this._intakeEdits[key] = value;
+    wx.setStorageSync(`soulmate:form:${this.data.id}`, this._intakeEdits);
+    this.setData({ [`intake.values.${key}`]: value });
+  },
+  async submitIntake() {
+    if (
+      this.data.busy ||
+      this.data.voiceOpen ||
+      this.data.switching ||
+      !this.data.intake?.available
+    )
+      return;
+    const { role, values } = this.data.intake;
+    const { text, error } = prepareIntake(role, values, this.data.attachments.length);
+    if (error) return showNotice(this, error);
+    if (this.data.uploadError) return showNotice(this, "请先重试上传，也可以取消本次上传");
+    const id = this.data.id;
+    const sent = await this.send(text);
+    if (!sent || !this._alive || id !== this.data.id) return;
+    if (role === "broker") this.setData({ sheet: "broker", sheetId: "", brokerSeed: values });
+  },
+  compareOrder(e: WechatMiniprogram.CustomEvent<{ items: Choice[] }>) {
+    this._comparison = e.detail.items;
+  },
+  rememberChoice(target: Choice, note = "") {
+    this.setData({ chosen: target, viewingNote: note });
+    wx.setStorageSync(`soulmate:choice:${this.data.id}`, target);
+  },
+  chooseProperty(e: WechatMiniprogram.CustomEvent<Choice>) {
+    this.rememberChoice(
+      e.detail,
+      this.data.chosen?.key === e.detail.key ? this.data.viewingNote : "",
+    );
+  },
+  clearChoice() {
+    this.setData({ chosen: null, viewingNote: "" });
+    wx.removeStorageSync(`soulmate:choice:${this.data.id}`);
+  },
   bottom() {
+    if (this.data.intakeOpen && this.data.intake?.fresh && !this.data.busy) return;
     const last = this.data.messages.slice(-1)[0] as
       | { properties?: { photos?: unknown[] }[]; anchor: string }
       | undefined;
@@ -406,17 +506,36 @@ Page({
       if (this._nearBottom) this.bottom();
     };
   },
-  async send() {
+  async send(formText?: string | WechatMiniprogram.BaseEvent) {
+    const fromForm = typeof formText === "string";
     if (
       this.data.busy ||
       this.data.voiceOpen ||
-      (!this.data.text.trim() && !this.data.attachments.length)
+      (!fromForm && !this.data.text.trim() && !this.data.attachments.length)
     )
       return;
     const previous = this.data.thread as Thread | null;
     const id = this.data.id;
-    const text = this.data.text,
+    const text = fromForm ? formText : this.data.text,
       assets = this.data.attachments.map((a: Asset) => a.id);
+    if (!fromForm && !assets.length) {
+      const choice = choiceAction(previous, text.trim(), this.data.chosen, this._comparison);
+      if (choice?.error) return showNotice(this, choice.error);
+      if (choice?.target) {
+        this.rememberChoice(
+          choice.target,
+          choice.contact
+            ? text.trim()
+            : this.data.chosen?.key === choice.target.key
+              ? this.data.viewingNote
+              : "",
+        );
+        this.editDraft("");
+        this.saveDraft();
+        this.setData({ sheet: choice.kind, sheetId: choice.target.key });
+        return;
+      }
+    }
     const input = { assistantId: id, text, assets };
     this.setData({
       busy: true,
@@ -450,15 +569,24 @@ Page({
         thread = latest;
       }
       if (!this._alive || this.data.id !== id) return;
+      const failed = thread.runs.some(
+        (r) => r.status === "failed" && !previous?.runs.some((old) => old.id === r.id),
+      );
+      if (fromForm && !failed) {
+        this._intakeEdits = {};
+        wx.removeStorageSync(`soulmate:form:${id}`);
+      }
+      this._intakeOpen = fromForm && failed;
       this.update(thread, true, { partialReply: "", sendingText: "" });
       this.setData({
-        ...(this.data.text === text ? { text: "" } : {}),
+        ...(!fromForm && this.data.text === text ? { text: "" } : {}),
         attachments: [],
       });
       if (this.data.text === "") {
         wx.removeStorageSync(`soulmate:draft:${id}`);
         this._savedDraft = "";
       }
+      return !failed;
     } catch {
       if (this._alive && this.data.id === id)
         this.setData({ error: "暂时无法核对发送结果，请重新加载。" });
@@ -562,7 +690,13 @@ Page({
       const choices = [];
       if (available("chooseMedia")) {
         if (allowed("album", target)) choices.push({ name: "相册", source: "album" as const });
-        choices.push({ name: "拍照", source: "camera" as const });
+        choices.push({
+          name:
+            this.data.thread?.assistant.role === "seller" && photosOnly !== true
+              ? "拍照或录像"
+              : "拍照",
+          source: "camera" as const,
+        });
       }
       if (photosOnly !== true && available("chooseMessageFile") && allowed("wechat", target))
         choices.push({ name: "微信文件", source: "wechat" as const });
@@ -572,39 +706,11 @@ Page({
       });
       const source = choices[choice.tapIndex]?.source;
       if (!source || !this._alive || target !== this.data.id) return;
-      if (source !== "wechat") {
-        const result = await wx.chooseMedia({
-          count: Math.min(8 - this.data.attachments.length, 3),
-          mediaType: ["image"],
-          sourceType: [source],
-        });
-        files = result.tempFiles.map((f, i) => ({
-          path: f.tempFilePath,
-          name: `图片${i + 1}${/\.png$/i.test(f.tempFilePath) ? ".png" : ".jpg"}`,
-          size: f.size,
-          mime: /\.png$/i.test(f.tempFilePath) ? "image/png" : "image/jpeg",
-        }));
-      } else {
-        const result = await wx.chooseMessageFile({
-          count: Math.min(8 - this.data.attachments.length, 3),
-          type: "file",
-          extension: ["pdf", "txt", "jpg", "jpeg", "png", "webp"],
-        });
-        files = result.tempFiles.map((f) => ({
-          path: f.path,
-          name: f.name,
-          size: f.size,
-          mime: /\.pdf$/i.test(f.name)
-            ? "application/pdf"
-            : /\.txt$/i.test(f.name)
-              ? "text/plain"
-              : /\.png$/i.test(f.name)
-                ? "image/png"
-                : /\.webp$/i.test(f.name)
-                  ? "image/webp"
-                  : "image/jpeg",
-        }));
-      }
+      files = await pickFiles(
+        source,
+        Math.min(8 - this.data.attachments.length, 3),
+        this.data.thread?.assistant.role === "seller" && photosOnly !== true,
+      );
     } catch (e) {
       if (!String((e as { errMsg?: string })?.errMsg || "").includes("cancel"))
         toast(Error("暂时无法选择素材，请检查授权后重试。"));
@@ -613,6 +719,10 @@ Page({
     if (!this._alive || target !== this.data.id || !files.length) return;
     this._uploadFiles = files;
     await this.uploadFiles();
+  },
+  cancelUpload() {
+    this._uploadFiles = [];
+    this.setData({ uploadError: "" });
   },
   async uploadFiles() {
     if (this.data.busy) return;

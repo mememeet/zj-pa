@@ -2,15 +2,16 @@ import type {
   Bootstrap,
   BrokerBoardItem,
   CatalogItem,
-  Journey,
   Listing,
   OverviewState,
   Thread,
 } from "@rakazo/contracts/soulmate-client";
-import { confirmedSummary, roleName } from "./assistant-summary";
-import { renderBuyer } from "./buyer-details";
+import { confirmedSummary } from "./assistant-summary";
+import type { BuyerCard, propertyChoice } from "./buyer-details";
+import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
-import { renderCase } from "./detail-case";
+import type { CaseSnapshot } from "./detail-case";
+import { caseStatus, renderCase } from "./detail-case";
 import { fields, names, status } from "./detail-values";
 import { intakeSummary } from "./intake";
 import { propertyView } from "./property-cards";
@@ -28,6 +29,7 @@ export interface Field {
 }
 export interface Action {
   formId?: string;
+  note?: string;
   submitLabel?: string;
   label: string;
   fields?: Field[];
@@ -91,10 +93,12 @@ const titles: Record<string, string> = {
   properties: "匹配房源",
   propertyMap: "地图看房",
   listing: "房源详情",
+  selected: "已选房源",
+  verify: "核实在售情况",
   compare: "房源对比",
   mortgage: "房贷试算",
   seller: "我的房屋",
-  broker: "我的服务资料",
+  broker: "经纪服务",
   case: "事项详情",
   assets: "我的素材",
 };
@@ -112,7 +116,13 @@ export class Details {
   listings: Listing[] = [];
   selection = new Set<string>();
   board: BrokerBoardItem[] = [];
-  detail: (Partial<CatalogItem> & { mortgage?: string }) | null = null;
+  detail: CatalogItem | null = null;
+  published?: Listing;
+  loading = false;
+  editIntake?: () => void;
+  chooseProperty?: (property: ReturnType<typeof propertyChoice>) => void;
+  viewing?: { key: string; text: string };
+  brokerSeed?: Partial<Record<"name" | "city" | "organization", string>>;
   notice = "";
   overview: OverviewState | undefined;
   total = 0;
@@ -186,7 +196,11 @@ export class Details {
   facts(value: Record<string, unknown>) {
     for (const [key, val] of Object.entries(value))
       if (val !== null && val !== undefined && val !== "")
-        this.row("fact", names[key] || key, String(val));
+        this.row(
+          "fact",
+          (this.kind === "demand" ? buyerNames[key] : names[key]) || "其他",
+          String(val),
+        );
   }
   async read<T>(channel: string, action: string, input: Record<string, unknown> = {}) {
     return (
@@ -283,12 +297,12 @@ export class Details {
         : []),
       {
         key: "scope",
-        label: "允许使用的AI助理",
+        label: "允许使用的知己",
         value: c ? "current" : "all",
         required: true,
         options: [
           ...(c ? [{ value: "current", label: "保留当前授权范围" }] : []),
-          { value: "all", label: "当前所有助理" },
+          { value: "all", label: "当前所有知己" },
           ...this.boot.assistants.map((a) => ({ value: a.id, label: a.name })),
         ],
       },
@@ -328,6 +342,8 @@ export class Details {
   async load(kind: string, id = "") {
     this.kind = kind;
     this.id = id;
+    this.actions.clear();
+    this.rows = [];
     if (
       (kind === "connections" || (kind === "connector" && id === "calendar")) &&
       available("addPhoneCalendar")
@@ -349,16 +365,53 @@ export class Details {
           query: search?.query || "",
         });
     }
-    if (this.thread && kind === "listing" && !id.startsWith("published:"))
-      this.detail = await this.read<CatalogItem>("catalog", "catalogDetail", {
-        key: id,
-        ...(this.thread.business.demand ? { demand: this.thread.business.demand.id } : {}),
-      });
+    this.detail = null;
+    this.published = undefined;
+    if (this.thread && id && ["listing", "selected", "verify", "mortgage"].includes(kind)) {
+      if (id.startsWith("published:")) {
+        this.published = await this.findListing(id);
+      } else {
+        const item = await this.read<CatalogItem>("catalog", "catalogDetail", {
+          key: id,
+          ...(this.thread.business.demand ? { demand: this.thread.business.demand.id } : {}),
+        });
+        if (item?.key === id) this.detail = item;
+      }
+    }
     if (this.thread && kind === "broker" && this.thread.business.broker?.status === "approved")
       this.board = await this.read<BrokerBoardItem[]>("business", "board");
     if (kind === "overviewPermissions")
       this.overview = await this.client.call<OverviewState>("overviewState");
     this.render();
+  }
+  private async readListings(values: Record<string, string>) {
+    const demand = this.thread?.business.demand;
+    const result = await this.read<{ list: Listing[]; pending?: Listing[]; similar?: Listing[] }>(
+      "business",
+      "listings",
+      {
+        city: values.city,
+        district: values.district || "",
+        query: values.query || "",
+        overrideLocation: values.overrideLocation || "",
+        ...(values.searchMessageId ? { searchMessageId: values.searchMessageId } : {}),
+        ...(demand ? { demand: demand.id } : {}),
+      },
+    );
+    return [...(result.list || []), ...(result.pending || []), ...(result.similar || [])].filter(
+      (l) => !l.status || l.status === "published",
+    );
+  }
+  async findListing(key: string) {
+    const thread = this.thread!;
+    const city = thread.lastSearch?.fields?.city || intakeSummary(thread).fields.city || "";
+    const listings = await this.readListings(
+      this.filters || {
+        city,
+        ...(thread.lastSearch ? { searchMessageId: thread.lastSearch.messageId } : {}),
+      },
+    );
+    return listings.find((l) => `published:${l.id}` === key);
   }
   async search(values: Record<string, string>, more = false) {
     const offset = more ? this.offset + 30 : 0;
@@ -376,18 +429,7 @@ export class Details {
         limit: 30,
         offset,
       }),
-      this.read<{ list: Listing[]; pending?: Listing[]; similar?: Listing[] }>(
-        "business",
-        "listings",
-        {
-          city: values.city,
-          district: values.district || "",
-          query: values.query || "",
-          overrideLocation: values.overrideLocation || "",
-          ...(values.searchMessageId ? { searchMessageId: values.searchMessageId } : {}),
-          ...(demand ? { demand: demand.id } : {}),
-        },
-      ),
+      this.readListings(values),
     ]);
     if (!more) this.selection.clear();
     this.offset = offset;
@@ -399,32 +441,33 @@ export class Details {
         pending: true,
       }));
     if (!more) this.similar = catalog.similar || [];
-    this.listings = [
-      ...(published.list || []),
-      ...(published.pending || []),
-      ...(published.similar || []),
-    ];
+    this.listings = published;
     this.total = catalog.total || 0;
     this.notice = catalog.notice || "";
   }
   caseAction(
-    c: Journey,
+    c: CaseSnapshot,
     label: string,
     op: string,
     data: Record<string, unknown> = {},
     form: Field[] = [],
     consent?: string,
   ) {
-    this.action(
+    const key = this.action(
       label,
       async (values) => {
         const payload: Record<string, unknown> = { ...data, ...values };
         for (const key of ["price", "fee", "version", "appointment_revision", "terms_version"])
           if (payload[key] !== undefined && payload[key] !== "")
             payload[key] = Number(payload[key]);
+        if (op === "bookingAccept") {
+          if (!["true", "false"].includes(values.accept)) throw Error("请选择是否接受新时间。");
+          payload.accept = values.accept === "true";
+        }
         if (typeof payload.time === "string" && payload.time) {
           const parsed = new Date(`${payload.time.replace(" ", "T")}+08:00`);
           if (!Number.isFinite(parsed.getTime())) throw Error("请填写有效的北京时间。");
+          if (parsed.getTime() <= Date.now()) throw Error("请选择未来的看房时间。");
           payload.time = parsed.toISOString();
         }
         await this.business(
@@ -437,6 +480,13 @@ export class Details {
       form,
       consent,
     );
+    if (["book", "bookingReply", "bookingAccept"].includes(op)) {
+      const action = this.actions.get(key)!;
+      action.formId = `${op}:${c.id}:${c.revision}`;
+      const listing = c.listing_id;
+      if (op === "book" && listing && this.viewing?.key === `published:${listing}`)
+        action.note = this.viewing.text;
+    }
   }
   render() {
     this.rows = [];
@@ -547,14 +597,14 @@ export class Details {
     }
     if (this.kind === "connections" || this.kind === "connector") return renderConnectors(this);
     if (this.kind === "models") {
-      this.text("选择可使用连接的助理。保存配置不会发起模型请求。");
+      this.text("选择可使用连接的知己。保存配置不会发起模型请求。");
       for (const c of b.connections) {
         const edit = this.connectionForm(c.id);
         const remove = this.command(
           "移除连接",
           () => this.refreshBoot("deleteConnection", { id: c.id }),
           [],
-          "我确认移除此连接，已授权的助理将不能继续使用它。",
+          "我确认移除此连接，已授权的知己将不能继续使用它。",
         );
         this.rows.push({
           key: `connection-${c.id}`,
@@ -565,7 +615,7 @@ export class Details {
             c.assistant_ids
               .map((id) => b.assistants.find((a) => a.id === id)?.name)
               .filter(Boolean)
-              .join(" · ") || "尚未授权助理",
+              .join(" · ") || "尚未授权知己",
           actions: [
             { key: edit, label: "编辑" },
             { key: remove, label: "移除", destructive: true },
@@ -583,7 +633,7 @@ export class Details {
       return;
     }
     if (this.kind === "memories") {
-      this.text("小安只使用你允许的全局记忆和当前助理的记忆。");
+      this.text("小安只使用你允许的全局记忆和当前知己的记忆。");
       for (const m of b.memories) {
         const edit = this.command(
           "编辑记忆",
@@ -614,8 +664,8 @@ export class Details {
           kind: "record",
           label: "",
           caption: m.assistant_id
-            ? b.assistants.find((a) => a.id === m.assistant_id)?.name || "AI助理"
-            : "所有助理",
+            ? b.assistants.find((a) => a.id === m.assistant_id)?.name || "知己"
+            : "所有知己",
           body: m.body,
           actions: [
             { key: edit, label: "编辑" },
@@ -638,7 +688,7 @@ export class Details {
             value: t?.assistant.id || "all",
             required: true,
             options: [
-              { value: "all", label: "所有助理" },
+              { value: "all", label: "所有知己" },
               ...b.assistants.map((a) => ({ value: a.id, label: a.name })),
             ],
           },
@@ -650,7 +700,7 @@ export class Details {
       return;
     }
     if (!t) {
-      this.text("请先选择一位AI助理。");
+      this.text("请先选择一位知己。");
       return;
     }
     if (this.kind === "assets") {
@@ -663,12 +713,15 @@ export class Details {
           icon: asset.mime.startsWith("image/") ? "image" : "file-text",
           variant: "row",
         });
-      if (!t.assets.length) this.text("在对话中添加图片、PDF或文本素材。");
+      if (!t.assets.length) this.text("在对话中添加图片、视频、PDF 或文本素材。");
       return;
     }
     if (this.kind === "progress") {
-      this.heading(t.assistant.name);
-      this.text(`安家小安 · ${roleName(t.assistant.role)}`);
+      const roleTitle = { buyer: "买房知己", seller: "卖房知己", broker: "经纪服务" }[
+        t.assistant.role
+      ];
+      this.heading(t.assistant.name || roleTitle);
+      if (t.assistant.name && t.assistant.name !== roleTitle) this.text(roleTitle);
       if (t.assistant.role === "buyer") {
         const summary = confirmedSummary(t.assistant, d?.fields);
         if (summary) this.row("fact", "已确认条件", summary);
@@ -676,17 +729,25 @@ export class Details {
         this.link("查看房源", "properties");
       } else if (t.assistant.role === "seller") {
         if (sellerCard(t)) this.link("我的房屋", "seller");
-      } else this.link("我的服务", "broker");
+      } else this.link("经纪服务", "broker");
       if (t.journeys.cases.length) this.heading("事项进展");
-      for (const c of t.journeys.cases) this.link(`${c.title} · ${status(c.status)}`, "case", c.id);
+      for (const c of t.journeys.cases) this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
       if (!t.journeys.cases.length) this.text("新的安家进展会整理在这里。");
       return;
     }
     if (this.kind === "propertyMap") return;
-    if (["demand", "properties", "listing", "compare", "mortgage"].includes(this.kind))
+    if (
+      ["demand", "properties", "listing", "selected", "verify", "compare", "mortgage"].includes(
+        this.kind,
+      )
+    )
       return renderBuyer(this, t);
     if (this.kind === "seller") {
       renderPrivateHomes(this, t);
+      for (const row of this.rows) {
+        if (row.kind === "record" && t.assets?.some((asset) => asset.id === row.key))
+          row.kind = "action";
+      }
       if (sellerCard(t))
         this.rows.push({
           key: "seller-photos",
@@ -800,7 +861,11 @@ export class Details {
               "提交经纪服务资料",
             );
           },
-          fields(["name", "city", "organization", "verificationRef"], info.service).map((f) =>
+          fields(["name", "city", "organization", "verificationRef"], {
+            name: this.brokerSeed?.name?.trim() || info.service.name,
+            city: this.brokerSeed?.city?.trim() || info.service.city,
+            organization: this.brokerSeed?.organization?.trim() || info.service.organization,
+          }).map((f) =>
             f.key === "verificationRef"
               ? {
                   ...f,
@@ -832,8 +897,10 @@ export class Details {
             actions: [{ key: apply, label: "申请跟进" }],
           });
         }
-      if (t.journeys.cases.length) this.heading("事项进展");
-      for (const c of t.journeys.cases) this.link(c.title, "case", c.id);
+      if (broker?.status === "approved" && t.journeys.cases.length) {
+        this.heading("跟进事项");
+        for (const c of t.journeys.cases) this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
+      }
       return;
     }
     if (this.kind === "case") {
@@ -842,19 +909,20 @@ export class Details {
       else this.text("这项事项暂时无法访问。");
     }
   }
+  candidates(): BuyerCard[] {
+    return [...this.catalog, ...this.pending, ...this.similar, ...this.listings.map(listingCard)];
+  }
   compared() {
     return this.id === "chat"
       ? this.thread?.propertyCards?.items || []
-      : [...this.catalog, ...this.pending, ...this.similar].filter((x) =>
-          this.selection.has(x.key),
-        );
+      : this.candidates().filter((x) => this.selection.has(x.key));
   }
   shareText() {
     if (this.kind === "demand" && this.thread?.business.demand)
       return (
         "找房条件\n" +
         Object.entries(this.thread.business.demand.fields)
-          .map(([k, v]) => `${names[k] || "条件"}：${v}`)
+          .map(([k, v]) => `${buyerNames[k] || "条件"}：${v}`)
           .join("\n")
       );
     if (this.kind === "listing" && this.detail)
@@ -862,26 +930,27 @@ export class Details {
         this.detail.title,
         this.detail.city,
         this.detail.district,
-        propertyView(this.detail as CatalogItem).price,
+        propertyView(this.detail).price,
         "来源资料，具体信息需核实。",
       ]
         .filter(Boolean)
         .join("\n");
     if (this.kind === "case") {
       const c = this.thread?.journeys.cases.find((c) => c.id === this.id);
-      if (c) return `${c.title}\n参考总价：${c.price_wan}万元\n进展：${status(c.status)}`;
+      if (c) return `${c.title}\n参考总价：${c.price_wan}万元\n进展：${caseStatus(c)}`;
     }
     if (this.kind === "compare")
       return (
         "房源对比\n" +
         this.compared()
+          .map(buyerView)
           .map((item) =>
             [
-              item.title || item.name,
-              propertyView(item).price,
-              propertyView(item).caption,
-              propertyView(item).tier || (item.pending ? "条件待核实" : ""),
-              propertyView(item).note,
+              item.title,
+              item.price,
+              item.caption,
+              item.tier || (item.pending ? "条件待核实" : ""),
+              item.note,
             ]
               .filter(Boolean)
               .join(" · "),

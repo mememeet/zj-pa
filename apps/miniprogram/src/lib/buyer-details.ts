@@ -1,9 +1,127 @@
-import type { CatalogItem, Thread } from "@rakazo/contracts/soulmate-client";
+import type { CatalogItem, Listing, Thread } from "@rakazo/contracts/soulmate-client";
 import { confirmedSummary } from "./assistant-summary";
-import { fields } from "./detail-values";
+import type { CaseSnapshot } from "./detail-case";
+import { renderAppointment } from "./detail-case";
+import { fields, names } from "./detail-values";
 import type { Details } from "./details";
 import { intakeSummary } from "./intake";
 import { describeFit, photoLabel, propertyView, unitArea } from "./property-cards";
+
+export const buyerNames: Record<string, string> = {
+  ...names,
+  commute: "交通要求",
+  kind: "房源类型",
+  workArea: "工作片区",
+  commuteTime: "可接受通勤",
+  family: "家庭居住需要",
+  priority: "优先考虑",
+  school: "学校",
+};
+
+export type BuyerCard = CatalogItem & { listing?: Listing };
+
+export function listingCard(listing: Listing): BuyerCard {
+  return {
+    key: `published:${listing.id}`,
+    title: listing.title,
+    city: listing.city,
+    district: listing.area,
+    fit: listing.fit,
+    listing,
+  };
+}
+
+export function buyerView(item: BuyerCard) {
+  const info = propertyView(item);
+  const l = item.listing;
+  if (!l) return info;
+  return {
+    ...info,
+    kind: "已审核挂牌",
+    rooms: l.rooms || info.rooms,
+    price: l.price_wan > 0 ? `${l.price_wan}万` : "价格待核实",
+    caption: [l.city, l.area, l.rooms].filter(Boolean).join(" · "),
+  };
+}
+
+export function propertyChoice(item: BuyerCard) {
+  return {
+    key: item.key,
+    title: buyerView(item).title,
+    kind: item.listing ? "published" : item.kind || "",
+    revision: item.listing?.revision ?? item.source_as_of ?? "",
+  };
+}
+
+function choose(panel: Details, key: string) {
+  return async () => {
+    await panel.navigate("selected", key);
+    const item = panel.published ? listingCard(panel.published) : panel.detail;
+    if (panel.kind === "selected" && item?.key === key)
+      panel.chooseProperty?.(propertyChoice(item));
+  };
+}
+
+function demandSummary(values: Record<string, string>) {
+  return Object.entries(values)
+    .filter(([, value]) => value)
+    .map(([key, value]) => `${buyerNames[key] || "条件"}：${value}`)
+    .join(" · ");
+}
+
+function contact(panel: Details, thread: Thread, listing: Listing) {
+  const demand = thread.business.demand;
+  const current = (thread.journeys.cases as CaseSnapshot[]).find(
+    (c) =>
+      c.side === "buyer" &&
+      c.listing_id === listing.id &&
+      (!c.demand_id || c.demand_id === demand?.id),
+  );
+  if (current) {
+    const changed =
+      (current.listing_revision && current.listing_revision !== listing.revision) ||
+      (current.demand_revision && current.demand_revision !== demand?.revision);
+    if (changed) panel.text("挂牌或找房条件已变更，请先核对原对接事项。");
+    else renderAppointment(panel, current);
+    panel.link("查看对接与共同会话", "case", current.id);
+    return;
+  }
+  if (!demand) {
+    panel.text("保存找房条件后可向卖家发起咨询。");
+    panel.link("先确认找房条件", "demand");
+    return;
+  }
+  const summary = demandSummary(demand.fields);
+  const revision = listing.revision;
+  const demandRevision = demand.revision;
+  const key = panel.button(
+    "联系卖家",
+    async (v) => {
+      const latest = await panel.findListing(`published:${listing.id}`);
+      if (!latest || latest.revision !== revision)
+        throw Error("挂牌已更新或不可见，请重新查看房源。");
+      const result = await panel.business(
+        "journey",
+        "open",
+        {
+          listing: listing.id,
+          demand: demand.id,
+          demand_revision: demandRevision,
+          data: { consult_consent: true, question: v.question },
+        },
+        "发起房源咨询",
+      );
+      if (!result?.id) throw Error("暂未取得对接结果，请重新查看事项进展。");
+      await panel.navigate("case", result.id);
+    },
+    fields(["question"]),
+    `我同意向「${listing.title}」的卖家发送本次问题和已保存的需求摘要（${summary}），不含私人对话。`,
+  );
+  const action = panel.actions.get(key)!;
+  action.submitLabel = "发送咨询";
+  action.formId = `contact:${listing.revision}:${demand.id}:${demand.revision}`;
+  panel.text("共同会话开通后，可提出看房时间。");
+}
 
 export function renderBuyer(panel: Details, t: Thread) {
   const d = t.business.demand;
@@ -12,10 +130,17 @@ export function renderBuyer(panel: Details, t: Thread) {
     if (!d) {
       if (confirmedSummary(t.assistant)) panel.facts(t.assistant.facts);
       else panel.text("告诉小安你想在哪儿买房。");
+      if (panel.editIntake) panel.button("填写找房条件", async () => panel.editIntake?.());
       return;
     }
     if (info.change) panel.text("新条件仅自己可见。撤回共享后可按新条件重新共享。");
     panel.facts(info.change || d.fields);
+    const personal = t.assistant.buyer_private;
+    if (personal?.id === d.id && Object.values(personal.fields).some(Boolean)) {
+      panel.heading("仅自己可见");
+      panel.facts(personal.fields);
+    }
+    if (panel.editIntake) panel.button("编辑条件", async () => panel.editIntake?.());
     if (d.handoff) {
       panel.action(
         "撤回共享",
@@ -30,7 +155,7 @@ export function renderBuyer(panel: Details, t: Thread) {
         [],
         "确认停止共享这份需求。",
       );
-    } else {
+    } else if (!panel.editIntake) {
       panel.button(
         "编辑条件",
         async (v) => {
@@ -48,56 +173,55 @@ export function renderBuyer(panel: Details, t: Thread) {
         ).map((f) => ({ ...f, required: f.key === "city" })),
       );
     }
-    if (d) {
-      if (!d.handoff)
-        panel.action(
-          "共享找房需求",
-          async (v) => {
-            await panel.business(
-              "business",
-              "confirm",
-              {
-                demand: d.id,
-                revision: d.revision,
-                city: v.city,
-                audience: "approved_city_brokers",
-              },
-              "共享当前版本需求摘要",
-            );
-          },
-          fields(["city"], info.fields),
-          "我同意向审核通过的本城经纪人共享这份条件摘要，不含私人对话。",
-        );
-      for (const offer of d.offers || [])
-        panel.action(
-          `选择 ${offer.name} 跟进`,
-          async () => {
-            await panel.business(
-              "business",
-              "accept",
-              {
-                demand: d.id,
-                revision: d.revision,
-                handoff: d.handoff?.id,
-                broker: offer.id,
-              },
-              "确认经纪人跟进",
-            );
-          },
-          [],
-          "我确认由这位经纪人跟进当前找房需求。",
-        );
-    }
+    if (!d.handoff)
+      panel.action(
+        "共享找房需求",
+        async (v) => {
+          await panel.business(
+            "business",
+            "confirm",
+            {
+              demand: d.id,
+              revision: d.revision,
+              city: v.city,
+              audience: "approved_city_brokers",
+            },
+            "共享当前版本需求摘要",
+          );
+        },
+        fields(["city"], info.fields),
+        `我同意向所选城市审核通过的经纪人共享这份条件摘要（${demandSummary(d.fields)}），不含私人对话。`,
+      );
+    for (const offer of d.offers || [])
+      panel.action(
+        `选择 ${offer.name} 跟进`,
+        async () => {
+          await panel.business(
+            "business",
+            "accept",
+            {
+              demand: d.id,
+              revision: d.revision,
+              handoff: d.handoff?.id,
+              broker: offer.id,
+            },
+            "确认经纪人跟进",
+          );
+        },
+        [],
+        "我确认由这位经纪人跟进当前找房需求。",
+      );
     return;
   }
   if (panel.kind === "properties") {
     if (d) panel.link("查看或修改购房需求", "demand");
     if (panel.filters && panel.total) panel.text(`基础匹配 · ${panel.total} 条`);
     panel.text(panel.notice);
-    for (const item of [...panel.catalog, ...panel.pending, ...panel.similar]) {
+    for (const item of panel.candidates()) {
+      if (item.listing && item.listing === panel.listings[0]) panel.heading("已审核挂牌");
       if (item === panel.similar[0]) panel.heading("相近推荐");
       if (item === panel.pending[0]) panel.heading("条件待核实");
-      const view = propertyView(item);
+      const view = buyerView(item);
       const open = panel.command(item.title || item.name || "房源详情", () =>
         panel.navigate("listing", item.key),
       );
@@ -142,23 +266,59 @@ export function renderBuyer(panel: Details, t: Thread) {
         undefined,
         "outline",
       );
-    if (panel.listings.length) panel.heading("已审核挂牌");
-    for (const listing of panel.listings) {
-      const { tier, note, basis } = describeFit(listing.fit);
-      panel.link(
-        [listing.title, listing.price_wan + " 万元", tier, note || basis]
-          .filter(Boolean)
-          .join(" · "),
-        "listing",
-        `published:${listing.id}`,
-      );
+    return;
+  }
+  if (panel.kind === "selected") {
+    const item = panel.published ? listingCard(panel.published) : panel.detail;
+    if (!item) {
+      panel.text("房源已更新或暂不可见，请返回重新选择。");
+      return;
+    }
+    const info = buyerView(item);
+    panel.rows.push({
+      kind: "summary",
+      key: "selected",
+      label: info.title,
+      caption: info.kind,
+      value: [info.caption, info.price].filter(Boolean).join(" · "),
+    });
+    panel.link("房贷试算", "mortgage", item.key);
+    if (panel.viewing?.key === item.key) panel.row("fact", "我的看房意向", panel.viewing.text);
+    if (panel.published) contact(panel, t, panel.published);
+    else {
+      panel.text("仅有参考资料，暂无可直接联系的卖家或经纪人。");
+      panel.link("核实在售情况", "verify", item.key);
+    }
+    panel.link("查看房源详情", "listing", item.key);
+    return;
+  }
+  if (panel.kind === "mortgage") {
+    if (panel.detail || panel.published) {
+      const label = panel.published ? "联系与约看" : "查看已选房源";
+      if (panel.viewing?.key === panel.id) panel.link(label, "selected", panel.id);
+      else panel.action("选定这套", choose(panel, panel.id));
     }
     return;
   }
+  if (panel.kind === "verify") {
+    const item = panel.detail;
+    if (!item) return panel.text("房源资料已更新，请返回重新选择。");
+    panel.heading(propertyView(item).title);
+    panel.text(item.availability || item.guide?.facts.供应 || "在售情况待核实。");
+    if (item.source_as_of) panel.text(`资料更新于 ${String(item.source_as_of).slice(0, 10)}`);
+    if (item.source?.url && /^https:\/\//.test(item.source.url))
+      panel.rows.push({
+        key: "source-link",
+        kind: "action",
+        label: "查看原始来源",
+        icon: "external-link",
+      });
+    panel.text("可从找房条件中选择是否向同城已审核经纪人共享需求。");
+    panel.link("查看找房条件与授权", "demand");
+    return;
+  }
   if (panel.kind === "listing") {
-    const published = panel.id.startsWith("published:")
-      ? panel.listings.find((l) => l.id === panel.id.slice(10))
-      : null;
+    const published = panel.published;
     if (published) {
       panel.title = published.title;
       const { tier, note, basis } = describeFit(published.fit);
@@ -166,30 +326,12 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.text([published.city, published.area, published.rooms].filter(Boolean).join(" · "));
       panel.row("price", String(published.price_wan), "万元");
       panel.text(published.facts);
-      if (d)
-        panel.button(
-          "请小安帮我咨询",
-          async (v) => {
-            const result = await panel.business(
-              "journey",
-              "open",
-              {
-                listing: published.id,
-                demand: d.id,
-                demand_revision: d.revision,
-                data: { consult_consent: true, question: v.question },
-              },
-              "发起房源咨询",
-            );
-            await panel.navigate("case", result.id);
-          },
-          fields(["question"]),
-          "我同意为本次咨询共享当前找房条件摘要，不含私人对话。",
-        );
-      else panel.link("先确认找房条件", "demand");
+      panel.button("选定这套", choose(panel, panel.id));
+      panel.link("房贷试算", "mortgage", panel.id);
     } else if (panel.detail) {
       const item = panel.detail;
-      panel.title = item.title || "房源详情";
+      const info = propertyView(item);
+      panel.title = info.title;
       const previous = [
         ...panel.catalog,
         ...panel.pending,
@@ -197,10 +339,11 @@ export function renderBuyer(panel: Details, t: Thread) {
         ...(t.propertyCards?.items || []),
       ].find((x) => x.key === panel.id);
       const { tier, note, basis } = describeFit(previous?.fit);
-      const info = propertyView(item as CatalogItem);
       panel.text([info.kind, item.city, info.address].filter(Boolean).join(" · "));
       panel.row("price", info.price);
       panel.text(`${info.area} · ${info.rooms}`);
+      panel.button("选定这套", choose(panel, item.key));
+      panel.link("房贷试算", "mortgage", item.key);
       if (tier && (basis || note) && !item.availability && !item.guide?.facts.供应)
         panel.rows.push({
           key: "reasons",
@@ -214,7 +357,7 @@ export function renderBuyer(panel: Details, t: Thread) {
         label: info.title,
         marker: info.marker ? { ...info.marker, title: info.title, id: 1 } : undefined,
       });
-      const guide = (item as CatalogItem).guide;
+      const guide = item.guide;
       if (guide) {
         if (guide.facts.供应) panel.text(guide.facts.供应);
         if (!guide.units.length && guide.facts.户型)
@@ -286,19 +429,6 @@ export function renderBuyer(panel: Details, t: Thread) {
           panel.row("fact", label, value);
       }
       panel.text("参考资料，实际在售、对应户型价格及交付情况需核实。");
-      panel.rows.push({
-        kind: "checklist",
-        key: "buyer-check",
-        label: "看房时问什么",
-        body: [
-          item.kind === "resale_listing"
-            ? "实际房况与照片一致吗？有过漏水或维修吗？"
-            : "目标户型还有哪些楼层？这套总价含哪些装修和设备？",
-          "窗外是道路、坡道还是空地？早晚噪声和遮挡怎么样？",
-          "从小区门口走到地铁站要多久？车位已装充电桩还是仅预留？",
-          "物业、停车每月分别多少钱？交付时间写进合同了吗？",
-        ].join("\n\n"),
-      });
       const album = item.media?.length
         ? item.media
         : [{ url: item.cover_url, kind: item.cover_kind }];
@@ -327,7 +457,6 @@ export function renderBuyer(panel: Details, t: Thread) {
           icon: "external-link",
           value: item.source.url,
         });
-      panel.link("房贷试算", "mortgage");
     } else panel.text("房源暂时无法访问。");
     return;
   }
@@ -335,67 +464,15 @@ export function renderBuyer(panel: Details, t: Thread) {
     const compare = panel.compared();
     if (!compare.length) panel.text("本次房源资料已更新，请返回重新查询。");
     for (const item of compare) {
-      const info = propertyView(item);
-      panel.heading(info.title);
-      panel.text(
-        [info.kind, info.address, info.tier || (info.pending ? "条件待核实" : ""), info.note]
-          .filter(Boolean)
-          .join(" · "),
-      );
-      panel.row("fact", "参考总价", info.price);
-      panel.row("fact", "面积与户型", `${info.area} · ${info.rooms}`);
-      if (info.station) panel.row("fact", "交通参考", info.station);
-      panel.link("查看详情", "listing", item.key);
+      const info = buyerView(item);
+      panel.rows.push({
+        key: item.key,
+        kind: "property",
+        label: info.title,
+        image: info.image,
+        actionKey: panel.command("查看详情", () => panel.navigate("listing", item.key)),
+        selectionKey: panel.command("选定这套", choose(panel, item.key)),
+      });
     }
-    if (compare.length) panel.link("房贷试算", "mortgage");
-    return;
-  }
-  if (panel.kind === "mortgage") {
-    panel.action(
-      "计算月供",
-      async (v) => {
-        const amount = Number(v.amount) * 10000,
-          months = Number(v.years) * 12,
-          rate = Number(v.rate) / 1200;
-        if (
-          !Number.isFinite(amount + months + rate) ||
-          amount < 0 ||
-          months < 12 ||
-          months > 480 ||
-          rate < 0
-        )
-          throw Error("请核对金额、年限和利率。");
-        const monthly =
-          rate === 0
-            ? amount / months
-            : (amount * rate * (1 + rate) ** months) / ((1 + rate) ** months - 1);
-        panel.detail = { mortgage: `预计每月 ${monthly.toFixed(2)} 元` };
-      },
-      [
-        {
-          key: "amount",
-          label: "贷款金额（万元）",
-          type: "number",
-          value: "200",
-          required: true,
-        },
-        {
-          key: "years",
-          label: "贷款年限",
-          type: "number",
-          value: "30",
-          required: true,
-        },
-        {
-          key: "rate",
-          label: "年利率（%）",
-          type: "number",
-          value: "3",
-          required: true,
-        },
-      ],
-    );
-    panel.text(panel.detail?.mortgage || "按输入的固定利率进行等额本息试算。");
-    return;
   }
 }

@@ -1,4 +1,11 @@
-const { parseTurn, previousFields, splitListings, explainMatches } = require("./buyer-search");
+const {
+  parseTurn,
+  previousFields,
+  splitListings,
+  explainMatches,
+  propertyKind,
+  saveBuyerForm,
+} = require("./buyer-search");
 const { metroEvidence } = require("./metro");
 const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
@@ -78,8 +85,7 @@ function createAgentHost({
   async function request(owner, scope, { includeSecret = false, loaded } = {}) {
     const { job, context } = loaded ?? (await info(owner, scope)),
       state = context.state;
-    if (!context.connection)
-      throw new PublicError("请先在侧栏「连接」中，为这位助理配置模型连接。");
+    if (!context.connection) throw new PublicError("小安暂时无法连接服务，请稍后重试。");
     const lib = await runtime();
     const role = state.assistant.role;
     const source = job.source === "chat" ? state.runs.find((r) => r.id === job.id) : null;
@@ -265,7 +271,7 @@ function createAgentHost({
         };
       } else if (name === "read_case") {
         result = state.journeys.cases.find((c) => c.id === input.id);
-        if (!result) throw new PublicError("当前助理没有这个事项的有效授权。");
+        if (!result) throw new PublicError("当前知己没有这个事项的有效授权。");
         result = {
           ...result,
           data: currentCaseData(result.data),
@@ -296,7 +302,7 @@ function createAgentHost({
           };
       } else if (name === "read_material") {
         const asset = state.assets.find((a) => a.id === input.id && a.file_id);
-        if (!asset) throw new PublicError("素材不属于当前助理。");
+        if (!asset) throw new PublicError("素材不属于当前知己。");
         result = readMaterial
           ? await readMaterial(owner, asset)
           : {
@@ -314,9 +320,11 @@ function createAgentHost({
           city: input.city,
         };
         if (input.district) fields.area = input.district;
+        const kind = propertyKind(fields.kind);
+        delete fields.kind;
         const search = turn?.search ?? {
           fields,
-          kind: state.lastSearch?.kind || "",
+          kind: state.lastSearch?.kind ?? kind,
           districts: input.district ? [] : state.lastSearch?.districts || [],
         };
         attemptedSearch = search;
@@ -484,11 +492,11 @@ function createAgentHost({
           action: "saveMemory",
           input: { text: input.text.trim() },
           label: "保存这条私人记忆",
-          summary: [{ label: "仅当前助理可见", value: input.text.trim() }],
+          summary: [{ label: "仅当前知己可见", value: input.text.trim() }],
         });
       } else if (name === "propose_action") {
         if (!lib.proposalActions[state.assistant.role].includes(input.action))
-          throw new PublicError("这个动作不能由助理代办。");
+          throw new PublicError("这个动作不能由知己代办。");
         const definition = lib.actionDetails[input.action];
         if (!definition) throw new PublicError("请通过事项详情核对这个操作。");
         const action = {
@@ -567,7 +575,7 @@ function createAgentHost({
           "这次操作建议尚未生成，也没有执行。" +
           failures.message +
           " 你可以补充信息后再试，或从事项详情继续。";
-      const response = intakeReply(reply, state, scope.jobId);
+      const response = saveBuyerForm(intakeReply(reply, state, scope.jobId), state, scope.jobId);
       if (metadata.lookupFailed && response.profilePatch && !failures.blocked)
         response.text = metadata.direct
           ? "找房条件已保存。房源查询暂时没成功，可以点下方的需求卡重试。"
@@ -618,7 +626,15 @@ function createAgentHost({
     if (!claimed.claimed) return call(owner, "state", { assistantId });
     try {
       const loaded = await info(owner, scope);
-      if (mode === "cloud" && complete) {
+      const {
+        job,
+        context: { state },
+      } = loaded;
+      const form =
+        job.source === "chat" &&
+        state.assistant.role === "buyer" &&
+        parseTurn(state, job.id)?.privateFields;
+      if ((mode === "cloud" && complete) || form) {
         const plan = quickIntake(loaded);
         if (plan) {
           const executionId = "direct-" + scope.attemptId;
@@ -651,12 +667,14 @@ function createAgentHost({
               owner,
               scope,
               "find_properties",
-              plan.search,
+              form ? { city: plan.search.city } : plan.search,
               `lookup-${scope.attemptId}`,
               plan.payload.profile,
             );
             lookupFailed = result?.ok === false;
             plan.answer.reply = lookupText(result);
+            if (form && state.business.demand?.handoff?.id)
+              plan.answer.reply += "\n变更仅自己可见，已共享的摘要保持不变。";
           }
           return await finish(owner, scope, JSON.stringify(plan.answer), {
             ...plan.payload,

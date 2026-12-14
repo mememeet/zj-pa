@@ -109,6 +109,21 @@ function decisionFor(plan, context, homeText) {
       : { kind: "notice", reply: "还没有可查看的领域知己。" };
   }
   requireValue(plan.domain === "anjia");
+  if (plan.role === "broker") {
+    const brokers = all.filter((a) => a.role === "broker");
+    const named = brokers.filter((a) => plan.assistantIds.includes(a.id));
+    const choices = named.length === 1 ? named : brokers;
+    if (choices.length === 1)
+      return { kind: "route", assistantId: choices[0].id, historyOnly: plan.historyOnly };
+    if (choices.length > 1)
+      return {
+        kind: "choice",
+        purpose: "route",
+        choices,
+        historyOnly: plan.historyOnly,
+        reply: "要继续哪段经纪服务对话？",
+      };
+  }
   if (homeText)
     return homeRoute(plan, all, homeText, context.history?.at(-1)?.body === clarifyTask);
   if (!plan.role && !plan.historyOnly && !found.length)

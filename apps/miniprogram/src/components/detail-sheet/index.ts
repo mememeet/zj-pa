@@ -1,9 +1,9 @@
 import { boot, bootstrap, call, openAsset, toast } from "../../lib/api";
+import { buyerView, propertyChoice } from "../../lib/buyer-details";
 import type { Action, Field, Row } from "../../lib/details";
 import { Details } from "../../lib/details";
 import { feedback } from "../../lib/feedback";
 import { intakeSummary } from "../../lib/intake";
-import { propertyView } from "../../lib/property-cards";
 
 function galleryTabs(gallery: Row[]) {
   const groups = [...new Set(gallery.map((x) => x.group || "参考图"))];
@@ -20,6 +20,9 @@ Component({
     kind: { type: String, value: "" },
     recordId: { type: String, value: "" },
     assistantId: { type: String, value: "" },
+    brokerSeed: { type: Object, value: null },
+    canEditIntake: { type: Boolean, value: false },
+    viewingNote: { type: String, value: "" },
   },
   data: {
     title: "",
@@ -52,15 +55,20 @@ Component({
     filterError: "",
     filterSummary: "",
     filtersOpen: false,
-    mortgage: { amount: "200", years: "30", rate: "3" },
-    monthly: "8432.08",
+    mortgage: { total: "", amount: "", years: "30", rate: "3" },
+    mortgageTitle: "",
+    mortgageNote: "",
+    mortgageFollowUp: "",
+    mortgagePrice: "",
+    mortgageUnavailable: false,
+    downPayment: "",
+    monthly: "",
     mortgageError: "",
     compareTitles: [],
     selectionCount: 0,
     canCompare: false,
     routeItems: [],
     destination: "",
-    mortgageKey: "",
     interest: "",
     principalPercent: 0,
     compareRows: [],
@@ -90,6 +98,9 @@ Component({
       this.setData({
         transition: "",
         title: "",
+        currentKind: "",
+        rows: [],
+        canCompare: false,
         canBack: false,
         canShare: false,
       });
@@ -100,6 +111,8 @@ Component({
       this._views = this._views || new Map();
       this.setData({
         loading: true,
+        busy: false,
+        pendingKey: "",
         error: "",
         form: null,
         expandedChecklist: "",
@@ -115,7 +128,7 @@ Component({
             : undefined;
         if (generation !== this._generation) return;
         let view = this._views.get(this.properties.assistantId || "account") as Details | undefined;
-        if (!view) {
+        if (!view || view.loading) {
           view = new Details(
             { call },
             b,
@@ -138,6 +151,19 @@ Component({
           this._views.set(this.properties.assistantId || "account", view);
         }
         view.boot = b;
+        view.viewing =
+          (kind === "selected" || kind === "mortgage") && id && this.properties.viewingNote?.trim()
+            ? { key: id, text: this.properties.viewingNote.trim() }
+            : undefined;
+        view.brokerSeed = t?.assistant.role === "broker" ? this.properties.brokerSeed : undefined;
+        view.editIntake =
+          this.properties.canEditIntake && t?.assistant.role === "buyer"
+            ? () => this.triggerEvent("editintake")
+            : undefined;
+        view.chooseProperty = (property) => {
+          if (generation === this._generation && view === this._view)
+            this.triggerEvent("chooseproperty", property);
+        };
         if (
           ["properties", "propertyMap", "album", "listing", "compare"].includes(kind) ||
           view.thread?.lastSearch?.messageId !== t?.lastSearch?.messageId ||
@@ -156,7 +182,8 @@ Component({
         if (
           kind === "broker" &&
           t &&
-          !t.business.broker &&
+          (!t.business.broker ||
+            (t.business.broker.status === "returned" && this.properties.brokerSeed)) &&
           t.assistant.role === "broker" &&
           generation === this._generation
         ) {
@@ -179,6 +206,7 @@ Component({
         view = this._view;
       this._navigating = true;
       this._action = null;
+      view.loading = true;
       this.setData({
         transition: "",
         error: "",
@@ -194,7 +222,7 @@ Component({
           !view.filters &&
           id !== "chat" &&
           !view.thread?.business.demand &&
-          !view.thread?.assistant.facts.city
+          !view.thread?.assistant.facts?.city
         ) {
           const saved = wx.getStorageSync(`soulmate:filter:${this.properties.assistantId}`);
           if (saved?.city) await view.search(saved);
@@ -202,6 +230,10 @@ Component({
         await view.load(kind === "album" ? "listing" : kind, id);
         if (generation !== this._generation || view !== this._view) return;
         this.paint();
+        if (kind === "compare" && !back)
+          this.triggerEvent("compareorder", {
+            items: (view as Details).compared().map(propertyChoice),
+          });
         if (kind === "album") this.setData({ albumOpen: true });
         const scrollTop = back ? this._positions[this.pageKey()] || 0 : 0;
         this.setData({
@@ -213,10 +245,16 @@ Component({
         if (generation === this._generation)
           this.setData({
             loading: false,
+            currentKind: "",
+            rows: [],
+            canShare: false,
+            canCompare: false,
+            canBack: !!this._stack.length,
             error: e instanceof Error ? e.message : "暂时无法加载。",
           });
         throw e;
       } finally {
+        view.loading = false;
         if (generation === this._generation) this._navigating = false;
       }
     },
@@ -232,7 +270,7 @@ Component({
             ? [view.detail]
             : []
       ).map((item: import("@rakazo/contracts/soulmate-client").CatalogItem) => {
-        const v = propertyView(item);
+        const v = buyerView(item);
         return {
           ord: v.ord,
           title: v.title,
@@ -250,9 +288,7 @@ Component({
       this.setData({
         title: view.title,
         selectionCount: view.selection.size,
-        canCompare:
-          view.kind === "properties" &&
-          view.catalog.length + view.pending.length + view.similar.length > 1,
+        canCompare: view.kind === "properties" && view.candidates().length > 1,
         routeItems,
         mapFocus: this._mapFocus,
         destination: view.thread?.propertyCards?.metroTarget || "",
@@ -286,13 +322,13 @@ Component({
               .join(" · ")
           : "",
         filter: view.filters || {
-          city: view.thread?.assistant.facts.city || "",
+          city: view.thread?.assistant.facts?.city || "",
           district: "",
           query: "",
         },
       });
       if (view.kind === "compare") {
-        const items = (view as Details).compared().map(propertyView);
+        const items = (view as Details).compared().map(buyerView);
         const compareRows = [
           { label: "参考总价", values: items.map((x) => x.price) },
           ...(items.some((x) => x.tier)
@@ -317,19 +353,19 @@ Component({
             values: items.map((x) => x.kind + (!x.tier && x.pending ? " · 条件待核实" : "")),
           },
         ];
-        const actions = (view as Details).rows.filter((r) => r.kind === "action");
         this.setData({
-          compareTitles: items.map((x, i) => ({
-            title: x.title,
-            key: actions[i]?.key,
-            image: x.image,
-          })),
+          compareTitles: rows
+            .filter((r) => r.kind === "property")
+            .map((r) => ({
+              title: r.label,
+              key: r.actionKey,
+              image: r.image || "",
+              selectionKey: r.selectionKey,
+            })),
           compareRows,
-
-          mortgageKey: actions[items.length]?.key || "",
         });
       }
-      if (view.kind === "mortgage") this.calculate();
+      if (view.kind === "mortgage") this.prepareMortgage(view);
     },
     scroll(e: WechatMiniprogram.ScrollViewScroll) {
       this._scroll = e.detail.scrollTop;
@@ -352,11 +388,15 @@ Component({
         if (answer.confirm) wx.setClipboardData({ data: url });
         return;
       }
-      if (this._view.kind === "assets") {
+      if (
+        this._view.kind === "assets" ||
+        (this._view.kind === "seller" &&
+          this._view.thread?.assets.some((a: import("../../lib/api").Asset) => a.id === key))
+      ) {
         const asset = this._view.thread?.assets.find(
           (a: import("../../lib/api").Asset) => a.id === key,
         );
-        if (!asset) return;
+        if (!asset || this.data.openingAsset) return;
         this.setData({ openingAsset: key });
         try {
           await openAsset(this.properties.assistantId, asset);
@@ -393,6 +433,7 @@ Component({
       this.setData({
         transition: "slide-in",
         form: {
+          note: action.note || "",
           label: action.label,
           submitLabel: action.submitLabel || "",
           consent: action.consent || "",
@@ -737,22 +778,69 @@ Component({
         this.setData({ busy: false, pendingKey: "" });
       }
     },
-    mortgageInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    async loanProperty() {
+      if (this.data.busy || this._navigating) return;
+      const view = this._view as Details;
+      const last = this._stack[this._stack.length - 1];
+      if (last?.kind === "selected" && last.id === view.id) this.back();
+      else {
+        const action = view.actions.get(view.rows[0]?.key);
+        if (action) await this.perform(action, {});
+      }
+    },
+    prepareMortgage(view: Details) {
+      const item = view.detail;
+      const listing = view.published;
+      const info = item && buyerView(item);
+      const quoted =
+        listing?.price_wan ??
+        (item?.kind === "resale_listing" && !item.availability && !item.guide?.facts.供应
+          ? item.price_min_wan
+          : undefined);
+      const total = quoted && quoted > 0 ? String(quoted) : "";
+      const last = this._stack[this._stack.length - 1];
       this.setData({
+        mortgageFollowUp: last?.kind === "selected" ? "返回已选房源" : view.rows[0]?.label || "",
+        mortgageUnavailable: !!view.id && !listing && !item,
+        mortgageTitle: listing?.title || info?.title || "",
+        mortgageNote: view.viewing?.key === view.id ? view.viewing.text : "",
+        mortgagePrice: listing
+          ? `挂牌价 ${listing.price_wan} 万元`
+          : info
+            ? `${info.kind} · ${info.price}`
+            : "",
         mortgage: {
-          ...this.data.mortgage,
-          [e.currentTarget.dataset.key]: e.detail.value,
+          total,
+          amount: view.id ? this.loanAmount(total) : "200",
+          years: "30",
+          rate: "3",
         },
       });
       this.calculate();
     },
+    loanAmount(total: string) {
+      return Number(total) > 0 ? String(Math.round(Number(total) * 70) / 100) : "";
+    },
+    mortgageInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const key = e.currentTarget.dataset.key;
+      const mortgage = { ...this.data.mortgage, [key]: e.detail.value };
+      if (key === "total") mortgage.amount = this.loanAmount(mortgage.total);
+      this.setData({ mortgage });
+      this.calculate();
+    },
     calculate() {
       const v = this.data.mortgage,
+        total = Number(v.total),
         amount = Number(v.amount) * 10000,
         years = Number(v.years),
         rate = Number(v.rate) / 1200,
         months = years * 12;
+      const bound = !!this.data.mortgageTitle;
+      const invalidTotal = bound && (!Number.isFinite(total) || total <= 0);
+      const over = bound && Number(v.amount) > total;
       if (
+        invalidTotal ||
+        over ||
         !v.years ||
         !v.rate ||
         !v.amount ||
@@ -764,14 +852,22 @@ Component({
         rate < 0
       ) {
         this.setData({
-          monthly: "—",
-          mortgageError: "请核对金额、年限和利率。",
+          monthly: "",
+          interest: "",
+          downPayment: "",
+          principalPercent: 0,
+          mortgageError: invalidTotal
+            ? "请先填写本套房源的试算总价。"
+            : over
+              ? "贷款金额不能超过试算总价。"
+              : "请核对金额、年限和利率。",
         });
         return;
       }
       const monthly =
         rate === 0 ? amount / months : (amount * rate) / -Math.expm1(-months * Math.log1p(rate));
       this.setData({
+        downPayment: bound ? (total - Number(v.amount)).toFixed(2) : "",
         interest: (Math.max(0, monthly * months - amount) / 10000).toFixed(2),
         principalPercent: Math.round((100 * amount) / (monthly * months)),
         monthly: Number.isFinite(monthly) ? monthly.toFixed(2) : "—",

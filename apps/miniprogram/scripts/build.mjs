@@ -88,6 +88,7 @@ await build({
     join(source, "lib/markdown.ts"),
     join(source, "lib/seller-home.ts"),
     join(source, "lib/intake.ts"),
+    join(source, "lib/intake-form.ts"),
   ],
   outdir: join(out, "miniprogram/lib"),
   bundle: true,

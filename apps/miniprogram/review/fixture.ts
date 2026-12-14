@@ -383,7 +383,7 @@ export function fixtureState(scenario = "buyer") {
         id: uuid(100),
         label: "保存这条私人记忆",
         status: "pending",
-        summary: [{ label: "仅当前助理可见", value: "我偏好采光好、安静的两居住宅。" }],
+        summary: [{ label: "仅当前知己可见", value: "我偏好采光好、安静的两居住宅。" }],
       },
     ];
   if (scenario === "running") {
@@ -665,7 +665,7 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
       result = overview();
     } else if (op === "bootstrap") result = state.boot;
     else if (op === "state") {
-      if (!thread) throw Error("暂时无法打开这位助理。");
+      if (!thread) throw Error("暂时无法打开这位知己。");
       result = thread;
     } else if (op === "createAssistant") {
       const role = (input.role || "buyer") as Role,
@@ -673,7 +673,7 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
         assistant = {
           id,
           role,
-          name: { buyer: "买房助理", seller: "卖房助理", broker: "经纪助理" }[role],
+          name: { buyer: "买房知己", seller: "卖房知己", broker: "经纪服务" }[role],
           facts: {},
           draft: "",
           updated_at: new Date().toISOString(),
@@ -742,7 +742,7 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
           id: uuid(next++),
           label: "保存这条私人记忆",
           status: "pending",
-          summary: [{ label: "仅当前助理可见", value: "偏好采光好、安静的房子。" }],
+          summary: [{ label: "仅当前知己可见", value: "偏好采光好、安静的房子。" }],
         },
       ];
       result = thread;

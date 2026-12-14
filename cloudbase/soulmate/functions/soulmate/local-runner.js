@@ -61,7 +61,7 @@ function createRunnerHost({ rpc, agent }) {
       attemptId: input.attemptId,
     };
     const context = await call(owner, "runtimeContext", { assistantId: scope.assistantId });
-    check(context.connection?.settings?.execution === "local", "当前助理没有授权本机执行。");
+    check(context.connection?.settings?.execution === "local", "当前知己没有授权本机执行。");
     if (payload.op === "claim") return call(owner, "jobClaim", { ...scope, mode: "local" });
     if (payload.op === "lease") return agent.lease(owner, scope);
     if (payload.op === "context") return agent.request(owner, scope);

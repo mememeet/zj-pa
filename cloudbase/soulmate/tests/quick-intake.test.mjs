@@ -198,3 +198,156 @@ test("short turns share audited lookup, atomic private writes and broker review 
   assert.deepEqual(guide.business.brokerDraft, { ...location, ...identity });
   assert.ok(!guide.business.broker);
 });
+
+test("submitted forms only save private drafts and keep attachments scoped to the current home", async (t) => {
+  const { db, rpc } = await database();
+  t.after(() => db.close());
+  const box = secretBox(Buffer.alloc(32, 4).toString("base64"));
+  const owner = "onboarding-fixture";
+  const service = createService({
+    rpc,
+    box,
+    runtime: () => import("../.build/function/agent-runtime.mjs"),
+    complete: async () => assert.fail("unexpected model request"),
+  });
+  const setup = async (role) => {
+    const state = await rpc(owner, "createAssistant", { role });
+    const assistantId = state.assistant.id;
+    await rpc(owner, "saveConnection", {
+      label: "fixture",
+      settings: { execution: "cloud", baseUrl: "https://models.example.com/v1", model: "fixture" },
+      secret: box.seal("fixture"),
+      assistantIds: [assistantId],
+    });
+    const send = async (text, assets = []) => {
+      const result = await service.dispatch(owner, {
+        op: "send",
+        input: { assistantId, text, assets },
+      });
+      assert.equal(result.runs.at(-1).status, "completed");
+      assert.deepEqual(result.proposals, []);
+      return result;
+    };
+    return { state, assistantId, send };
+  };
+
+  const seller = await setup("seller");
+  assert.equal(seller.state.assistant.name, "卖房知己");
+  assert.equal(
+    seller.state.messages[0].body,
+    "你好，我是小安，会陪你一起卖房。请把房屋信息告诉我。",
+  );
+  const save = (lines, ids) =>
+    seller.send(["房屋信息", ...lines, "保存到我的房屋"].join("\n"), ids);
+  const [draft] = (await save(["小区或地址：示例花园"])).journeys.drafts;
+  assert.equal(draft.body.community, "示例花园");
+  assert.equal(draft.body.city, undefined);
+  const upload = async (mime) => {
+    const result = await db.query(
+      "INSERT INTO soulmate_web.asset(assistant_id,cloud_path,file_id,name,mime,size_bytes) VALUES($1,gen_random_uuid()::text,'fixture','test',$2,32) RETURNING id",
+      [seller.assistantId, mime],
+    );
+    return result.rows[0].id;
+  };
+  await upload("image/jpeg");
+  const photo = await upload("image/png");
+  const video = await upload("video/mp4");
+  const pdf = await upload("application/pdf");
+  const note = await upload("text/plain");
+  const lines = [
+    "城市：上海",
+    "区域：宝山",
+    "面积：100平",
+    "户型：三房两厅两卫",
+    "朝向：南",
+    "楼层：8/18",
+    "装修：精装",
+    "挂牌价：515.5万",
+    "到手价：490万元",
+    "交通：近地铁",
+    "周边：公园",
+    "可看时间：周六 10:00",
+  ];
+  const filled = await save(lines, [photo, video, pdf, note]);
+  assert.equal(filled.journeys.drafts.length, 1);
+  const home = filled.journeys.drafts[0];
+  assert.equal(home.id, draft.id);
+  assert.equal(home.revision, draft.revision + 1);
+  assert.deepEqual(home.body, {
+    intake: true,
+    title: "上海 · 宝山 · 示例花园",
+    community: "示例花园",
+    city: "上海",
+    area: "宝山",
+    size: "100平",
+    rooms: "三房两厅两卫",
+    orientation: "南",
+    floor: "8/18",
+    decoration: "精装",
+    askingWan: 515.5,
+    netWan: 490,
+    transport: "近地铁",
+    surroundings: "公园",
+    viewingTime: "周六 10:00",
+    photoAssetIds: [photo],
+    videoAssetIds: [video],
+    documentAssetIds: [pdf, note],
+  });
+  await save(lines, [photo, video, note]);
+  await save(["挂牌价：490万", "挂牌价：300万"]);
+  await save(["到手价：400万", "share_confirmed：true"]);
+  await save(["挂牌价：-1万"]);
+  const reread = await rpc(owner, "state", { assistantId: seller.assistantId });
+  assert.deepEqual(reread.journeys.drafts, [home]);
+  assert.deepEqual(reread.business.list, []);
+  const another = await upload("image/jpeg");
+  const withPhotos = await save([], [photo, another]);
+  assert.deepEqual(withPhotos.journeys.drafts[0].body.photoAssetIds, [photo, another]);
+  const revised = await save(["面积：98平", "挂牌价：", "到手价：480"]);
+  assert.equal(revised.journeys.drafts[0].body.size, "98平");
+  assert.equal(revised.journeys.drafts[0].body.askingWan, 515.5);
+  assert.equal(revised.journeys.drafts[0].body.netWan, 480);
+  assert.deepEqual(revised.business.list, []);
+  const other = await setup("seller");
+  await assert.rejects(other.send("房屋信息\n面积：60平\n保存到我的房屋", [photo]), /不属于/);
+
+  const address = await other.send("房屋信息\n小区或地址：上海市宝山区示例路\n保存到我的房屋");
+  assert.equal(address.journeys.drafts[0].body.city, "上海");
+  assert.equal(address.journeys.drafts[0].body.area, "宝山");
+
+  const broker = await setup("broker");
+  assert.equal(broker.state.assistant.name, "经纪服务");
+  const serviceForm = (text) => broker.send("服务资料\n" + text + "\n保存服务资料草稿");
+  const first = await serviceForm("服务城市：上海");
+  assert.deepEqual(first.business.brokerDraft, { city: "上海" });
+  const next = await serviceForm("服务区域：宝山\n姓名：测试经纪人\n所属机构：示例机构");
+  assert.deepEqual(next.business.brokerDraft, {
+    city: "上海",
+    area: "宝山",
+    name: "测试经纪人",
+    organization: "示例机构",
+  });
+  await serviceForm("姓名：不应写入\n核验凭据：TEST");
+  const resumed = await rpc(owner, "createAssistant", { role: "broker" });
+  assert.equal(resumed.assistant.id, broker.assistantId);
+  assert.deepEqual(resumed.business.brokerDraft, next.business.brokerDraft);
+  assert.ok(!resumed.business.broker);
+
+  const buyer = await setup("buyer");
+  assert.equal(buyer.state.assistant.name, "买房知己");
+  assert.equal(
+    buyer.state.messages[0].body,
+    "你好，我是小安，会陪你一起找房。请把你的需求告诉我。",
+  );
+  const city = await buyer.send("上海");
+  assert.equal(city.business.demand.fields.city, "上海");
+  assert.ok(!city.lastSearch);
+  const confirmed = await buyer.send("找房条件\n城市：上海\n区域：宝山\n保存到我的需求并找房");
+  assert.equal(confirmed.business.demand.fields.area, "宝山");
+  const browse = await buyer.send("先看上海的新房");
+  assert.equal(browse.lastSearch.kind, "new_home_product");
+  const change = await buyer.send("杭州");
+  assert.equal(change.business.demand.fields.city, "杭州");
+  assert.equal(change.business.demand.fields.area, "");
+  assert.deepEqual(change.lastSearch, browse.lastSearch);
+});
