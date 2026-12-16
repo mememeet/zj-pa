@@ -50,35 +50,96 @@ function inspectListingForBuyer({
   if (listing.videoCount > 0) verified.push(`已公开 ${listing.videoCount} 段看房视频`);
 
   const building = profile.building || {};
-  const interior = profile.interior || {};
+  const floorplan = profile.floorplan || {};
+  const traits = floorplan.overallTraits || {};
+  const unit = profile.unit || {};
+  const deco = unit.decorationAndSystems || {};
+  const living = unit.livingConditionAndRisks || {};
   const community = profile.community || {};
   const tx = profile.transaction || {};
-  const loc = profile.location || {};
+  const legal = tx.ownershipAndLegal || {};
+  const metro = community.surroundingsAndLocation?.transitMetro || [];
+  const pm = community.propertyManagementAndSecurity || {};
+  const parking = community.parkingAndGarage || {};
 
-  if (building.orientation || building.floorTier || building.elevator !== undefined) {
+  const orientationLabels = {
+    south: "朝南",
+    south_north: "南北通透",
+    southeast: "东南",
+    southwest: "西南",
+    east_west: "东西通透",
+  };
+  const floorZoneLabels = {
+    ground: "一楼/底层",
+    low: "低楼层",
+    middle: "中楼层",
+    high: "高楼层",
+    top: "顶楼",
+  };
+  const decoLabels = {
+    rough: "毛坯",
+    simple: "简装",
+    refined: "精装",
+    luxury: "豪装",
+    needs_full_renovation: "老旧待重装",
+  };
+  const deedLabels = {
+    over_5_years: "满五",
+    over_2_years: "满二",
+    under_2_years: "未满二",
+  };
+  const mortgageLabels = {
+    none: "无抵押",
+    has_mortgage_seller_clears: "有抵押（卖家自解押）",
+    has_mortgage_needs_buyer_downpayment: "有抵押（需买家首付解押）",
+  };
+  const leaseLabels = {
+    vacant: "空置随时交房",
+    owner_occupied: "业主自住",
+    leased_waiver_obtained: "已出租（已放弃优先购买权）",
+    leased_active_contract: "带租约出售",
+  };
+  const schoolLabels = {
+    unused: "学区名额未占用",
+    used_available_after_date: "学区名额已占（后续可释放）",
+    not_applicable: "无对口学区限制",
+  };
+  const hukouLabels = {
+    none: "无户口",
+    occupied_will_move_out_before_handover: "有户口（过户前迁出）",
+    occupied_negotiable: "有户口（迁出时间可协商）",
+  };
+
+  if (traits.primaryOrientation || unit.floor?.floorZone || building.hasElevator !== undefined) {
     const bits = [
-      building.orientation,
-      building.floorTier
-        ? `${building.floorTier}${building.totalFloors ? `（共${building.totalFloors}层）` : ""}`
+      traits.southNorthThrough
+        ? "南北通透"
+        : orientationLabels[traits.primaryOrientation] || traits.primaryOrientation,
+      unit.floor?.floorZone
+        ? `${floorZoneLabels[unit.floor.floorZone] || unit.floor.floorZone}${unit.floor.totalFloors ? `（共${unit.floor.totalFloors}层）` : ""}`
         : "",
-      building.elevator === true ? "带电梯" : building.elevator === false ? "步梯" : "",
-      building.elevatorRatio,
+      building.hasElevator === true ? "带电梯" : building.hasElevator === false ? "步梯" : "",
+      building.elevatorToHouseholdRatio,
     ].filter(Boolean);
     if (bits.length) verified.push(`楼栋房况：${bits.join(" · ")}`);
   }
-  if (interior.decorationLevel || interior.sunlightNote || interior.noiseNote) {
+  if (deco.decorationLevel || living.sunlightAndObstruction || living.noiseAssessment) {
     const bits = [
-      interior.decorationLevel,
-      interior.renovationYear ? `${interior.renovationYear}年翻新` : "",
-      interior.sunlightNote,
-      interior.noiseNote,
+      decoLabels[deco.decorationLevel] || deco.decorationLevel,
+      deco.renovationYear ? `${deco.renovationYear}年翻新` : "",
+      living.sunlightAndObstruction,
+      living.noiseAssessment,
     ].filter(Boolean);
     if (bits.length) verified.push(`室内居住体验：${bits.join(" · ")}`);
   }
 
   const taxSummary = [
-    tx.ownershipYears,
-    tx.isSoleResidence === true ? "唯一住房" : tx.isSoleResidence === false ? "非唯一住房" : "",
+    deedLabels[legal.deedHoldingPeriod] || "",
+    legal.isSoleFamilyHousing === true
+      ? "唯一住房"
+      : legal.isSoleFamilyHousing === false
+        ? "非唯一住房"
+        : "",
   ]
     .filter(Boolean)
     .join("");
@@ -97,9 +158,10 @@ function inspectListingForBuyer({
   ]
     .filter(Boolean)
     .join(" · ");
-  if (loc.nearestMetro || loc.metroWalkMinutes) {
+  if (Array.isArray(metro) && metro.length) {
+    const m0 = metro[0];
     verified.push(
-      `轨交档案：${[loc.nearestMetro, loc.metroWalkMinutes ? `步行约${loc.metroWalkMinutes}分钟` : ""].filter(Boolean).join("，")}`,
+      `轨交档案：${[m0.name, m0.walkMinutes ? `步行约${m0.walkMinutes}分钟` : m0.distanceMeters ? `约${m0.distanceMeters}米` : ""].filter(Boolean).join("，")}`,
     );
   } else if (/地铁|号线|轨交/.test(facts)) {
     verified.push("房源说明包含轨交信息，建议实地测算步行时间");
@@ -107,21 +169,27 @@ function inspectListingForBuyer({
     gaps.push(`尚未说明到${commuteSource}的通勤路线，需确认步行至地铁站时间`);
   }
 
-  if (tx.mortgageStatus || tx.occupancyStatus) {
+  if (legal.mortgageStatus || legal.leaseStatus) {
     verified.push(
-      `产权与占有：${[tx.mortgageStatus, tx.occupancyStatus, tx.handoverNote].filter(Boolean).join(" · ")}`,
+      `产权与占有：${[
+        mortgageLabels[legal.mortgageStatus] || legal.mortgageStatus,
+        leaseLabels[legal.leaseStatus] || legal.leaseStatus,
+        tx.transactionTermsAndShowing?.handoverTimeline,
+      ]
+        .filter(Boolean)
+        .join(" · ")}`,
     );
   } else if (!/抵押|贷款|解押/.test(facts)) {
     gaps.push("产权是否有抵押/查封及预计腾房交房时间待核实");
   }
 
-  if (community.propertyFee || community.parkingRatio || community.evCharging) {
+  if (pm.propertyFeeYuanPerSqmMonth || parking.parkingRatio || parking.evChargingPrewiredRatio) {
     verified.push(
       `物业车位：${[
-        community.propertyCompany,
-        community.propertyFee ? `物业费 ${community.propertyFee}` : "",
-        community.parkingRatio ? `车位 ${community.parkingRatio}` : "",
-        community.evCharging ? `充电桩：${community.evCharging}` : "",
+        pm.managementCompany,
+        pm.propertyFeeYuanPerSqmMonth ? `物业费 ${pm.propertyFeeYuanPerSqmMonth}元/㎡·月` : "",
+        parking.parkingRatio ? `车位比 ${parking.parkingRatio}` : "",
+        parking.evChargingPrewiredRatio ? `充电桩 ${parking.evChargingPrewiredRatio}` : "",
       ]
         .filter(Boolean)
         .join(" · ")}`,
@@ -130,11 +198,18 @@ function inspectListingForBuyer({
     gaps.push("物业费标准、车位配比与费用待确认");
   }
 
-  if (tx.schoolSeatStatus || tx.hukouStatus) {
-    verified.push(`户口学位：${[tx.hukouStatus, tx.schoolSeatStatus].filter(Boolean).join(" · ")}`);
+  if (legal.schoolQuotaStatus || legal.hukouStatus) {
+    verified.push(
+      `户口学位：${[
+        hukouLabels[legal.hukouStatus] || legal.hukouStatus,
+        schoolLabels[legal.schoolQuotaStatus] || legal.schoolQuotaStatus,
+      ]
+        .filter(Boolean)
+        .join(" · ")}`,
+    );
   }
-  if (Array.isArray(profile.verifiedQaHistory) && profile.verifiedQaHistory.length) {
-    verified.push(`已沉淀 ${profile.verifiedQaHistory.length} 条卖家本人核实答复`);
+  if (Array.isArray(tx.verifiedQaHistory) && tx.verifiedQaHistory.length) {
+    verified.push(`已沉淀 ${tx.verifiedQaHistory.length} 条卖家本人核实答复`);
   }
 
   const peerPrices = (comparables.list || [])
