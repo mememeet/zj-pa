@@ -113,6 +113,7 @@ const publicOps = new Set([
   "brokerIntake",
   "brokerMatch",
   "directConnect",
+  "billing",
   "metroRoutes",
   "businessRead",
   "business",
@@ -490,6 +491,8 @@ function createService({
       return require("./broker-match").dispatch(owner, op, arg, requestId, rpc, context);
     if (op === "directConnect")
       return require("./direct-connect").dispatch(owner, op, arg, requestId, rpc, context);
+    if (op === "billing")
+      return require("./billing").dispatch(owner, op, arg, requestId, rpc, context);
     if (op === "metroRoutes") {
       const state = await call("state", { assistantId: id(arg.assistantId) });
       requireValue(state.assistant.role === "buyer", "请在买房知己中查看路线。");

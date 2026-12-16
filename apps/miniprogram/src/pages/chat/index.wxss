@@ -115,3 +115,14 @@
 .direct-toggle{display:flex;align-items:center;gap:12px;padding-top:12px;margin-top:12px;border-top:1px solid var(--sm-line);}
 .direct-toggle-title{font-size:13px;font-weight:550;color:var(--sm-ink);line-height:1.45;}
 .report-line{font-size:13px;line-height:1.55;margin-bottom:4px;}
+.sub-deck{margin-bottom:0;}
+.sub-note{margin-top:4px;line-height:1.5;}
+.match-pill.is-sub-active{color:var(--sm-success);}
+.compact-details{margin-bottom:12px;}
+.plan-card{border:1.5px solid var(--sm-line);border-radius:16px;padding:14px 16px;margin-bottom:12px;background:var(--sm-paper);}
+.plan-card.is-selected{border-color:var(--sm-deep);background:var(--sm-mist);}
+.plan-title{font-size:14px;font-weight:650;color:var(--sm-ink);}
+.plan-price{font-size:15px;font-weight:700;color:var(--sm-deep);}
+.plan-desc{margin-top:6px;line-height:1.55;}
+.plan-lock{margin-top:6px;line-height:1.5;}
+.nonrefund-box{margin-top:8px;padding:8px 10px;border-radius:10px;font-size:12px;line-height:1.55;font-weight:550;color:var(--sm-danger);border:1px solid var(--sm-danger);background:var(--sm-paper);}

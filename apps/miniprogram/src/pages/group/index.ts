@@ -1,4 +1,6 @@
 import { appearance, call, toast } from "../../lib/api";
+import type { DealCommission } from "../../lib/billing";
+import { billingModeLabel, dealStatusLabel, payForCommission } from "../../lib/billing";
 import type { GroupState, MatchRole, MeetupCombination, MeetupItem } from "../../lib/broker-match";
 import {
   addMeetupToCalendar,
@@ -7,6 +9,7 @@ import {
   combinationLabel,
   combinationOptionsForRole,
   demandText,
+  formatYuan,
   listingText,
   meetupParticipantSummary,
   meetupStatusLabel,
@@ -90,6 +93,22 @@ Page({
     formLng: null as number | null,
     formTitle: "",
     formNote: "",
+    billingSummaryLine: "",
+    hasCommissionPlan: false,
+    dealView: null as
+      | (DealCommission & {
+          feeText: string;
+          statusLabel: string;
+          badgeText: string;
+          canConfirmDeal: boolean;
+          canPayCommission: boolean;
+          isPaid: boolean;
+          isNoDeal: boolean;
+        })
+      | null,
+    dealSheetOpen: false,
+    dealPriceInput: "",
+    dealPreviewFee: "",
   },
   onLoad(query: { mode?: string; assistantId?: string; matchId?: string; connectId?: string }) {
     this._alive = true;
@@ -171,6 +190,37 @@ Page({
     const summaryLine = isDirect
       ? `买家 · 卖家 · 无经纪人直聊${record.listing.price ? ` · ${record.listing.price}万` : ""}`
       : `买家 · 卖家 · 经纪人 ${brokerName}${record.listing.price ? ` · ${record.listing.price}万` : ""}`;
+    const bModeText = billingModeLabel(record.buyerBillingMode) || "已完成准入";
+    const sModeText = billingModeLabel(record.sellerBillingMode) || "已完成准入";
+    const billingSummaryLine = `买家：${bModeText} · 卖家：${sModeText}`;
+    const hasCommissionPlan =
+      record.buyerBillingMode === "commission_1pm" || record.sellerBillingMode === "commission_1pm";
+    const rawDeal = record.deal || null;
+    const dealView = rawDeal
+      ? {
+          ...rawDeal,
+          feeText: formatYuan(rawDeal.commissionCents),
+          statusLabel: dealStatusLabel(rawDeal, myRole),
+          badgeText:
+            rawDeal.status === "paid"
+              ? "已结清"
+              : rawDeal.status === "no_deal"
+                ? "未成交 · ¥0"
+                : rawDeal.status === "confirmed_unpaid"
+                  ? "待支付 1‰"
+                  : "待核价",
+          canConfirmDeal:
+            rawDeal.status === "proposed" &&
+            ((myRole === "buyer" && !rawDeal.buyerConfirmed) ||
+              (myRole === "seller" && !rawDeal.sellerConfirmed)),
+          canPayCommission:
+            rawDeal.status === "confirmed_unpaid" &&
+            rawDeal.myApplies &&
+            rawDeal.myPaymentStatus !== "paid",
+          isPaid: rawDeal.status === "paid",
+          isNoDeal: rawDeal.status === "no_deal",
+        }
+      : null;
     this.setData(
       {
         loading: false,
@@ -180,6 +230,9 @@ Page({
         listingLine: listingText(record.listing),
         demandLine: demandText(record.demand?.summary),
         reasonsText: reasons.join("；"),
+        billingSummaryLine,
+        hasCommissionPlan,
+        dealView,
         messages,
         meetups,
         comboOptions,
@@ -479,6 +532,105 @@ Page({
       if (added) feedback("已写入手机日历", "success");
     } catch (err) {
       toast(err);
+    }
+  },
+  openDealSheet() {
+    const price = this.data.dealView?.dealPriceWan || this.data.match?.listing?.price || "";
+    const num = Number(price);
+    this.setData({
+      infoOpen: false,
+      dealSheetOpen: true,
+      dealPriceInput: price ? String(price) : "",
+      dealPreviewFee: Number.isFinite(num) && num > 0 ? formatYuan(Math.round(num * 1000)) : "",
+    });
+  },
+  closeDealSheet() {
+    if (this.data.busy) return;
+    this.setData({ dealSheetOpen: false });
+  },
+  inputDealPrice(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    const val = e.detail.value;
+    const num = Number(val);
+    this.setData({
+      dealPriceInput: val,
+      dealPreviewFee: Number.isFinite(num) && num > 0 ? formatYuan(Math.round(num * 1000)) : "",
+    });
+  },
+  async submitDealReport() {
+    if (this.data.busy) return;
+    const price = Number(this.data.dealPriceInput);
+    if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
+      showNotice(this, "请填写有效的成交总价（万元）");
+      return;
+    }
+    this.setData({ busy: true });
+    try {
+      const isDirect = this.data.mode === "direct";
+      await call("billing", {
+        assistantId: this.data.assistantId,
+        action: "reportDeal",
+        targetKind: isDirect ? "direct_connect" : "broker_match",
+        targetId: isDirect ? this.data.connectId : this.data.matchId,
+        dealPriceWan: price,
+      });
+      if (!this._alive) return;
+      this.setData({ dealSheetOpen: false });
+      await this.refresh();
+      feedback("已发起成交价确认", "success");
+    } catch (err) {
+      toast(err);
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
+  },
+  async replyDeal(e: WechatMiniprogram.CustomEvent) {
+    const deal = this.data.dealView;
+    if (!deal || this.data.busy) return;
+    const decision = e.currentTarget.dataset.decision as "confirm" | "no_deal";
+    if (decision === "no_deal") {
+      const modal = await wx.showModal({
+        title: "标记暂未成交",
+        content: "标记未成交后，千分之一手续费为 ¥0，后续若实际成交可重新登记。",
+        confirmText: "确认未成交",
+      });
+      if (!modal.confirm) return;
+    }
+    this.setData({ busy: true });
+    try {
+      await call("billing", {
+        assistantId: this.data.assistantId,
+        action: "confirmDeal",
+        dealId: deal.id,
+        decision,
+      });
+      if (!this._alive) return;
+      await this.refresh();
+      feedback(decision === "confirm" ? "已确认成交价" : "已标记未成交（¥0）", "success");
+    } catch (err) {
+      toast(err);
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
+  },
+  async payDealCommission() {
+    const deal = this.data.dealView;
+    if (!deal || this.data.busy) return;
+    this.setData({ busy: true });
+    try {
+      const res = await payForCommission(
+        call,
+        this.data.assistantId,
+        deal.id,
+        deal.commissionCents,
+      );
+      if (!this._alive) return;
+      await this.refresh();
+      if (res.paid) feedback("千分之一成交手续费已付清", "success");
+      else feedback("支付结果待核对，请稍后刷新", "info");
+    } catch (err) {
+      toast(err);
+    } finally {
+      if (this._alive) this.setData({ busy: false });
     }
   },
 });

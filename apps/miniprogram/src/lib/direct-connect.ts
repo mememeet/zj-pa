@@ -1,3 +1,4 @@
+import type { BillingMode, DealCommission, RoleSubscription } from "./billing";
 import type { GroupMessage, MatchListing, MeetupItem } from "./broker-match";
 import { formatYuan } from "./broker-match";
 
@@ -56,12 +57,19 @@ export interface DirectConnectCard {
   sellerDecision: "pending" | "requested" | "agreed" | "declined";
   buyerPayment: string;
   sellerPayment: string;
+  buyerBillingMode?: BillingMode | null;
+  sellerBillingMode?: BillingMode | null;
   myRole: "buyer" | "seller";
   myPayment: string;
+  myBillingMode?: BillingMode | null;
+  peerBillingMode?: BillingMode | null;
+  myReady?: boolean;
+  peerReady?: boolean;
   myOrderId?: string | null;
   myDecision: string;
   peerDecision?: string | null;
   peerPayment?: string | null;
+  deal?: DealCommission | null;
   meetupsCount: number;
   buyerEvaluation?: SellerBuyerEvaluation;
 }
@@ -79,6 +87,9 @@ export interface DirectOverview {
   myListings?: (MatchListing & { brokerVisible?: boolean })[];
   buyerLeads?: DirectBuyerLead[];
   connects: DirectConnectCard[];
+  subscription?: RoleSubscription | null;
+  subscriptionFeeCents?: number;
+  commissionRateBps?: number;
   feeCents: number;
   payMode: "wechat_jsapi" | "local_sandbox" | "unavailable";
 }
@@ -135,19 +146,34 @@ export function directStatusLabel(c: DirectConnectCard): string {
     if (c.myPayment === "refunded") {
       return `${peer}已婉拒 · 你已付的 ¥${fee} 已原路退回`;
     }
+    if (c.myBillingMode === "subscription") {
+      return `${peer}已婉拒 · 你的月度订阅仍有效（订阅费不退，可用于其他对接）`;
+    }
+    if (c.myBillingMode === "commission_1pm") {
+      return `${peer}已婉拒本次直连，未产生费用`;
+    }
     return `${peer}已婉拒本次直连，未产生费用`;
   }
   if (c.status === "closed") return "本次直连已结束";
+  if (c.myBillingMode === "subscription") {
+    return `已用月度订阅确认 · 等待${peer}同意后开通直聊`;
+  }
+  if (c.myBillingMode === "commission_1pm") {
+    return `已确认成交后付 1‰（成交前 ¥0）· 等待${peer}同意`;
+  }
   if (c.myPayment === "paid") {
     return `你已支付 ¥${fee} · 等待${peer}同意并付款后开通直聊`;
+  }
+  if (c.peerBillingMode) {
+    return `${peer}已同意 · 选择 ¥99/月订阅 或 成交后付 1‰ 立即开通直聊`;
   }
   if (c.peerPayment === "paid") {
     return `${peer}已同意并付款 · 完成 ¥${fee} 微信支付立即开通直聊`;
   }
   if (c.initiatedBy === c.myRole) {
-    return `已免费发出直连 · 等待${peer}回应，或先付 ¥${fee} 确认开通`;
+    return `已免费发出直连 · 等待${peer}回应，或先选 ¥99/月订阅 / 成交后 1‰ 确认`;
   }
-  return `${peer}发起了直连 · 免费查看核查后，双方各付 ¥${fee} 开通直聊`;
+  return `${peer}发起了直连 · 免费查看核查后，可选 ¥99/月订阅 或 成交后付 1‰ 开通直聊`;
 }
 
 function invokeWx<T = unknown>(method: string, options: Record<string, unknown> = {}): Promise<T> {

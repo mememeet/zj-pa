@@ -1,3 +1,4 @@
+import type { BillingMode, DealCommission, RoleSubscription } from "./billing";
 import { allowed, available } from "./connectors";
 import { beijingTime } from "./detail-values";
 
@@ -57,12 +58,19 @@ export interface MatchCard {
   sellerDecision: "pending" | "agreed" | "declined";
   buyerPayment: string;
   sellerPayment: string;
+  buyerBillingMode?: BillingMode | null;
+  sellerBillingMode?: BillingMode | null;
   myRole: MatchRole;
   myPayment: string;
+  myBillingMode?: BillingMode | null;
+  peerBillingMode?: BillingMode | null;
+  myReady?: boolean;
+  peerReady?: boolean;
   myOrderId?: string | null;
   myDecision: string;
   peerDecision?: string | null;
   peerPayment?: string | null;
+  deal?: DealCommission | null;
   meetupsCount: number;
 }
 
@@ -72,6 +80,9 @@ export interface MatchOverview {
   demands?: MatchDemandLead[];
   suggestions?: MatchSuggestion[];
   matches: MatchCard[];
+  subscription?: RoleSubscription | null;
+  subscriptionFeeCents?: number;
+  commissionRateBps?: number;
   feeCents: number;
   payMode: "wechat_jsapi" | "local_sandbox" | "unavailable";
 }
@@ -233,15 +244,32 @@ export function matchStatusLabel(m: MatchCard): string {
     if (m.myPayment === "refund_review" || m.myPayment === "refunded") {
       return `${decliner}已婉拒 · 你已付的 ¥${fee} 已进入退费核查`;
     }
+    if (m.myBillingMode === "subscription") {
+      return `${decliner}已婉拒 · 你的月度订阅仍有效（订阅费不退，可用于其他对接）`;
+    }
+    if (m.myBillingMode === "commission_1pm") {
+      return `${decliner}已婉拒，本次未产生费用`;
+    }
     return `${decliner}已婉拒，本次撮合已结束`;
   }
+  const bReady = m.buyerPayment === "paid" || !!m.buyerBillingMode;
+  const sReady = m.sellerPayment === "paid" || !!m.sellerBillingMode;
   if (m.myRole === "broker") {
-    return `等待双方确认付款（买家${m.buyerPayment === "paid" ? "已付" : "待付"} · 卖家${m.sellerPayment === "paid" ? "已付" : "待付"}）`;
+    return `等待双方确认方案（买家${bReady ? "已确认" : "待确认"} · 卖家${sReady ? "已确认" : "待确认"}）`;
+  }
+  if (m.myBillingMode === "subscription") {
+    return "已用月度订阅确认 · 等待对方同意后开通三方群";
+  }
+  if (m.myBillingMode === "commission_1pm") {
+    return "已确认成交后付 1‰（成交前 ¥0）· 等待对方同意";
   }
   if (m.myPayment === "paid") {
     return `已支付 ¥${fee} · 等待对方同意并付款`;
   }
-  return `点击同意需先微信支付 ¥${fee}`;
+  if (m.peerBillingMode) {
+    return "对方已确认 · 可选 ¥99/月订阅 或 成交后付 1‰ 立即入群";
+  }
+  return "免费查看资料 · 同意入群可选 ¥99/月订阅 或 成交后付 1‰";
 }
 
 export function canReplyMeetup(item: MeetupItem, role: MatchRole): boolean {

@@ -260,6 +260,13 @@ async function dispatch(
           }),
         }));
       }
+      const subRes = await rpc(owner, "billing", {
+        assistantId: arg.assistantId,
+        action: "status",
+      }).catch(() => ({ subscription: null }));
+      data.subscription = subRes?.subscription || null;
+      data.subscriptionFeeCents = wechatPay.subscriptionFeeCents(env);
+      data.commissionRateBps = 10;
       data.feeCents = wechatPay.feeCents(env);
       data.payMode = wechatPay.isLiveEnabled(env)
         ? "wechat_jsapi"

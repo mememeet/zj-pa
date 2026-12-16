@@ -12,6 +12,18 @@ import {
   upload,
 } from "../../lib/api";
 import { confirmedSummary, roleName } from "../../lib/assistant-summary";
+import type {
+  BillingMode,
+  BillingTargetKind,
+  ConsentPlanResult,
+  RoleSubscription,
+} from "../../lib/billing";
+import {
+  DEFAULT_SUBSCRIPTION_FEE_CENTS,
+  formatSubscriptionExpiry,
+  payForSubscription,
+  roleTitle,
+} from "../../lib/billing";
 import type { MatchCard, MatchOverview, MatchSuggestion } from "../../lib/broker-match";
 import {
   demandText,
@@ -19,7 +31,6 @@ import {
   listingText,
   matchStatusLabel,
   openPublicListingMedia,
-  payForMatch,
 } from "../../lib/broker-match";
 import type { UploadFile } from "../../lib/chat-files";
 import { pickFiles } from "../../lib/chat-files";
@@ -32,7 +43,7 @@ import type {
   DirectOverview,
   SellerBuyerEvaluation,
 } from "../../lib/direct-connect";
-import { directStatusLabel, payForDirectConnect } from "../../lib/direct-connect";
+import { directStatusLabel } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { feedback } from "../../lib/feedback";
 import { intakeCard } from "../../lib/intake";
@@ -145,15 +156,34 @@ Page({
         })
       | null,
     inviteNote: "",
-    payMatch: null as
-      | (MatchCard & {
-          listingLine: string;
-          demandLine: string;
-          feeText: string;
-        })
-      | null,
-    payConsent: false,
-    payError: "",
+    roleSubscription: null as {
+      role: "buyer" | "seller";
+      roleLabel: string;
+      active: boolean;
+      expiresText: string;
+      daysLeft: number;
+      feeCents: number;
+      feeText: string;
+    } | null,
+    billingSheet: null as {
+      kind: BillingTargetKind | "subscribe_only";
+      targetId: string;
+      title: string;
+      listingTitle: string;
+      listingLine: string;
+      demandLine: string;
+      brokerLine: string;
+      role: "buyer" | "seller";
+      roleLabel: string;
+      subActive: boolean;
+      subExpiresText: string;
+      subDaysLeft: number;
+      feeCents: number;
+      feeText: string;
+    } | null,
+    billingPlan: "subscription" as BillingMode,
+    billingConsent: false,
+    billingError: "",
     directRole: "" as "" | "buyer" | "seller",
     directFeeText: "9.90",
     directHasDemand: false,
@@ -213,15 +243,6 @@ Page({
       listing: { id: string; revision: number; title: string; listingLine: string };
     } | null,
     pitchText: "",
-    payDirect: null as
-      | (DirectConnectCard & {
-          listingLine: string;
-          demandLine: string;
-          feeText: string;
-        })
-      | null,
-    directPayConsent: false,
-    directPayError: "",
   },
   onResize() {
     this.setData({ shellStyle: shellStyle() });
@@ -1122,7 +1143,9 @@ Page({
         action: "overview",
       });
       if (!this._alive || this.data.id !== assistantId || generation !== this._generation) return;
-      const feeText = formatYuan(overview.feeCents);
+      const subFeeCents = overview.subscriptionFeeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
+      const feeText = formatYuan(subFeeCents);
+      const roleSub = this.formatRoleSub(overview.subscription, subFeeCents);
       const listings = overview.listings || [];
       const demands = overview.demands || [];
       const matchLeads =
@@ -1146,9 +1169,9 @@ Page({
         .reverse()
         .map((m) => {
           const isParty = m.myRole === "buyer" || m.myRole === "seller";
-          const paid = m.myPayment === "paid";
-          const canAgree = isParty && m.status === "invited" && !paid;
-          const waitingPeer = isParty && m.status === "invited" && paid;
+          const ready = !!m.myReady || m.myPayment === "paid" || !!m.myBillingMode;
+          const canAgree = isParty && m.status === "invited" && !ready;
+          const waitingPeer = isParty && m.status === "invited" && ready;
           const canOpenGroup = m.status === "open";
           const isEnded = m.status === "declined" || m.status === "closed";
           const statusLabel = matchStatusLabel(m);
@@ -1157,7 +1180,7 @@ Page({
             listingLine: listingText(m.listing),
             demandLine: demandText(m.demand?.summary),
             reasonsText: (m.reasons || []).join(" · "),
-            feeText: formatYuan(m.feeCents),
+            feeText: formatYuan(subFeeCents),
             statusLabel,
             canAgree,
             waitingPeer,
@@ -1166,10 +1189,27 @@ Page({
             canViewMedia: m.myRole !== "seller" && !!(m.listing.photoCount || m.listing.videoCount),
           };
         });
-      this.setData({ matchLeads, matchSuggestions, matchCards });
+      this.setData({
+        matchLeads,
+        matchSuggestions,
+        matchCards,
+        ...(roleSub ? { roleSubscription: roleSub } : {}),
+      });
     } catch {
       // Optional matching deck must never interrupt the primary chat thread.
     }
+  },
+  formatRoleSub(sub?: RoleSubscription | null, feeCents = DEFAULT_SUBSCRIPTION_FEE_CENTS) {
+    if (!sub || (sub.role !== "buyer" && sub.role !== "seller")) return null;
+    return {
+      role: sub.role,
+      roleLabel: roleTitle(sub.role),
+      active: !!sub.active,
+      expiresText: formatSubscriptionExpiry(sub.expiresAt),
+      daysLeft: sub.daysLeft || 0,
+      feeCents,
+      feeText: formatYuan(feeCents),
+    };
   },
   openInviteSheet(e: WechatMiniprogram.CustomEvent) {
     const key = e.currentTarget.dataset.key as string;
@@ -1207,41 +1247,153 @@ Page({
       if (this._alive) this.setData({ busy: false });
     }
   },
+  openSubscribeSheet() {
+    const sub = this.data.roleSubscription;
+    const role = (sub?.role ||
+      (this.data.thread?.assistant?.role === "seller" ? "seller" : "buyer")) as "buyer" | "seller";
+    const feeCents = sub?.feeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
+    this.setData({
+      billingSheet: {
+        kind: "subscribe_only",
+        targetId: "",
+        title: sub?.active ? `续费${roleTitle(role)}月度订阅` : `开通${roleTitle(role)}月度订阅`,
+        listingTitle: "",
+        listingLine: "",
+        demandLine: "",
+        brokerLine: "",
+        role,
+        roleLabel: roleTitle(role),
+        subActive: !!sub?.active,
+        subExpiresText: sub?.expiresText || "",
+        subDaysLeft: sub?.daysLeft || 0,
+        feeCents,
+        feeText: formatYuan(feeCents),
+      },
+      billingPlan: "subscription",
+      billingConsent: false,
+      billingError: "",
+    });
+  },
   openPaySheet(e: WechatMiniprogram.CustomEvent) {
     const id = e.currentTarget.dataset.id as string;
-    const target = (this.data.matchCards as { id: string }[]).find((m) => m.id === id);
+    const target = (
+      this.data.matchCards as (MatchCard & { listingLine: string; demandLine: string })[]
+    ).find((m) => m.id === id);
     if (!target) return;
-    this.setData({ payMatch: target, payConsent: false, payError: "" });
+    const sub = this.data.roleSubscription;
+    const role = (target.myRole === "seller" ? "seller" : "buyer") as "buyer" | "seller";
+    const feeCents = sub?.feeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
+    this.setData({
+      billingSheet: {
+        kind: "broker_match",
+        targetId: target.id,
+        title: sub?.active ? "使用有效订阅加入三方群" : "选择方案并加入三方群",
+        listingTitle: target.listing.title,
+        listingLine: target.listingLine,
+        demandLine: target.demandLine,
+        brokerLine: target.broker.organization
+          ? `${target.broker.name} · ${target.broker.organization}`
+          : target.broker.name,
+        role,
+        roleLabel: roleTitle(role),
+        subActive: !!sub?.active,
+        subExpiresText: sub?.expiresText || "",
+        subDaysLeft: sub?.daysLeft || 0,
+        feeCents,
+        feeText: formatYuan(feeCents),
+      },
+      billingPlan: "subscription",
+      billingConsent: false,
+      billingError: "",
+    });
   },
-  closePaySheet() {
+  closeBillingSheet() {
     if (this.data.busy) return;
-    this.setData({ payMatch: null, payConsent: false, payError: "" });
+    this.setData({ billingSheet: null, billingConsent: false, billingError: "" });
   },
-  togglePayConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
-    this.setData({ payConsent: e.detail.value.includes("yes"), payError: "" });
+  selectBillingPlan(e: WechatMiniprogram.CustomEvent) {
+    const plan = e.currentTarget.dataset.plan as BillingMode;
+    if (plan !== "subscription" && plan !== "commission_1pm") return;
+    this.setData({ billingPlan: plan, billingConsent: false, billingError: "" });
   },
-  async confirmMatchPay() {
-    const target = this.data.payMatch;
-    if (!target || !this.data.payConsent || this.data.busy) return;
-    this.setData({ busy: true, payError: "" });
+  toggleBillingConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+    this.setData({ billingConsent: e.detail.value.includes("yes"), billingError: "" });
+  },
+  async confirmBillingAction() {
+    const sheet = this.data.billingSheet;
+    if (!sheet || !this.data.billingConsent || this.data.busy) return;
+    this.setData({ busy: true, billingError: "" });
     try {
-      const result = await payForMatch(call, this.data.id, target.id, target.feeCents);
-      if (!this._alive) return;
-      this.setData({ payMatch: null, payConsent: false, payError: "" });
-      await this.loadMatches();
-      if (result.opened) {
-        feedback("双方已付款，三方群聊已开通", "success");
-        wx.navigateTo({
-          url: `/pages/group/index?assistantId=${this.data.id}&matchId=${target.id}`,
+      const needsSubPayment =
+        sheet.kind === "subscribe_only" ||
+        (!sheet.subActive && this.data.billingPlan === "subscription");
+      if (needsSubPayment) {
+        const res = await payForSubscription(call, this.data.id, {
+          ...(sheet.kind !== "subscribe_only"
+            ? { targetKind: sheet.kind, targetId: sheet.targetId }
+            : {}),
+          feeCents: sheet.feeCents,
+          role: sheet.role,
         });
-      } else if (result.paid) {
-        feedback("支付成功，等待对方同意并付款后建群", "success");
-      } else {
-        feedback("支付结果待核对，请稍后刷新查看", "info");
+        if (!this._alive) return;
+        this.setData({ billingSheet: null, billingConsent: false, billingError: "" });
+        await Promise.all([this.loadMatches(), this.loadDirectConnect()]);
+        if (sheet.kind === "subscribe_only") {
+          feedback(`${sheet.roleLabel}月度订阅已开通（30天有效）`, "success");
+        } else if (res.opened) {
+          feedback("订阅已开通且双方已同意，沟通窗口已开启", "success");
+          wx.navigateTo({
+            url:
+              sheet.kind === "direct_connect"
+                ? `/pages/group/index?mode=direct&assistantId=${this.data.id}&connectId=${sheet.targetId}`
+                : `/pages/group/index?assistantId=${this.data.id}&matchId=${sheet.targetId}`,
+          });
+        } else if (res.paid) {
+          feedback("月度订阅已开通并确认本次对接，等待对方同意", "success");
+        } else {
+          feedback("支付结果待核对，请稍后刷新查看", "info");
+        }
+        return;
       }
-    } catch (e) {
+
+      const mode: BillingMode = sheet.subActive ? "subscription" : this.data.billingPlan;
+      const res = await call<ConsentPlanResult>("billing", {
+        assistantId: this.data.id,
+        action: "consentWithPlan",
+        targetKind: sheet.kind,
+        targetId: sheet.targetId,
+        mode,
+        agreed: true,
+      });
+      if (!this._alive) return;
+      this.setData({ billingSheet: null, billingConsent: false, billingError: "" });
+      await Promise.all([this.loadMatches(), this.loadDirectConnect()]);
+      if (res.opened) {
+        feedback(
+          sheet.kind === "direct_connect"
+            ? "双方已同意，买卖直聊已开通"
+            : "双方已同意，三方群聊已开通",
+          "success",
+        );
+        wx.navigateTo({
+          url:
+            sheet.kind === "direct_connect"
+              ? `/pages/group/index?mode=direct&assistantId=${this.data.id}&connectId=${sheet.targetId}`
+              : `/pages/group/index?assistantId=${this.data.id}&matchId=${sheet.targetId}`,
+        });
+      } else {
+        feedback(
+          mode === "commission_1pm"
+            ? "已确认（成交前 ¥0，成交后付 1‰），等待对方同意"
+            : "已使用有效订阅确认，等待对方同意",
+          "success",
+        );
+      }
+    } catch (err) {
       if (this._alive)
-        this.setData({ payError: e instanceof Error ? e.message : "微信支付未完成，请重试。" });
+        this.setData({
+          billingError: err instanceof Error ? err.message : "操作未完成，请重试。",
+        });
     } finally {
       if (this._alive) this.setData({ busy: false });
     }
@@ -1347,22 +1499,24 @@ Page({
         scoreText: lead.evaluation ? `匹配度 ${lead.evaluation.score}%` : "",
         budgetFit: lead.evaluation?.budgetFit || "",
       }));
+      const subFeeCents = overview.subscriptionFeeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
+      const roleSub = this.formatRoleSub(overview.subscription, subFeeCents);
       const directCards = (overview.connects || [])
         .filter((c) => c.status !== "closed")
         .slice()
         .reverse()
         .map((c) => {
-          const paid = c.myPayment === "paid";
-          const canPay = c.status === "pending" && !paid;
-          const canDecline = c.status === "pending" && !paid && c.myDecision !== "declined";
-          const waitingPeer = c.status === "pending" && paid;
+          const ready = !!c.myReady || c.myPayment === "paid" || !!c.myBillingMode;
+          const canPay = c.status === "pending" && !ready;
+          const canDecline = c.status === "pending" && !ready && c.myDecision !== "declined";
+          const waitingPeer = c.status === "pending" && ready;
           const canOpenGroup = c.status === "open";
           const isEnded = c.status === "declined" || c.status === "closed";
           return {
             ...c,
             listingLine: listingText(c.listing),
             demandLine: demandText(c.demand?.summary),
-            feeText: formatYuan(c.feeCents),
+            feeText: formatYuan(subFeeCents),
             statusLabel: directStatusLabel(c),
             canPay,
             canDecline,
@@ -1375,7 +1529,7 @@ Page({
         });
       this.setData({
         directRole: overview.role,
-        directFeeText: formatYuan(overview.feeCents),
+        directFeeText: formatYuan(subFeeCents),
         directHasDemand: !!overview.demandId,
         directSellerVisible: !!overview.sellerVisible,
         directExact,
@@ -1384,6 +1538,7 @@ Page({
         directSellerPrimary,
         directBuyerLeads,
         directCards,
+        ...(roleSub ? { roleSubscription: roleSub } : {}),
       });
     } catch {
       // Optional direct-connect deck must never interrupt primary chat.
@@ -1560,51 +1715,42 @@ Page({
   },
   openDirectPaySheet(e: WechatMiniprogram.CustomEvent) {
     const id = e.currentTarget.dataset.id as string;
-    const target = (this.data.directCards as { id: string }[]).find((c) => c.id === id);
+    const target = (
+      this.data.directCards as (DirectConnectCard & { listingLine: string; demandLine: string })[]
+    ).find((c) => c.id === id);
     if (!target) return;
-    this.setData({ payDirect: target, directPayConsent: false, directPayError: "" });
-  },
-  closeDirectPaySheet() {
-    if (this.data.busy) return;
-    this.setData({ payDirect: null, directPayConsent: false, directPayError: "" });
-  },
-  toggleDirectPayConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
-    this.setData({ directPayConsent: e.detail.value.includes("yes"), directPayError: "" });
-  },
-  async confirmDirectPay() {
-    const target = this.data.payDirect;
-    if (!target || !this.data.directPayConsent || this.data.busy) return;
-    this.setData({ busy: true, directPayError: "" });
-    try {
-      const result = await payForDirectConnect(call, this.data.id, target.id, target.feeCents);
-      if (!this._alive) return;
-      this.setData({ payDirect: null, directPayConsent: false, directPayError: "" });
-      await this.loadDirectConnect();
-      if (result.opened) {
-        feedback("双方已付款，买卖直聊已开通", "success");
-        wx.navigateTo({
-          url: `/pages/group/index?mode=direct&assistantId=${this.data.id}&connectId=${target.id}`,
-        });
-      } else if (result.paid) {
-        feedback("支付成功，等待对方同意并付款后开通直聊", "success");
-      } else {
-        feedback("支付结果待核对，请稍后刷新查看", "info");
-      }
-    } catch (err) {
-      if (this._alive)
-        this.setData({
-          directPayError: err instanceof Error ? err.message : "微信支付未完成，请重试。",
-        });
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
+    const sub = this.data.roleSubscription;
+    const role = target.myRole;
+    const feeCents = sub?.feeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
+    this.setData({
+      billingSheet: {
+        kind: "direct_connect",
+        targetId: target.id,
+        title: sub?.active ? "使用有效订阅开通直聊" : "选择方案并开通买卖直聊",
+        listingTitle: target.listing.title,
+        listingLine: target.listingLine,
+        demandLine: target.demandLine,
+        brokerLine: "",
+        role,
+        roleLabel: roleTitle(role),
+        subActive: !!sub?.active,
+        subExpiresText: sub?.expiresText || "",
+        subDaysLeft: sub?.daysLeft || 0,
+        feeCents,
+        feeText: formatYuan(feeCents),
+      },
+      billingPlan: "subscription",
+      billingConsent: false,
+      billingError: "",
+    });
   },
   async declineDirectConnect(e: WechatMiniprogram.CustomEvent) {
     if (this.data.busy) return;
     const id = e.currentTarget.dataset.id as string;
     const modal = await wx.showModal({
       title: "婉拒本次直连",
-      content: "婉拒后对方将收到明确提醒；如对方已付款，系统会自动将其订单转入退费核查。",
+      content:
+        "婉拒后对方将收到明确提醒；对方若使用月度订阅则仍可用于其他对接，若选成交后 1‰ 则未产生费用。",
       confirmText: "确认婉拒",
     });
     if (!modal.confirm) return;

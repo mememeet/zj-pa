@@ -85,7 +85,26 @@ test("directStatusLabel covers pending, peer-paid, seller-declined, refund_revie
     mod.directStatusLabel(
       makeCard({ myRole: "seller", myDecision: "pending", peerDecision: "requested" }),
     ),
-    /买家发起了直连.*9\.90/,
+    /买家发起了直连.*¥99\/月订阅.*1‰/,
+  );
+  assert.match(
+    mod.directStatusLabel(makeCard({ myBillingMode: "subscription", myDecision: "agreed" })),
+    /已用月度订阅确认.*等待卖家同意/,
+  );
+  assert.match(
+    mod.directStatusLabel(makeCard({ myBillingMode: "commission_1pm", myDecision: "agreed" })),
+    /成交后付 1‰.*成交前 ¥0/,
+  );
+  assert.match(
+    mod.directStatusLabel(
+      makeCard({
+        status: "declined",
+        sellerDecision: "declined",
+        myBillingMode: "subscription",
+        myDecision: "agreed",
+      }),
+    ),
+    /月度订阅仍有效.*订阅费不退/,
   );
   assert.match(
     mod.directStatusLabel(makeCard({ myPayment: "paid", myDecision: "agreed" })),
