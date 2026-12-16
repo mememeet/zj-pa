@@ -84,7 +84,7 @@
     <view class="match-sub">需求 · {{item.demandLine}}</view>
     <view wx:if="{{item.reasonsText}}" class="match-reasons">{{item.reasonsText}}</view>
     <view wx:if="{{item.brokerNote}}" class="sm-muted match-note">经纪人说明：{{item.brokerNote}}</view>
-    <view class="match-status {{item.canOpenGroup ? 'is-open' : ''}}">{{item.statusLabel}}</view>
+    <view class="match-status {{item.canOpenGroup ? 'is-open' : item.isEnded ? 'is-ended' : ''}}">{{item.statusLabel}}</view>
     <view class="match-actions">
       <button wx:if="{{item.canViewMedia && item.listing.photoCount}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-kind="photo" bindtap="openMatchMedia" disabled="{{busy}}">照片({{item.listing.photoCount}})</button>
       <button wx:if="{{item.canViewMedia && item.listing.videoCount}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-kind="video" bindtap="openMatchMedia" disabled="{{busy}}">视频({{item.listing.videoCount}})</button>

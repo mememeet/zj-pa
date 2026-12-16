@@ -566,10 +566,12 @@ BEGIN
      OR person.role NOT IN ('buyer','seller') THEN
    RAISE EXCEPTION '未找到对应的撮合邀请。';
   END IF;
-  IF m.status<>'invited' THEN RAISE EXCEPTION '当前状态无法婉拒。'; END IF;
+  IF m.status NOT IN ('invited','declined') THEN RAISE EXCEPTION '当前状态无法婉拒。'; END IF;
   IF person.role='buyer' THEN
+   IF m.buyer_decision='agreed' THEN RAISE EXCEPTION '你已同意并付款，无需婉拒。'; END IF;
    UPDATE broker_match SET buyer_decision='declined',status='declined',updated_at=now() WHERE id=m.id RETURNING * INTO m;
   ELSE
+   IF m.seller_decision='agreed' THEN RAISE EXCEPTION '你已同意并付款，无需婉拒。'; END IF;
    UPDATE broker_match SET seller_decision='declined',status='declined',updated_at=now() WHERE id=m.id RETURNING * INTO m;
   END IF;
   -- If the other party already paid, queue them for refund review.
@@ -669,7 +671,6 @@ BEGIN
    SELECT * INTO mt FROM group_meetup WHERE id=(arg->>'meetupId')::uuid AND match_id=m.id FOR UPDATE;
    IF NOT FOUND THEN RAISE EXCEPTION '见面确认单不存在。'; END IF;
    IF arg ? 'revision' AND (arg->>'revision')::int<>mt.revision THEN RAISE EXCEPTION '见面单已更新，请重新查看。'; END IF;
-   IF mt.status IN ('declined','canceled') THEN RAISE EXCEPTION '该见面单已结束。'; END IF;
    need_broker=mt.combination IN ('all_three','broker_buyer','broker_seller');
    need_buyer=mt.combination IN ('all_three','broker_buyer','buyer_seller');
    need_seller=mt.combination IN ('all_three','broker_seller','buyer_seller');
@@ -680,6 +681,21 @@ BEGIN
    END IF;
    dec=arg->>'decision';
    IF dec NOT IN ('confirm','counter','decline','cancel') THEN RAISE EXCEPTION '请选择有效的回复操作。'; END IF;
+   IF mt.status='canceled' THEN RAISE EXCEPTION '该见面单已取消。'; END IF;
+   IF mt.status='declined' THEN
+    -- Allow the other principal to also record a decline so "both declined" is represented cleanly.
+    IF dec<>'decline' OR mt.ended_by=person.role OR mt.ended_by='both' THEN
+     RAISE EXCEPTION '该见面单已婉拒结束。';
+    END IF;
+    mt.ended_by='both';
+    UPDATE group_meetup SET ended_by=mt.ended_by,revision=mt.revision+1,updated_at=now() WHERE id=mt.id;
+    EXECUTE format('INSERT INTO %I.journey_message(case_id,actor_id,kind,body) VALUES($1,$2,$3,$4)',ns)
+     USING m.case_id,person.actor,'meetup_notice',format('也婉拒了见面「%s」，双方均不同意',mt.title);
+    UPDATE broker_match SET updated_at=now() WHERE id=m.id;
+    PERFORM signal(m.buyer_owner);
+    PERFORM signal(m.seller_owner);
+    PERFORM signal(m.broker_owner);
+   ELSE
    -- Brokers cannot confirm on behalf of buyer or seller; broker only toggles broker_confirmed.
    IF dec='confirm' THEN
     IF mt.scheduled_at<=clock_timestamp() THEN RAISE EXCEPTION '约定时间已过，请改期或重新发起。'; END IF;
@@ -722,6 +738,7 @@ BEGIN
    PERFORM signal(m.buyer_owner);
    PERFORM signal(m.seller_owner);
    PERFORM signal(m.broker_owner);
+   END IF;
   END IF;
 
   EXECUTE format($sql$

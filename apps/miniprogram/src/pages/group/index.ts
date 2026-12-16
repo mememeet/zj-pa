@@ -71,6 +71,7 @@ Page({
       alreadyConfirmed: boolean;
       canConfirm: boolean;
       isConfirmed: boolean;
+      isEnded: boolean;
     })[],
     infoOpen: false,
     meetupSheetOpen: false,
@@ -136,21 +137,25 @@ Page({
       mine: m.senderRole === myRole && m.kind !== "meetup_notice",
       timeText: m.createdAt ? beijingTime(m.createdAt).slice(5, 16) : "",
     }));
-    const meetups = (state.meetups || []).map((item) => {
-      const canReply = canReplyMeetup(item, myRole);
-      const confirmedByMe = alreadyConfirmedMeetup(item, myRole);
-      return {
-        ...item,
-        combinationText: combinationLabel(item.combination),
-        statusText: meetupStatusLabel(item.status),
-        timeText: beijingTime(item.scheduledAt),
-        participantsText: meetupParticipantSummary(item),
-        canReply,
-        alreadyConfirmed: confirmedByMe,
-        canConfirm: canReply && !confirmedByMe && item.status !== "confirmed",
-        isConfirmed: item.status === "confirmed",
-      };
-    });
+    const meetups = (state.meetups || [])
+      .slice()
+      .reverse()
+      .map((item) => {
+        const canReply = canReplyMeetup(item, myRole);
+        const confirmedByMe = alreadyConfirmedMeetup(item, myRole);
+        return {
+          ...item,
+          combinationText: combinationLabel(item.combination),
+          statusText: meetupStatusLabel(item.status, item.endedBy),
+          timeText: beijingTime(item.scheduledAt),
+          participantsText: meetupParticipantSummary(item),
+          canReply,
+          alreadyConfirmed: confirmedByMe,
+          canConfirm: canReply && !confirmedByMe && item.status !== "confirmed",
+          isConfirmed: item.status === "confirmed",
+          isEnded: item.status === "declined" || item.status === "canceled",
+        };
+      });
     this.setData(
       {
         loading: false,

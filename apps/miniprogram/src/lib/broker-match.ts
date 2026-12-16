@@ -187,16 +187,61 @@ export function combinationOptionsForRole(role: MatchRole) {
   return COMBINATION_OPTIONS.filter((item) => item.roles.includes(role));
 }
 
-export function meetupStatusLabel(status: MeetupItem["status"]): string {
+export function meetupStatusLabel(status: MeetupItem["status"], endedBy?: string | null): string {
+  const actor =
+    endedBy === "both"
+      ? "买卖双方均"
+      : endedBy === "buyer"
+        ? "买家"
+        : endedBy === "seller"
+          ? "卖家"
+          : endedBy === "broker"
+            ? "经纪人"
+            : "";
+  if (status === "declined") return actor ? `${actor}已婉拒` : "已婉拒";
+  if (status === "canceled") return actor ? `${actor}已取消` : "已取消";
   return (
     {
       proposed: "待确认",
       countered: "已改期 · 待确认",
       confirmed: "已确认",
-      declined: "已婉拒",
-      canceled: "已取消",
     }[status] || status
   );
+}
+
+export function matchStatusLabel(m: MatchCard): string {
+  const fee = formatYuan(m.feeCents);
+  if (m.status === "open") {
+    return m.meetupsCount ? `三方群已开通 · ${m.meetupsCount} 个见面确认` : "三方群已开通";
+  }
+  if (m.status === "declined") {
+    const bothDeclined = m.buyerDecision === "declined" && m.sellerDecision === "declined";
+    if (bothDeclined) return "买卖双方均已婉拒，本次撮合已结束";
+    const buyerRefund = m.buyerPayment === "refund_review" || m.buyerPayment === "refunded";
+    const sellerRefund = m.sellerPayment === "refund_review" || m.sellerPayment === "refunded";
+    const decliner = m.buyerDecision === "declined" ? "买家" : "卖家";
+    if (m.myRole === "broker") {
+      if (buyerRefund) return `${decliner}已婉拒 · 买家已付 ¥${fee} 进入退费核查`;
+      if (sellerRefund) return `${decliner}已婉拒 · 卖家已付 ¥${fee} 进入退费核查`;
+      return `${decliner}已婉拒，本次撮合已结束`;
+    }
+    const iDeclined = m.myDecision === "declined";
+    if (iDeclined) {
+      if (buyerRefund || sellerRefund) return "你已婉拒本次撮合 · 对方已付费用将退回";
+      return "你已婉拒本次撮合，未产生费用";
+    }
+    if (m.myPayment === "refund_review" || m.myPayment === "refunded") {
+      return `${decliner}已婉拒 · 你已付的 ¥${fee} 已进入退费核查`;
+    }
+    return `${decliner}已婉拒，本次撮合已结束`;
+  }
+  if (m.myRole === "broker") {
+    return `等待双方确认付款（买家${m.buyerPayment === "paid" ? "已付" : "待付"} · 卖家${m.sellerPayment === "paid" ? "已付" : "待付"}）`;
+  }
+  if (m.myPayment === "paid") {
+    return `已支付 ¥${fee} · 等待对方同意并付款`;
+  }
+  return `点击同意需先微信支付 ¥${fee}`;
 }
 
 export function canReplyMeetup(item: MeetupItem, role: MatchRole): boolean {
@@ -215,15 +260,25 @@ export function alreadyConfirmedMeetup(item: MeetupItem, role: MatchRole): boole
 }
 
 export function meetupParticipantSummary(item: MeetupItem): string {
+  const state = (role: MatchRole, confirmed: boolean) => {
+    if (
+      item.status === "declined" &&
+      (item.endedBy === role || (item.endedBy === "both" && !confirmed))
+    ) {
+      return "已婉拒";
+    }
+    if (item.status === "canceled" && item.endedBy === role) return "已取消";
+    return confirmed ? "已确认" : "待确认";
+  };
   const parts: string[] = [];
   if (["all_three", "broker_buyer", "broker_seller"].includes(item.combination)) {
-    parts.push(`经纪人${item.brokerConfirmed ? "已确认" : "待确认"}`);
+    parts.push(`经纪人${state("broker", item.brokerConfirmed)}`);
   }
   if (["all_three", "broker_buyer", "buyer_seller"].includes(item.combination)) {
-    parts.push(`买家${item.buyerConfirmed ? "已确认" : "待确认"}`);
+    parts.push(`买家${state("buyer", item.buyerConfirmed)}`);
   }
   if (["all_three", "broker_seller", "buyer_seller"].includes(item.combination)) {
-    parts.push(`卖家${item.sellerConfirmed ? "已确认" : "待确认"}`);
+    parts.push(`卖家${state("seller", item.sellerConfirmed)}`);
   }
   return parts.join(" · ");
 }

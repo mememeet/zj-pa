@@ -45,10 +45,10 @@
             <sm-icon name="plus" size="14"/>新增见面
           </button>
         </view>
-        <view wx:for="{{meetups}}" wx:key="id" class="meetup-card">
+        <view wx:for="{{meetups}}" wx:key="id" class="meetup-card {{item.isEnded ? 'is-ended' : ''}}">
           <view class="meetup-top">
             <text class="meetup-tag">{{item.combinationText}}</text>
-            <text class="meetup-status {{item.isConfirmed ? 'is-confirmed' : ''}}">{{item.statusText}}</text>
+            <text class="meetup-status {{item.isConfirmed ? 'is-confirmed' : item.isEnded ? 'is-ended' : ''}}">{{item.statusText}}</text>
           </view>
           <view class="meetup-title">{{item.title}}</view>
           <view class="meetup-meta sm-numeric">
@@ -69,6 +69,7 @@
               <sm-icon name="calendar-days" size="14"/>加入日历
             </button>
             <button wx:if="{{item.canReply}}" class="sm-button sm-text-button sm-small sm-danger" data-id="{{item.id}}" data-decision="{{item.alreadyConfirmed ? 'cancel' : 'decline'}}" bindtap="replyMeetup" disabled="{{busy}}">{{item.alreadyConfirmed ? '取消' : '婉拒'}}</button>
+            <button wx:if="{{item.isEnded}}" class="sm-button sm-outline sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">重新发起见面</button>
           </view>
         </view>
       </view>

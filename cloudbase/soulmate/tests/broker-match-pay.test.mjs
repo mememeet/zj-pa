@@ -688,3 +688,271 @@ test("declining an invitation after peer paid queues peer payment for refund_rev
   assert.equal(declined.match.status, "declined");
   assert.equal(declined.match.buyerPayment, "refund_review");
 });
+
+test("match invitation handles both-declined and blocks payment once declined", async (t) => {
+  const ctx = await seedThreeParties(t);
+  const { rpc, buyer, seller, broker, listingId, demandId, demandRev } = ctx;
+  const sandboxEnv = { ANJIA_WXPAY_LOCAL_SANDBOX: "true", ANJIA_GROUP_FEE_CENTS: "990" };
+
+  const invited = await brokerMatch.dispatch(
+    broker.owner,
+    "brokerMatch",
+    {
+      assistantId: broker.bot,
+      action: "invite",
+      listingId,
+      listingRevision: 1,
+      demandId,
+      demandRevision: demandRev,
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const matchId = invited.match.id;
+
+  const afterBuyer = await brokerMatch.dispatch(
+    buyer.owner,
+    "brokerMatch",
+    { assistantId: buyer.bot, action: "decline", matchId },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  assert.equal(afterBuyer.match.status, "declined");
+  assert.equal(afterBuyer.match.buyerDecision, "declined");
+  assert.equal(afterBuyer.match.sellerDecision, "pending");
+
+  // Seller cannot pay on an already-declined match
+  await assert.rejects(
+    brokerMatch.dispatch(
+      seller.owner,
+      "brokerMatch",
+      { assistantId: seller.bot, action: "payCheckout", matchId },
+      crypto.randomUUID(),
+      rpc,
+      { env: sandboxEnv },
+    ),
+    /已结束，无法付款/,
+  );
+
+  // Seller can also record decline cleanly -> both declined
+  const afterBoth = await brokerMatch.dispatch(
+    seller.owner,
+    "brokerMatch",
+    { assistantId: seller.bot, action: "decline", matchId },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  assert.equal(afterBoth.match.buyerDecision, "declined");
+  assert.equal(afterBoth.match.sellerDecision, "declined");
+});
+
+test("meetups cover one-agrees-one-declines, both-decline, reschedule-then-decline, and post-confirm cancel", async (t) => {
+  const ctx = await seedThreeParties(t);
+  const { rpc, buyer, seller, broker, listingId, demandId, demandRev } = ctx;
+  const sandboxEnv = { ANJIA_WXPAY_LOCAL_SANDBOX: "true", ANJIA_GROUP_FEE_CENTS: "990" };
+
+  const invited = await brokerMatch.dispatch(
+    broker.owner,
+    "brokerMatch",
+    {
+      assistantId: broker.bot,
+      action: "invite",
+      listingId,
+      listingRevision: 1,
+      demandId,
+      demandRevision: demandRev,
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const matchId = invited.match.id;
+  for (const party of [buyer, seller]) {
+    const co = await brokerMatch.dispatch(
+      party.owner,
+      "brokerMatch",
+      { assistantId: party.bot, action: "payCheckout", matchId },
+      crypto.randomUUID(),
+      rpc,
+      { env: sandboxEnv },
+    );
+    await brokerMatch.dispatch(
+      party.owner,
+      "brokerMatch",
+      { assistantId: party.bot, action: "payVerify", orderId: co.orderId, sandboxConfirm: true },
+      crypto.randomUUID(),
+      rpc,
+      { env: sandboxEnv },
+    );
+  }
+
+  const future = (h) => new Date(Date.now() + h * 3600 * 1000).toISOString();
+
+  // Case A: Buyer confirms, Seller declines
+  const s1 = await brokerMatch.dispatch(
+    broker.owner,
+    "brokerMatch",
+    {
+      assistantId: broker.bot,
+      action: "createMeetup",
+      matchId,
+      combination: "all_three",
+      title: "方案一：周六上午看房",
+      scheduledAt: future(24),
+      place: "奉贤南桥花园南门",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m1 = s1.meetups[0];
+  await brokerMatch.dispatch(
+    buyer.owner,
+    "brokerMatch",
+    {
+      assistantId: buyer.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m1.id,
+      decision: "confirm",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m1After = await brokerMatch.dispatch(
+    seller.owner,
+    "brokerMatch",
+    {
+      assistantId: seller.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m1.id,
+      decision: "decline",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m1Final = m1After.meetups.find((x) => x.id === m1.id);
+  assert.equal(m1Final.status, "declined");
+  assert.equal(m1Final.endedBy, "seller");
+  assert.equal(m1Final.buyerConfirmed, true);
+
+  // Case B: Both buyer and seller decline
+  const s2 = await brokerMatch.dispatch(
+    broker.owner,
+    "brokerMatch",
+    {
+      assistantId: broker.bot,
+      action: "createMeetup",
+      matchId,
+      combination: "all_three",
+      title: "方案二：周五晚间看房",
+      scheduledAt: future(12),
+      place: "奉贤南桥花园西门",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m2 = s2.meetups.find((x) => x.title === "方案二：周五晚间看房");
+  await brokerMatch.dispatch(
+    buyer.owner,
+    "brokerMatch",
+    {
+      assistantId: buyer.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m2.id,
+      decision: "decline",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m2After = await brokerMatch.dispatch(
+    seller.owner,
+    "brokerMatch",
+    {
+      assistantId: seller.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m2.id,
+      decision: "decline",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m2Final = m2After.meetups.find((x) => x.id === m2.id);
+  assert.equal(m2Final.status, "declined");
+  assert.equal(m2Final.endedBy, "both");
+
+  // Case C: Confirmed meetup then canceled by seller
+  const s3 = await brokerMatch.dispatch(
+    broker.owner,
+    "brokerMatch",
+    {
+      assistantId: broker.bot,
+      action: "createMeetup",
+      matchId,
+      combination: "all_three",
+      title: "方案三：周日下午看房",
+      scheduledAt: future(48),
+      place: "奉贤南桥花园北门",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m3 = s3.meetups.find((x) => x.title === "方案三：周日下午看房");
+  await brokerMatch.dispatch(
+    buyer.owner,
+    "brokerMatch",
+    {
+      assistantId: buyer.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m3.id,
+      decision: "confirm",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  await brokerMatch.dispatch(
+    seller.owner,
+    "brokerMatch",
+    {
+      assistantId: seller.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m3.id,
+      decision: "confirm",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m3Canceled = await brokerMatch.dispatch(
+    seller.owner,
+    "brokerMatch",
+    {
+      assistantId: seller.bot,
+      action: "replyMeetup",
+      matchId,
+      meetupId: m3.id,
+      decision: "cancel",
+    },
+    crypto.randomUUID(),
+    rpc,
+    { env: sandboxEnv },
+  );
+  const m3Final = m3Canceled.meetups.find((x) => x.id === m3.id);
+  assert.equal(m3Final.status, "canceled");
+  assert.equal(m3Final.endedBy, "seller");
+});

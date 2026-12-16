@@ -156,3 +156,88 @@ test("openPublicListingMedia opens signed photos and videos cleanly", async () =
   assert.equal(calls[1][0], "previewMedia");
   assert.equal(calls[1][1].sources[0].type, "video");
 });
+
+test("matchStatusLabel and meetupStatusLabel distinguish one-sided decline, refund_review, both-declined and cancel", async () => {
+  const mod = await loadModule("lib/broker-match.ts");
+
+  const baseMatch = {
+    id: "m-1",
+    status: "declined",
+    city: "上海",
+    score: 95,
+    reasons: [],
+    agentNote: "",
+    brokerNote: "",
+    feeCents: 990,
+    broker: { name: "陈岚" },
+    listing: {
+      id: "l-1",
+      revision: 1,
+      title: "奉贤南桥花园",
+      city: "上海",
+      area: "奉贤",
+      rooms: "三房",
+      price: 480,
+    },
+    demand: { id: "d-1", revision: 1, summary: {} },
+    buyerDecision: "agreed",
+    sellerDecision: "declined",
+    buyerPayment: "refund_review",
+    sellerPayment: "unpaid",
+    myRole: "buyer",
+    myPayment: "refund_review",
+    myDecision: "agreed",
+    meetupsCount: 0,
+  };
+  assert.match(mod.matchStatusLabel(baseMatch), /卖家已婉拒.*9\.90.*退费核查/);
+  assert.match(
+    mod.matchStatusLabel({
+      ...baseMatch,
+      myRole: "seller",
+      myPayment: "unpaid",
+      myDecision: "declined",
+    }),
+    /你已婉拒.*对方已付费用将退回/,
+  );
+  assert.match(
+    mod.matchStatusLabel({ ...baseMatch, myRole: "broker", myPayment: "not_required" }),
+    /卖家已婉拒.*买家已付.*9\.90/,
+  );
+  assert.equal(
+    mod.matchStatusLabel({
+      ...baseMatch,
+      buyerDecision: "declined",
+      sellerDecision: "declined",
+      buyerPayment: "unpaid",
+      myPayment: "unpaid",
+      myDecision: "declined",
+    }),
+    "买卖双方均已婉拒，本次撮合已结束",
+  );
+
+  assert.equal(mod.meetupStatusLabel("declined", "seller"), "卖家已婉拒");
+  assert.equal(mod.meetupStatusLabel("declined", "both"), "买卖双方均已婉拒");
+  assert.equal(mod.meetupStatusLabel("canceled", "seller"), "卖家已取消");
+  assert.equal(
+    mod.meetupParticipantSummary({
+      combination: "all_three",
+      status: "declined",
+      endedBy: "seller",
+      brokerConfirmed: true,
+      buyerConfirmed: true,
+      sellerConfirmed: false,
+    }),
+    "经纪人已确认 · 买家已确认 · 卖家已婉拒",
+  );
+  assert.equal(
+    mod.meetupParticipantSummary({
+      combination: "all_three",
+      status: "declined",
+      endedBy: "both",
+      brokerConfirmed: true,
+      buyerConfirmed: false,
+      sellerConfirmed: false,
+    }),
+    "经纪人已确认 · 买家已婉拒 · 卖家已婉拒",
+  );
+});

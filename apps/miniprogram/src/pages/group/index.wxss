@@ -6,10 +6,12 @@
 .meetup-section{margin-bottom:20px;}
 .meetup-section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;}
 .meetup-card{border:1px solid var(--sm-line);border-radius:20px;padding:16px 18px;margin-bottom:12px;background:var(--sm-paper);}
+.meetup-card.is-ended{background:var(--sm-secondary);}
 .meetup-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;}
 .meetup-tag{font-size:11px;font-weight:550;color:var(--sm-deep);background:var(--sm-mist);padding:3px 9px;border-radius:99px;}
 .meetup-status{font-size:11px;color:var(--sm-muted);}
 .meetup-status.is-confirmed{color:var(--sm-success);font-weight:600;}
+.meetup-status.is-ended{color:var(--sm-danger);font-weight:600;}
 .meetup-title{font-size:15px;font-weight:600;line-height:1.45;margin-bottom:8px;}
 .meetup-meta{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--sm-ink);margin-bottom:4px;}
 .meetup-parties{margin-top:6px;}

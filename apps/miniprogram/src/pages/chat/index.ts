@@ -17,6 +17,7 @@ import {
   demandText,
   formatYuan,
   listingText,
+  matchStatusLabel,
   openPublicListingMedia,
   payForMatch,
 } from "../../lib/broker-match";
@@ -124,6 +125,7 @@ Page({
       waitingPeer: boolean;
       canOpenGroup: boolean;
       canViewMedia: boolean;
+      isEnded: boolean;
     })[],
     selectedSuggestion: null as
       | (MatchSuggestion & {
@@ -1056,26 +1058,16 @@ Page({
       }));
       const matchCards = (overview.matches || [])
         .filter((m) => m.status !== "closed")
+        .slice()
+        .reverse()
         .map((m) => {
           const isParty = m.myRole === "buyer" || m.myRole === "seller";
           const paid = m.myPayment === "paid";
           const canAgree = isParty && m.status === "invited" && !paid;
           const waitingPeer = isParty && m.status === "invited" && paid;
           const canOpenGroup = m.status === "open";
-          const statusLabel =
-            m.status === "open"
-              ? m.meetupsCount
-                ? `三方群已开通 · ${m.meetupsCount} 个见面确认`
-                : "三方群已开通"
-              : m.status === "declined"
-                ? m.myPayment === "refund_review"
-                  ? "对方已婉拒 · 已付费用待退回"
-                  : "已婉拒"
-                : m.myRole === "broker"
-                  ? `等待双方确认付款（买家${m.buyerPayment === "paid" ? "已付" : "待付"} · 卖家${m.sellerPayment === "paid" ? "已付" : "待付"}）`
-                  : waitingPeer
-                    ? `已支付 ¥${formatYuan(m.feeCents)} · 等待对方同意并付款`
-                    : `点击同意需先微信支付 ¥${formatYuan(m.feeCents)}`;
+          const isEnded = m.status === "declined" || m.status === "closed";
+          const statusLabel = matchStatusLabel(m);
           return {
             ...m,
             listingLine: listingText(m.listing),
@@ -1086,6 +1078,7 @@ Page({
             canAgree,
             waitingPeer,
             canOpenGroup,
+            isEnded,
             canViewMedia: m.myRole !== "seller" && !!(m.listing.photoCount || m.listing.videoCount),
           };
         });
