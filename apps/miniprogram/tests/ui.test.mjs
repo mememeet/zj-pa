@@ -361,8 +361,9 @@ test("seller review is prefilled but keeps net proceeds, private plans and crede
   await view.load("seller");
   assert.equal(calls.length, 0);
   const actions = [...view.actions.values()];
-  assert.equal(actions.length, 1);
-  const form = actions[0];
+  assert.ok(actions.some((a) => a.label === "完善房屋细节"));
+  const form = actions.find((a) => a.label === "准备挂牌");
+  assert.ok(form);
   assert.equal(form.label, "准备挂牌");
   assert.ok(form.consent);
   const values = Object.fromEntries(form.fields.map((f) => [f.key, f.value]));
@@ -409,12 +410,8 @@ test("broker details prefill service fields and never request opportunities befo
   );
   await view.load("broker");
   const [action] = view.actions.values();
-  assert.ok(action.consent);
+  assert.equal(action.formId, "broker-onboarding");
   assert.equal(action.submitLabel, "提交审核");
-  assert.equal(action.fields.find((f) => f.key === "organization").value, draft.organization);
-  assert.equal(action.fields.find((f) => f.key === "area").value, draft.area);
-  for (const key of ["idFront", "idBack", "qualification", "license"])
-    assert.equal(action.fields.find((f) => f.key === key).sensitive, true);
   t.business.broker = { ...draft, status: "pending" };
   await view.load("broker");
   assert.equal(view.actions.size, 0);
@@ -886,21 +883,10 @@ test("inline intake is opt-in and service seeds never imply credential or consen
   await sheet.open("broker");
   assert.equal(sheet.data.error, "");
   assert.equal(sheet._view.title, "经纪服务");
-  assert.deepEqual(
-    { ...sheet.data.values },
-    {
-      kind: "personal",
-      name: "示例",
-      city: "上海",
-      area: "",
-      organization: "示例机构",
-      idFront: "",
-      idBack: "",
-      qualification: "",
-      license: "",
-    },
-  );
-  assert.equal(sheet.data.consent, false);
+  assert.equal(sheet.data.onboardingOpen, true);
+  assert.equal(sheet.data.onboardingDraft.name, "示例");
+  assert.equal(sheet.data.onboardingDraft.city, "上海");
+  assert.equal(sheet.data.onboardingDraft.organization, "示例机构");
   assert.equal(writes.length, 0);
 });
 

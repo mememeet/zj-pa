@@ -23,6 +23,7 @@ export function intakeCard(thread: Thread, confirmed: string) {
     pending: "服务资料审核中",
     returned: "服务资料待补正",
     approved: "服务资料已通过",
+    rejected: "入驻申请未通过",
     suspended: "经纪服务已暂停",
   };
   const missing = [
@@ -30,7 +31,7 @@ export function intakeCard(thread: Thread, confirmed: string) {
     !service.name && "姓名",
     !thread.business.brokerDraft?.area && "服务区域",
   ].filter(Boolean);
-  const guidance = missing.length ? `${missing.join("、")}待补充` : "证件照片和服务约定待确认";
+  const guidance = missing.length ? `${missing.join("、")}待补充` : "身份与行业资格证待核验";
   return {
     kind: "broker",
     icon: "briefcase-business",

@@ -28,6 +28,7 @@ export interface Connection {
 }
 export interface Bootstrap {
   review?: { seat: Role | "ops"; isolated: boolean };
+  ops?: { allowed: boolean; mode: "production" | "isolated" };
   localRunner?: boolean;
   localCodex?: { ready: boolean; model: string };
   bridgeTicket?: string;

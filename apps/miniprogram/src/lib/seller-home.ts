@@ -1,8 +1,34 @@
 import type { Listing, SellerHome, Thread } from "@rakazo/contracts/soulmate-client";
 import { homeSummary, privateHomes, submitHome } from "@rakazo/contracts/soulmate-client";
+import type { SellerDetailKey } from "@rakazo/contracts/soulmate-property";
+import {
+  canonicalFromSellerHome,
+  computePropertyCompleteness,
+  extractSellerStructuredPatch,
+  formatPropertySections,
+} from "@rakazo/contracts/soulmate-property";
 import { fields, status } from "./detail-values";
-import type { Action, Details, Row } from "./details";
+import type { Action, Details, Field, Row } from "./details";
 import { loadMandates } from "./mandates";
+
+const SELLER_DETAIL_FORM_FIELDS: Array<{ key: SellerDetailKey; label: string }> = [
+  { key: "orientation", label: "朝向与通透（如南北通透、三开间朝南）" },
+  { key: "floor", label: "楼层与总高（如中楼层、共16层）" },
+  { key: "elevator", label: "电梯与梯户比（如两梯两户）" },
+  { key: "kitchen", label: "厨房（如U型明厨、通天然气）" },
+  { key: "bathroom", label: "卫生间（如明卫、干湿分离）" },
+  { key: "balcony", label: "阳台（如双阳台、已封窗、有上下水）" },
+  { key: "decoration", label: "装修状况（如2022年精装）" },
+  { key: "sunlight", label: "采光与窗外遮挡" },
+  { key: "noise", label: "早晚噪声情况" },
+  { key: "leakage", label: "渗漏与维修史（如无漏水记录）" },
+  { key: "communityEnv", label: "小区环境与人车分流" },
+  { key: "parking", label: "车位与充电桩（已装/预留）" },
+  { key: "propertyFee", label: "物业公司与物业费" },
+  { key: "ownership", label: "产权性质与满二/满五唯一" },
+  { key: "hukouSchool", label: "户口与学区名额情况" },
+  { key: "showingTime", label: "可预约看房时段" },
+];
 
 function prices({ body: b }: SellerHome) {
   const asking = b.askingWan ?? (b.intake ? undefined : b.price);
@@ -111,6 +137,55 @@ export function renderPrivateHomes(view: Details, t: Thread) {
       b.viewingTime && `可看时间 ${b.viewingTime}`,
     ].filter(Boolean);
     if (features.length) view.text(features.join(" · "));
+    const canonical = canonicalFromSellerHome(home);
+    const sections = formatPropertySections(canonical, "private");
+    for (const section of sections) {
+      view.heading(section.title);
+      for (const item of section.rows) view.row("fact", item.label, item.value);
+    }
+    const comp = computePropertyCompleteness(canonical);
+    if (comp.missingR1Fields.length || comp.missingR2Fields.length) {
+      const enrichFields: Field[] = SELLER_DETAIL_FORM_FIELDS.map((f) => ({
+        key: f.key,
+        label: f.label,
+        required: false,
+        value: "",
+      }));
+      const enrichKey = view.button(
+        "完善房屋细节",
+        async (values) => {
+          const quotes: Partial<Record<SellerDetailKey, string>> = {};
+          for (const f of SELLER_DETAIL_FORM_FIELDS) {
+            const v = values[f.key]?.trim();
+            if (v) quotes[f.key] = v;
+          }
+          if (!Object.keys(quotes).length) return;
+          const merged = extractSellerStructuredPatch(
+            quotes,
+            b.profile as Record<string, unknown> | undefined,
+            b.fieldMeta,
+          );
+          if (!merged.changedPaths.length) return;
+          await view.business(
+            "journey",
+            "draftSave",
+            {
+              draft: home.id,
+              revision: home.revision,
+              data: { profile: merged.profile, fieldMeta: merged.fieldMeta },
+            },
+            "完善房屋细节",
+          );
+        },
+        enrichFields,
+        undefined,
+        undefined,
+        "outline",
+      );
+      const enrichAction = view.actions.get(enrichKey)!;
+      enrichAction.formId = `${home.id}-${home.revision}-details`;
+      enrichAction.submitLabel = "保存细节";
+    }
     for (const [label, ids] of [
       ["照片", b.photoAssetIds],
       ["视频", b.videoAssetIds],

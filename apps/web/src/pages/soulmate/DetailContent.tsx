@@ -1,12 +1,21 @@
 import { useLingui } from "@lingui/react/macro";
 import type { SellerHome } from "@rakazo/contracts/soulmate-client";
 import { homeSummary, intakeSummary, privateHomes } from "@rakazo/contracts/soulmate-client";
+import type { SellerDetailKey } from "@rakazo/contracts/soulmate-property";
+import {
+  buyerDemandFromFields,
+  canonicalFromListing,
+  canonicalFromSellerHome,
+  detectPropertyGaps,
+  extractSellerStructuredPatch,
+} from "@rakazo/contracts/soulmate-property";
 import { Button, Input } from "@rakazo/ui-web";
 import { Bell, Brain, ChevronRight, FileText, LogOut, Palette, Plug, Plus } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Connections, Mortgage } from "./DetailForms";
 import type { ActionForm, CatalogItem, Field, Panel } from "./DetailPages";
 import { Facts } from "./Facts";
+import { PropertyProfileSections, WEB_SELLER_DETAIL_FIELDS } from "./PropertyProfileSections";
 import type { Bootstrap, Demand, Listing, Role, Thread } from "./types";
 import type { CloudClient } from "./use-cloud-action";
 
@@ -540,7 +549,11 @@ export function DetailContent(props: Props) {
     const published = current.id?.startsWith("published:")
       ? listings.find((l) => l.id === current.id!.slice(10))
       : undefined;
-    if (published)
+    if (published) {
+      const canonical = canonicalFromListing(published);
+      const gaps = demand
+        ? detectPropertyGaps(buyerDemandFromFields(demand.fields), canonical)
+        : [];
       return (
         <>
           <h2>{published.title}</h2>
@@ -551,6 +564,7 @@ export function DetailContent(props: Props) {
             {published.price_wan} <small>{t`万元`}</small>
           </p>
           <p>{published.facts}</p>
+          <PropertyProfileSections record={canonical} visibility="public" gaps={gaps} />
           {demand ? (
             <Button
               size="lg"
@@ -591,6 +605,7 @@ export function DetailContent(props: Props) {
           )}
         </>
       );
+    }
     return detail ? (
       <>
         {detail.cover_url && <img className="sm-detail-cover" src={detail.cover_url} alt="" />}
@@ -693,6 +708,52 @@ export function DetailContent(props: Props) {
               {b.unclassifiedWan && <p>{t`期望价格 ${b.unclassifiedWan} 万`}</p>}
               {publicFields.price && <p>{t`挂牌价 ${publicFields.price} 万`}</p>}
               <Facts values={[b.features, b.facts, b.plan]} />
+              <PropertyProfileSections
+                record={canonicalFromSellerHome(home)}
+                visibility="private"
+              />
+              <Button
+                size="lg"
+                variant="outline"
+                onClick={() =>
+                  setForm({
+                    key: `details:${home.id}:${home.revision}`,
+                    title: t`完善房屋细节`,
+                    fields: WEB_SELLER_DETAIL_FIELDS.map((f) => ({
+                      key: f.key,
+                      label: f.label,
+                      required: false,
+                      value: "",
+                    })),
+                    submit: async (values, client) => {
+                      const quotes: Partial<Record<SellerDetailKey, string>> = {};
+                      for (const f of WEB_SELLER_DETAIL_FIELDS) {
+                        const v = values[f.key]?.trim();
+                        if (v) quotes[f.key] = v;
+                      }
+                      if (!Object.keys(quotes).length) return;
+                      const merged = extractSellerStructuredPatch(
+                        quotes,
+                        b.profile as Record<string, unknown> | undefined,
+                        b.fieldMeta,
+                      );
+                      if (!merged.changedPaths.length) return;
+                      await business(
+                        client,
+                        "journey",
+                        "draftSave",
+                        {
+                          draft: home.id,
+                          revision: home.revision,
+                          data: { profile: merged.profile, fieldMeta: merged.fieldMeta },
+                        },
+                        t`已完善房屋细节`,
+                      );
+                      setForm(null);
+                    },
+                  })
+                }
+              >{t`完善房屋细节`}</Button>
               <Button size="lg" onClick={() => listingForm(home)}>{t`准备挂牌`}</Button>
             </div>
           );

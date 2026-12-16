@@ -11,6 +11,7 @@
       "default": "./src/index.ts"
     },
     "./soulmate-client": "./src/soulmate/client.ts",
+    "./soulmate-property": "./src/soulmate/property-schema.ts",
     "./chart-limits": "./src/threads/chart-limits.ts",
     "./local-settings": "./src/clients/local-settings.js",
     "./agent-import": {

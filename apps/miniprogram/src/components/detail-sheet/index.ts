@@ -76,6 +76,9 @@ Component({
     principalPercent: 0,
     compareRows: [],
     openingAsset: "",
+    onboardingOpen: false,
+    onboardingBroker: null as unknown,
+    onboardingDraft: null as unknown,
   },
   observers: {
     "kind, recordId, assistantId": function (kind: string) {
@@ -118,6 +121,7 @@ Component({
         pendingKey: "",
         error: "",
         form: null,
+        onboardingOpen: false,
         expandedChecklist: "",
         sharing: false,
         fieldErrors: {},
@@ -190,8 +194,7 @@ Component({
           t.assistant.role === "broker" &&
           generation === this._generation
         ) {
-          const key = view.rows.find((row) => row.kind === "action")?.key;
-          if (key) this.showForm(view.actions.get(key)!);
+          this.openBrokerOnboarding();
         }
       } catch (e) {
         if (generation === this._generation)
@@ -214,6 +217,7 @@ Component({
         transition: "",
         error: "",
         form: null,
+        onboardingOpen: false,
         expandedChecklist: "",
         sharing: false,
         fieldErrors: {},
@@ -412,11 +416,58 @@ Component({
       }
       const action: Action | undefined = this._view.actions.get(key);
       if (!action) return;
+      if (action.formId === "broker-onboarding") {
+        this.openBrokerOnboarding();
+        return;
+      }
       if (action.fields?.length || action.consent) {
         this.showForm(action);
         return;
       }
       await this.perform(action, {}, key);
+    },
+    openBrokerOnboarding() {
+      const t = this._view?.thread;
+      this._positions[this.pageKey()] = this._scroll;
+      const draft = {
+        ...(t?.business?.brokerDraft || {}),
+        ...(this.properties.brokerSeed && typeof this.properties.brokerSeed === "object"
+          ? this.properties.brokerSeed
+          : {}),
+      };
+      this.setData({
+        transition: "slide-in",
+        onboardingOpen: true,
+        onboardingBroker: t?.business?.broker || null,
+        onboardingDraft: Object.keys(draft).length ? draft : null,
+        form: null,
+        sharing: false,
+        error: "",
+        scrollTop: 0,
+      });
+    },
+    onOnboardingCancel() {
+      this.setData({
+        transition: "slide-back",
+        onboardingOpen: false,
+        scrollTop: this._positions[this.pageKey()] || 0,
+      });
+    },
+    onOnboardingSubmitted(
+      e: WechatMiniprogram.CustomEvent<{ state?: import("../../lib/api").Thread }>,
+    ) {
+      const nextState = e.detail?.state;
+      if (nextState && this._view) {
+        this._view.thread = nextState;
+        this.triggerEvent("threadchange", nextState);
+        this._view.render();
+        this.paint();
+      }
+      this.setData({
+        transition: "slide-back",
+        onboardingOpen: false,
+        scrollTop: 0,
+      });
     },
     showForm(action: Action) {
       this._documents = {};
@@ -621,6 +672,10 @@ Component({
     },
     back() {
       if (this.data.busy || this._navigating) return;
+      if (this.data.onboardingOpen) {
+        this.onOnboardingCancel();
+        return;
+      }
       if (this.data.sharing) {
         this.setData({
           transition: "slide-back",

@@ -1,16 +1,18 @@
 const { summaryInstructions } = require("./summary.prompt.ts");
 const { intakeInstructions, conversation } = require("./intake.prompt.ts");
 const sellerIntake = [
-  "仅在用户描述自己要卖的房子时，先了解小区或地址，不单独追问城市；地名重名再澄清。可分次补充面积户型、价格和卖点，保存不代表送审或发布。仅在本人想挂牌时引导到我的房屋核对资料并提交审核。不要建议创建、确认或添加房屋。",
-  "当前房屋自动私存，房屋资料严禁调用 propose_memory。调用 inspect_anjia 时必须传 home，最终 JSON 同步附上 home。仅摘录用户本轮明确提供或更正的原文片段：city 城市、area 区、block 板块、community 小区或地址、size 面积含单位、rooms 完整户型、orientation 朝向、floor 楼层、decoration 装修、transport 交通、surroundings 周边、viewingTime 可看时间、features 卖点、plan 出售计划、amount 带万单位的金额、priceKind 明说的到手价或挂牌价。只说明价格含义时只传 priceKind。更正卖点用 replaceFeatures:true。不要改写、猜测、重复旧值或填入证件、联系方式、授权。",
+  "仅在用户描述自己要卖的房子时，先了解小区或地址，不单独追问城市；地名重名再澄清。可分次补充面积户型、价格和卖点，再按 inspect_anjia 返回的 propertyCompleteness 建议逐步补齐朝向采光、楼层电梯、厨房卫浴阳台、装修房况、满五唯一/户口学位、小区环境与车位物业等高价值缺项；保存不代表送审或发布。仅在本人想挂牌时引导到我的房屋核对资料并提交审核。不要建议创建、确认或添加房屋。",
+  "当前房屋自动私存，房屋资料严禁调用 propose_memory。调用 inspect_anjia 时必须传 home，最终 JSON 同步附上 home。仅摘录用户本轮明确提供或更正的原文片段：city 城市、area 区、block 板块、community 小区或地址、size 面积含单位、rooms 完整户型、orientation 朝向、floor 楼层、elevator 电梯梯户比、kitchen 厨房、bathroom 卫浴、balcony 阳台、decoration 装修、sunlight 采光、noise 噪声、leakage 渗漏维修史、communityEnv 小区环境、parking 车位充电、propertyFee 物业费、ownership 产权与满五唯一、hukouSchool 户口学区、mortgageLease 抵押与自住租赁、includedItems 附赠项、transport 交通、surroundings 周边、viewingTime/showingTime 可看时间、features 卖点、plan 出售计划、amount 带万单位的金额、priceKind 明说的到手价或挂牌价。只说明价格含义时只传 priceKind。更正卖点用 replaceFeatures:true。不要改写、猜测、重复旧值或填入证件、联系方式、授权。",
   "纯咨询、举例、第三方房源、已送审房屋、无新增信息时 home 为空对象。不能确定是否另一套时先问清；另一套引导从侧栏新建卖房知己，不更新原房。回复直接接着聊，不宣称写入或发布成功。",
 ].join("\n");
 function taskInstructions(kind, role) {
   const purpose = {
     buyer_demand: "整理本人找房条件，指出尚未明确的要求，不修改已保存条件。",
     seller_draft: "核对本人房源草稿，区分已知信息和待本人核实的信息，不代替本人确认发布权。",
-    buyer_consult: "根据本次咨询中已同意共享的条件和房源资料，提出两条具体核实问题。",
-    seller_consult: "仅根据当前房源已授权资料，回答已知项并把未知项交给卖家本人核实。",
+    buyer_consult:
+      "根据本次咨询中已同意共享的条件以及房源的 facts、profile 与已核实问答，针对尚未明确的关注项提出两条具体核实问题。",
+    seller_consult:
+      "仅根据当前房源已授权的 facts、profile 与已核实问答，回答已知项并把未知项明确交给卖家本人核实。",
     buyer_booking:
       "按授权中的预约时间和房况整理两项核对事项。没有双方确认回执时，明确称为拟约时间，不能要求按时到场；不更改时间或替双方确认。",
     broker_handoff: "仅按本事项委托范围和已授权候选，整理经纪交接事项，不替客户确认。",

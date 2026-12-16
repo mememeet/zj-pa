@@ -50,7 +50,8 @@ export const actionDetails: Record<string, { label: string; channel: string; inp
   humanAnswer: {
     label: "提交本人核实答复",
     channel: "journey",
-    input: "{case,revision,data:{text}}",
+    input:
+      "{case,revision,data:{text,field_path?:关联房屋字段路径,structured_value?:结构化值,sync_to_profile?:布尔(默认true同步至房源档案)}}",
   },
   message: { label: "发送共同会话消息", channel: "journey", input: "{case,revision,data:{text}}" },
   terms: {
@@ -125,6 +126,24 @@ const sellerFields = object({
   amount: { type: "string", description: "本轮明确说的总价，保留万单位；只补充价格类型时省略。" },
   priceKind: { type: "string", enum: ["到手价", "挂牌价"] },
   replaceFeatures: { type: "boolean" },
+  orientation: { type: "string", description: "朝向与南北通透原文" },
+  floor: { type: "string", description: "所在楼层/高中低区/总层高原文" },
+  elevator: { type: "string", description: "电梯有无及梯户比原文" },
+  kitchen: { type: "string", description: "厨房布局、明厨、通燃气或厨电原文" },
+  bathroom: { type: "string", description: "卫生间明卫及干湿分离原文" },
+  balcony: { type: "string", description: "单双阳台、封窗或上下水原文" },
+  decoration: { type: "string", description: "装修等级与翻新年份原文" },
+  sunlight: { type: "string", description: "实际采光与窗外遮挡原文" },
+  noise: { type: "string", description: "早晚噪声及周边干扰原文" },
+  leakage: { type: "string", description: "渗漏、返潮发霉或维修史原文" },
+  communityEnv: { type: "string", description: "小区环境、绿化或人车分流原文" },
+  parking: { type: "string", description: "车位与充电桩（已装/预留）原文" },
+  propertyFee: { type: "string", description: "物业公司、物业费或能源费原文" },
+  ownership: { type: "string", description: "产权性质及满二/满五/唯一原文" },
+  hukouSchool: { type: "string", description: "户口在籍及学区名额占用原文" },
+  mortgageLease: { type: "string", description: "抵押按揭及自住/空置/租赁原文" },
+  includedItems: { type: "string", description: "是否含车位及留存家具家电原文" },
+  showingTime: { type: "string", description: "可预约看房时段原文" },
 });
 export const proposalActions = {
   buyer: [
@@ -265,6 +284,19 @@ export function anjiaTools(
                         size: text,
                         commute: text,
                         preferences: text,
+                        dealBreakers: {
+                          type: "string",
+                          description: "明确避坑红线原文，如不要一楼/避开高架",
+                        },
+                        kitchenPref: {
+                          type: "string",
+                          description: "厨房偏好原文，如明厨/U型厨房",
+                        },
+                        orientationPref: { type: "string", description: "朝向与楼层偏好原文" },
+                        communityPref: {
+                          type: "string",
+                          description: "小区环境、车位充电或物业偏好原文",
+                        },
                         deferSearch: { type: "boolean", description: "本人要求先别查时填 true" },
                       }
                     : { name: text, organization: text }),

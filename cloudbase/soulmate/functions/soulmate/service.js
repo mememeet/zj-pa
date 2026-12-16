@@ -16,6 +16,22 @@ const { normalize, PublicError } = require("./business");
 const { endpoint } = require("./provider");
 const { instructions } = require("./soulmate.prompt.ts");
 const { parseReply } = require("./reply");
+const {
+  createBrokerVerifier,
+  maskIdCard,
+  hashIdCard,
+  sealIdCard,
+} = require("./broker-verification");
+
+const brokerMaterialSlots = new Set([
+  "id_card_front",
+  "id_card_back",
+  "face_snapshot",
+  "qualification_cert",
+  "business_license",
+  "agency_filing",
+  "employment_proof",
+]);
 
 const roles = new Set(["buyer", "seller", "broker"]);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -124,6 +140,14 @@ const publicOps = new Set([
   "worker",
   "reviewOpsHome",
   "reviewOperation",
+  "opsHome",
+  "opsBrokerDetail",
+  "opsBrokerMaterial",
+  "opsOperation",
+  "brokerMaterialIntent",
+  "brokerMaterialCommit",
+  "brokerMaterialUrl",
+  "brokerVerifyStep",
 ]);
 function requireValue(test, message) {
   if (!test) throw new PublicError(message);
@@ -160,9 +184,13 @@ function createService({
   assetUrl,
   runtime,
   readMaterial,
+  readStorageBuffer,
+  brokerVerifier,
+  idHashSecret,
   wake,
   defaultConnection,
 }) {
+  const verifier = brokerVerifier || createBrokerVerifier({ readFileBuffer: readStorageBuffer });
   const sourceRpc = rpc;
   rpc = async (...args) => require("./reply").readableReplyState(await sourceRpc(...args));
   const defaultBindings = new Map();
@@ -355,6 +383,38 @@ function createService({
       );
       if (action === "listings" && arg.input.query) rules.query = string(arg.input.query, 100);
       arg.input = normalize(action, arg.input);
+      if (action === "applyBroker" && arg.input._kycV2) {
+        const materials = await rpc(owner, "brokerMaterialResolve", {
+          materialIds: arg.input.materialIds,
+        });
+        const report = await verifier.verifyAll({ ...arg.input, materials });
+        if (report.blockers.length > 0) {
+          throw new PublicError(report.blockers[0]);
+        }
+        const idNumber = arg.input.idNumber;
+        const {
+          _kycV2: _dropV2,
+          idNumber: _dropId,
+          materialIds: _dropMats,
+          certQrUrl: _dropQr,
+          ...rest
+        } = arg.input;
+        arg.input = {
+          ...rest,
+          idCardMasked: maskIdCard(idNumber),
+          idCardHash: hashIdCard(
+            idNumber,
+            idHashSecret || process.env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt",
+          ),
+          idCardEncrypted: sealIdCard(idNumber, box),
+          idCardValidUntil: report.identity.valid_until || rest.idCardValidUntil || "",
+          certValidUntil: report.qualification.valid_until || rest.certValidUntil || "",
+          materials,
+          verification: report,
+          verificationRef: rest.certNo,
+          covenantVersion: "broker-kyc-v2",
+        };
+      }
       if (action === "listings")
         arg.input._match = {
           ...rules,
@@ -407,6 +467,39 @@ function createService({
       }
       if (["message", "humanAnswer", "visit", "serviceProgress"].includes(action))
         requireValue(string(details.text, 1000).length > 0, "请填写需要提交的内容。");
+      if (action === "humanAnswer") {
+        if (details.sync_to_profile !== undefined)
+          requireValue(typeof details.sync_to_profile === "boolean", "同步选项格式有误。");
+        if (details.field_path !== undefined)
+          requireValue(string(details.field_path, 160).length > 0, "字段路径格式有误。");
+        if (
+          details.sync_to_profile !== false &&
+          typeof details.field_path === "string" &&
+          details.field_path.trim() &&
+          !details.profile_patch &&
+          runtime
+        ) {
+          const lib = await runtime();
+          if (typeof lib.buildVerifiedAnswerSyncPatch === "function") {
+            const sync = lib.buildVerifiedAnswerSyncPatch({
+              question: typeof details.question === "string" ? details.question : "",
+              answer: details.text,
+              fieldPath: details.field_path.trim(),
+              structuredValue: details.structured_value,
+              syncToProfile: true,
+              answeredBy: "seller_human",
+            });
+            arg.input = {
+              ...arg.input,
+              data: {
+                ...details,
+                profile_patch: sync.profilePatch,
+                field_meta_patch: sync.fieldMetaPatch,
+              },
+            };
+          }
+        }
+      }
       if (action === "bookingReply")
         requireValue(
           ["confirm", "counter", "cancel"].includes(details.decision),
@@ -545,16 +638,16 @@ function createService({
       if (agent) await agent.drain(owner, "cloud", true);
       return agent ? call("state", { assistantId: arg.assistantId }) : state;
     }
-    if (op === "reviewOperation") {
+    if (op === "reviewOperation" || op === "opsOperation") {
       requireValue(
         ["reviewListing", "reviewBroker", "testReceipt", "brokerTestReceipt", "evidence"].includes(
           arg.action,
         ),
-        "联调操作未开放。",
+        "运营操作未开放。",
       );
       requireValue(
         arg.input && typeof arg.input === "object" && !Array.isArray(arg.input),
-        "请核对联调操作内容。",
+        "请核对审核操作内容。",
       );
       if (arg.action.startsWith("review")) arg.input = normalize(arg.action, arg.input);
       else {
@@ -565,6 +658,78 @@ function createService({
         );
       }
       arg.input._fingerprint = fingerprint;
+    }
+    if (op === "opsHome") {
+      if (arg.status !== undefined && arg.status !== "")
+        requireValue(
+          ["pending", "approved", "returned", "rejected", "suspended"].includes(arg.status),
+          "审核状态筛选无效。",
+        );
+      if (arg.brokerType !== undefined && arg.brokerType !== "")
+        requireValue(["agency", "individual"].includes(arg.brokerType), "经纪人角色筛选无效。");
+      if (arg.riskLevel !== undefined && arg.riskLevel !== "")
+        requireValue(["low", "medium", "high"].includes(arg.riskLevel), "风险等级筛选无效。");
+      if (arg.city !== undefined) string(arg.city, 30);
+      if (arg.query !== undefined) string(arg.query, 60);
+    }
+    if (op === "opsBrokerDetail") id(arg.id);
+    if (op === "opsBrokerMaterial") {
+      id(arg.id);
+      requireValue(brokerMaterialSlots.has(arg.slot), "证照类型无效。");
+    }
+    if (op === "brokerMaterialIntent") {
+      requireValue(brokerMaterialSlots.has(arg.slot), "证照类型无效。");
+      requireValue(
+        string(arg.name, 200).length > 0 &&
+          Number.isInteger(arg.size) &&
+          arg.size > 0 &&
+          arg.size <= 10485760,
+        "单份证照需要在 10MB 以内。",
+      );
+      requireValue(
+        ["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(arg.mime),
+        "证照支持 JPG、PNG、WebP 或 PDF 格式。",
+      );
+    }
+    if (op === "brokerMaterialCommit") {
+      id(arg.id);
+      string(arg.fileId, 1000);
+    }
+    if (op === "brokerMaterialUrl") {
+      id(arg.id);
+    }
+    if (op === "brokerVerifyStep") {
+      const step = string(arg.step || "all", 20);
+      requireValue(["identity", "qualification", "agency", "all"].includes(step), "核验步骤无效。");
+      const rawMaterials = arg.materialIds || {};
+      requireValue(
+        rawMaterials && typeof rawMaterials === "object" && !Array.isArray(rawMaterials),
+        "证照参数格式有误。",
+      );
+      const materialIds = {};
+      for (const [slot, mid] of Object.entries(rawMaterials)) {
+        if (!mid) continue;
+        requireValue(brokerMaterialSlots.has(slot), "证照类型无效。");
+        materialIds[slot] = id(mid);
+      }
+      const materials = Object.keys(materialIds).length
+        ? await rpc(owner, "brokerMaterialResolve", { materialIds })
+        : {};
+      return verifier.verifyStep(step, {
+        brokerType: arg.brokerType === "individual" ? "individual" : "agency",
+        name: string(arg.name || "", 30),
+        idNumber: string(arg.idNumber || "", 30).toUpperCase(),
+        idCardValidUntil: string(arg.idCardValidUntil || "", 40),
+        certType: string(arg.certType || "", 30),
+        certNo: string(arg.certNo || "", 40),
+        certValidUntil: string(arg.certValidUntil || "", 40),
+        certQrUrl: string(arg.certQrUrl || "", 500),
+        organization: string(arg.organization || "", 80),
+        storeName: string(arg.storeName || "", 60),
+        licenseCreditCode: string(arg.licenseCreditCode || "", 30).toUpperCase(),
+        filingNo: string(arg.filingNo || "", 60),
+        materials,
+      });
     }
     if (op === "createAssistant")
       requireValue(roles.has(arg.role), "请选择买家、卖家或经纪人身份。");

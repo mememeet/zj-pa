@@ -165,6 +165,28 @@ export async function assetLink(assistantId: string, id: string): Promise<string
   return url;
 }
 
+export async function opsBrokerMaterialLink(
+  brokerId: string,
+  slot: string,
+): Promise<{ url: string; mime?: string; name?: string }> {
+  const result = await call<{
+    url?: string;
+    bucket?: string;
+    path?: string;
+    mime?: string;
+    name?: string;
+  }>("opsBrokerMaterial", { id: brokerId, slot });
+  if (result.url) return { url: result.url, mime: result.mime, name: result.name };
+  if (!result.bucket || !result.path) throw new Error("证照地址暂不可用。");
+  const { data, error } = await (await cloud()).storage
+    .from(result.bucket)
+    .createSignedUrl(result.path, 120);
+  if (error) throw new Error(error.message);
+  const url = (data as unknown as { fullSignedURL?: string }).fullSignedURL;
+  if (!url) throw new Error("证照地址暂不可用。");
+  return { url, mime: result.mime, name: result.name };
+}
+
 async function wakeReviewRunner() {
   if (!reviewTicket) return;
   let expires = 0;

@@ -7,7 +7,8 @@ import type {
   Thread,
 } from "@rakazo/contracts/soulmate-client";
 import { confirmedSummary } from "./assistant-summary";
-import { loadBrokerReviews, renderBrokerIntake, renderBrokerReviews } from "./broker-intake";
+import { loadBrokerReviews, renderBrokerReviews } from "./broker-intake";
+import { brokerRoleLabel, certTypeLabel, returnFieldLabels } from "./broker-onboarding";
 import type { BuyerCard, propertyChoice } from "./buyer-details";
 import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
@@ -773,15 +774,62 @@ export class Details {
       const broker = t.business.broker;
       const info = intakeSummary(t);
       if (broker) {
+        const roleLabel = brokerRoleLabel(broker.broker_type);
+        const locationText =
+          [broker.city, broker.service_area].filter(Boolean).join(" · ") || info.serviceLocation;
         this.rows.push({
           key: "broker-summary",
           kind: "summary",
+          caption: roleLabel,
           label: broker.name,
-          value: [info.serviceLocation, broker.organization, status(broker.status)]
+          value: [
+            locationText,
+            broker.broker_type === "agency"
+              ? [broker.organization, broker.store_name].filter(Boolean).join(" · ")
+              : broker.organization,
+            status(broker.status),
+          ]
             .filter(Boolean)
             .join(" · "),
         });
-        if (broker.review_note) this.text(broker.review_note);
+        if (broker.review_note) {
+          this.rows.push({
+            key: "broker-review-note",
+            kind: "record",
+            label:
+              broker.status === "returned"
+                ? "运营退回原因"
+                : broker.status === "rejected"
+                  ? "未通过原因"
+                  : "审核说明",
+            body: [
+              broker.review_note,
+              broker.return_fields?.length
+                ? `需补正项：${returnFieldLabels(broker.return_fields).join("、")}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          });
+        }
+        const facts: Record<string, string> = {};
+        if (broker.id_card_masked) facts["实名身份证"] = broker.id_card_masked;
+        if (broker.cert_no)
+          facts["行业资格证"] = `${certTypeLabel(broker.cert_type)} · ${broker.cert_no}`;
+        if (broker.broker_type === "agency" && broker.license_credit_code)
+          facts["机构信用代码"] = broker.license_credit_code;
+        if (broker.verification?.overall_status) {
+          const checkMap: Record<string, string> = {
+            passed: "机审初核通过",
+            warning: "机审初核通过（需人工重点复核）",
+            failed: "机审初核存在拦截项",
+          };
+          facts["前台机审"] =
+            checkMap[broker.verification.overall_status] || broker.verification.overall_status;
+        }
+        if (broker.submission_count && broker.submission_count > 1)
+          facts["提交轮次"] = `第 ${broker.submission_count} 次提交`;
+        if (Object.keys(facts).length) this.facts(facts);
         if (broker.status === "approved")
           this.rows.push({
             kind: "checklist",
@@ -797,11 +845,20 @@ export class Details {
             .filter(Boolean)
             .join(" · "),
         );
-      if (info.editable)
-        renderBrokerIntake(this, (state) => {
-          this.thread = state;
-          this.changed(state);
-        });
+      if (info.editable) {
+        const applyKey = this.button(
+          broker ? "补正并重新提交" : "开始实名入驻认证",
+          async () => {},
+          [],
+          undefined,
+          "shield-check",
+        );
+        const action = this.actions.get(applyKey);
+        if (action) {
+          action.formId = "broker-onboarding";
+          action.submitLabel = broker ? "重新提交审核" : "提交审核";
+        }
+      }
       if (broker?.status === "approved") this.showMandates();
       if (broker?.status === "approved")
         for (const item of this.board) {

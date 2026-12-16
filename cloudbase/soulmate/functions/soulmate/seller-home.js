@@ -7,7 +7,7 @@ function homes(state) {
 
 // Model output is untrusted. Copy only quoted values from the current user's message.
 // The private proceeds target and the public asking price never share a field.
-function sellerReply(reply, state, runId) {
+function sellerReply(reply, state, runId, lib) {
   const { home, ...answer } = reply;
   if (state.assistant.role !== "seller" || !home || typeof home !== "object") return answer;
   const drafts = homes(state);
@@ -46,6 +46,32 @@ function sellerReply(reply, state, runId) {
     if (key === "features" && old.features && !home.replaceFeatures) {
       if (!old.features.includes(value.trim())) data.features = `${old.features}、${value.trim()}`;
     } else if (old[key] !== value.trim()) data[key] = value.trim();
+  }
+  if (
+    lib &&
+    Array.isArray(lib.SELLER_DETAIL_KEYS) &&
+    typeof lib.extractSellerStructuredPatch === "function"
+  ) {
+    const quotes = {};
+    for (const key of lib.SELLER_DETAIL_KEYS) {
+      const value = home[key];
+      if (
+        typeof value !== "string" ||
+        !value.trim() ||
+        value.length > 120 ||
+        /\d{7,}/.test(value) ||
+        !source.includes(value.trim())
+      )
+        continue;
+      quotes[key] = value.trim();
+    }
+    if (Object.keys(quotes).length) {
+      const merged = lib.extractSellerStructuredPatch(quotes, old.profile, old.fieldMeta);
+      if (merged.changedPaths.length) {
+        data.profile = merged.profile;
+        data.fieldMeta = merged.fieldMeta;
+      }
+    }
   }
   // Match the entire quoted number, so "50万" cannot be sourced from "450万".
   const amount = [...source.matchAll(/(?:^|[^0-9.])([0-9]+(?:[.][0-9]+)?)\s*万(?:元)?/gu)].find(
@@ -211,6 +237,11 @@ function reviewedHome(input) {
   }
   if (!Number.isFinite(review.price) || review.price <= 0 || review.price >= 100000000)
     throw new PublicError("请填写对外挂牌价。");
-  return { ...fields, price: review.price };
+  const extra = {};
+  if (review.profile && typeof review.profile === "object" && !Array.isArray(review.profile))
+    extra.profile = review.profile;
+  const meta = review.fieldMeta ?? review.field_meta;
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) extra.fieldMeta = meta;
+  return { ...fields, ...extra, price: review.price };
 }
 module.exports = { sellerForm, sellerReply, reviewedHome, homes };

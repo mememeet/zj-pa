@@ -1,1 +1,6 @@
-{ "navigationBarTitleText": "知己" }
+{
+  "navigationBarTitleText": "知己",
+  "usingComponents": {
+    "sm-opening": "/components/sm-opening/index"
+  }
+}

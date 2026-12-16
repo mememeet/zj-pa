@@ -1,3 +1,5 @@
+import type { CanonicalPropertyRecord, ProvenanceMeta } from "./property-schema.js";
+
 export type Role = "buyer" | "seller" | "broker";
 export interface Assistant {
   id: string;
@@ -29,10 +31,193 @@ export interface Connection {
   };
   assistant_ids: string[];
 }
+export type BrokerRoleType = "agency" | "individual";
+export type BrokerCertType = "national_broker" | "national_associate" | "local_card";
+export type BrokerMaterialSlot =
+  | "id_card_front"
+  | "id_card_back"
+  | "face_snapshot"
+  | "qualification_cert"
+  | "business_license"
+  | "agency_filing"
+  | "employment_proof";
+export type BrokerReturnField = BrokerMaterialSlot | "basic_info";
+export interface BrokerMaterialRef {
+  id: string;
+  slot: BrokerMaterialSlot;
+  file_id: string;
+  name: string;
+  mime: string;
+  size_bytes: number;
+  uploaded_at?: string;
+}
+export interface BrokerCheckItem {
+  code: string;
+  label: string;
+  status: "passed" | "warning" | "failed";
+  detail: string;
+}
+export interface BrokerAuthorityLink {
+  id: string;
+  label: string;
+  url: string;
+  scope: "national" | "agency";
+}
+export interface BrokerVerificationReport {
+  provider?: string;
+  checked_at?: string;
+  broker_type?: BrokerRoleType;
+  overall_status?: "passed" | "warning" | "failed";
+  risk_level?: "low" | "medium" | "high";
+  identity?: {
+    status: "passed" | "warning" | "failed";
+    ocr_name?: string;
+    id_masked?: string;
+    valid_until?: string;
+    gender?: string;
+    liveness_score?: number | null;
+    face_match_score?: number | null;
+    checks?: BrokerCheckItem[];
+    warnings?: string[];
+    blockers?: string[];
+  };
+  qualification?: {
+    status: "passed" | "warning" | "failed";
+    cert_type?: BrokerCertType | "";
+    cert_type_label?: string;
+    cert_no?: string;
+    holder_name?: string;
+    name_matched?: boolean;
+    valid_until?: string;
+    authority_status?: string;
+    authority_links?: BrokerAuthorityLink[];
+    checks?: BrokerCheckItem[];
+    warnings?: string[];
+    blockers?: string[];
+  };
+  agency?: {
+    status: "passed" | "warning" | "failed" | "skipped";
+    company_name?: string;
+    store_name?: string;
+    credit_code?: string;
+    filing_no?: string;
+    enterprise_status?: string;
+    business_scope_matched?: boolean;
+    authority_links?: BrokerAuthorityLink[];
+    checks?: BrokerCheckItem[];
+    warnings?: string[];
+    blockers?: string[];
+  };
+  warnings?: string[];
+  blockers?: string[];
+  authority_links?: BrokerAuthorityLink[];
+}
+export interface BrokerProfile {
+  account_id?: string;
+  name: string;
+  city: string;
+  status: "pending" | "approved" | "returned" | "rejected" | "suspended" | string;
+  broker_type?: BrokerRoleType;
+  phone?: string;
+  service_area?: string;
+  years_experience?: number | null;
+  organization?: string;
+  store_name?: string;
+  license_credit_code?: string;
+  filing_no?: string;
+  id_card_masked?: string;
+  id_card_valid_until?: string;
+  cert_type?: BrokerCertType | "";
+  cert_no?: string;
+  cert_valid_until?: string;
+  materials?: Partial<Record<BrokerMaterialSlot, BrokerMaterialRef>>;
+  verification?: BrokerVerificationReport;
+  return_fields?: BrokerReturnField[];
+  submission_count?: number;
+  submitted_at?: string;
+  reviewed_at?: string;
+  applied_at?: string;
+  covenant_version?: string;
+  review_note?: string;
+  verification_ref?: string;
+}
+export interface OpsBrokerSummary {
+  account_id: string;
+  name: string;
+  city: string;
+  service_area?: string;
+  broker_type: BrokerRoleType;
+  phone?: string;
+  years_experience?: number | null;
+  organization?: string;
+  store_name?: string;
+  license_credit_code?: string;
+  filing_no?: string;
+  id_card_masked?: string;
+  cert_type?: BrokerCertType | "";
+  cert_no?: string;
+  cert_valid_until?: string;
+  status: "pending" | "approved" | "returned" | "rejected" | "suspended";
+  review_note?: string;
+  return_fields?: BrokerReturnField[];
+  verification_status?: "passed" | "warning" | "failed" | "";
+  verification_risk?: "low" | "medium" | "high" | "";
+  verification_provider?: string;
+  submission_count?: number;
+  submitted_at?: string;
+  reviewed_at?: string;
+  applied_at?: string;
+  updated_at?: string;
+  material_slots?: BrokerMaterialSlot[];
+}
+export interface OpsReviewEvent {
+  id: number;
+  decision: string;
+  reason: string;
+  meta?: {
+    return_fields?: BrokerReturnField[];
+    broker_type?: BrokerRoleType;
+    submission_no?: number;
+    risk_level?: string;
+  };
+  created_at: string;
+}
+export interface OpsSubmissionHistory {
+  id: string;
+  broker_id: string;
+  submission_no: number;
+  broker_type: BrokerRoleType;
+  payload: Record<string, unknown>;
+  verification: BrokerVerificationReport;
+  created_at: string;
+}
+export interface OpsBrokerDetail {
+  mode: "production" | "isolated";
+  broker: BrokerProfile;
+  history: OpsSubmissionHistory[];
+  events: OpsReviewEvent[];
+}
+export interface OpsHome {
+  mode: "production" | "isolated";
+  stats: {
+    pending: number;
+    approved: number;
+    returned: number;
+    rejected: number;
+    suspended: number;
+    total: number;
+    pendingListings: number;
+    activeCases: number;
+  };
+  brokers: OpsBrokerSummary[];
+  listings: Listing[];
+  cases: Journey[];
+}
 export interface Bootstrap {
   brokerReviewer?: boolean;
   overview?: { name: string };
   review?: { seat: Role | "ops"; isolated: boolean };
+  ops?: { allowed: boolean; mode: "production" | "isolated" };
   localRunner?: boolean;
   localCodex?: { ready: boolean; model: string };
   bridgeTicket?: string;
@@ -142,6 +327,8 @@ export interface Listing {
   rooms: string;
   price_wan: number;
   facts: string;
+  profile?: Partial<CanonicalPropertyRecord>;
+  field_meta?: Record<string, ProvenanceMeta>;
   revision: number;
   status?: string;
 }
@@ -200,6 +387,8 @@ export interface SellerHome {
     surroundings?: string;
     viewingTime?: string;
     evidence_ref?: string;
+    profile?: Partial<CanonicalPropertyRecord>;
+    fieldMeta?: Record<string, ProvenanceMeta>;
   };
 }
 
@@ -231,7 +420,12 @@ export function submitHome(home: SellerHome, values: Record<string, string>) {
   return {
     draft: home.id,
     revision: home.revision,
-    review: { ...values, price: Number(values.price) },
+    review: {
+      ...values,
+      price: Number(values.price),
+      ...(home.body.profile ? { profile: home.body.profile } : {}),
+      ...(home.body.fieldMeta ? { fieldMeta: home.body.fieldMeta } : {}),
+    },
     data: {
       identity_confirmed: true,
       rights_confirmed: true,
@@ -283,14 +477,7 @@ export interface Thread {
       answer?: string;
     }[];
     brokerDraft?: Record<string, string>;
-    broker?: {
-      name: string;
-      city: string;
-      status: string;
-      organization?: string;
-      review_note?: string;
-      verification_ref?: string;
-    };
+    broker?: BrokerProfile;
   };
   journeys: {
     drafts?: SellerHome[];
@@ -383,7 +570,7 @@ export function intakeSummary({ assistant, business }: Pick<Thread, "assistant" 
     ...draft,
   };
   const serviceLocation = [service.city, draft?.area].filter(Boolean).join("");
-  const editable = !broker || broker.status === "returned";
+  const editable = !broker || broker.status === "returned" || broker.status === "rejected";
   return {
     location,
     criteria,

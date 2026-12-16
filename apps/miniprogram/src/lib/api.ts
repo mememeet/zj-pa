@@ -1,4 +1,11 @@
-import type { Asset, Bootstrap, Thread } from "@rakazo/contracts/soulmate-client";
+import type {
+  Asset,
+  Bootstrap,
+  BrokerMaterialRef,
+  BrokerMaterialSlot,
+  Thread,
+} from "@rakazo/contracts/soulmate-client";
+import type { BrokerStepVerifyResult } from "./broker-onboarding";
 import { feedback } from "./feedback";
 import { applyTheme } from "./theme";
 import { invoke, previewAsset, uploadBytes, uploadObject } from "./transport";
@@ -113,4 +120,46 @@ export async function upload(
 export async function openAsset(assistantId: string, asset: Asset) {
   const { url } = await call<{ url: string }>("assetUrl", { assistantId, id: asset.id });
   return previewAsset(url, asset);
+}
+export async function uploadBrokerMaterial(
+  slot: BrokerMaterialSlot,
+  file: { path: string; name: string; size: number; mime: string },
+) {
+  const intent = await call<
+    BrokerMaterialRef & {
+      cloud_path: string;
+      upload?: {
+        signedUrl?: string;
+        signedURL?: string;
+        fullSignedURL?: string;
+      };
+    }
+  >("brokerMaterialIntent", {
+    slot,
+    name: file.name,
+    size: file.size,
+    mime: file.mime,
+  });
+  const url = intent.upload?.fullSignedURL || intent.upload?.signedUrl || intent.upload?.signedURL;
+  let fileId = intent.cloud_path;
+  if (url && /^https:\/\//.test(url)) await uploadBytes(url, file);
+  else if (__SOULMATE_HTTP_AUTH__) fileId = await uploadObject(intent.cloud_path, file);
+  else throw Error("云端上传授权暂不可用。");
+  return call<BrokerMaterialRef>("brokerMaterialCommit", { id: intent.id, fileId });
+}
+export async function verifyBrokerStep(payload: Record<string, unknown>) {
+  return call<BrokerStepVerifyResult>("brokerVerifyStep", payload);
+}
+export async function previewBrokerMaterial(id: string) {
+  const data = await call<{ url: string; mime?: string; name?: string }>("brokerMaterialUrl", {
+    id,
+  });
+  if (data.mime?.startsWith("image/") || !data.mime) {
+    await wx.previewImage({ urls: [data.url], current: data.url });
+    return;
+  }
+  await previewAsset(data.url, {
+    name: data.name || "证照文件",
+    mime: data.mime,
+  });
 }

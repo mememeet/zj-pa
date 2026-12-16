@@ -93,6 +93,15 @@ function getService() {
         truncated: asset.size_bytes > 20000,
       };
     },
+    async readStorageBuffer(fileId) {
+      const slash = fileId.indexOf("/");
+      if (slash < 1 || fileId.startsWith("cloud://")) throw new PublicError("证照存储路径无效。");
+      const { data, error } = await storageApp()
+        .storage.from(fileId.slice(0, slash))
+        .download(fileId.slice(slash + 1));
+      if (error || !data) throw new PublicError("证照暂时无法读取，请稍后重试。");
+      return Buffer.from(await data.arrayBuffer());
+    },
     async assetUrl(fileID) {
       const result = await serverApp().getTempFileURL({ fileList: [fileID] });
       const file = result.fileList?.[0];
@@ -221,7 +230,7 @@ exports.main = async (event, context) => {
     const uid = callerIdentity(platform);
     stage = "dispatch";
     const data = await current.dispatch(uid, event, undefined, { platform });
-    if (event.op === "assetIntent" && uid.startsWith("wechat:")) {
+    if (["assetIntent", "brokerMaterialIntent"].includes(event.op) && uid.startsWith("wechat:")) {
       const slash = data.cloud_path.indexOf("/");
       const { data: upload, error } = await storageApp()
         .storage.from(data.cloud_path.slice(0, slash))
@@ -234,7 +243,7 @@ exports.main = async (event, context) => {
       };
     }
     if (
-      (event.op === "assetUrl" ||
+      (["assetUrl", "brokerMaterialUrl", "opsBrokerMaterial"].includes(event.op) ||
         (event.op === "sellerMarket" &&
           (event.input?.action === "photo" || event.input?.action === "video"))) &&
       data.bucket &&

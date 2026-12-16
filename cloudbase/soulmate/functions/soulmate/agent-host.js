@@ -197,9 +197,18 @@ function createAgentHost({
                 candidates: authorized.candidates || [],
                 scope: authorized.scope || "当前已授权资料",
               };
-      } else if (name === "inspect_anjia")
+      } else if (name === "inspect_anjia") {
+        const editableDrafts = (state.journeys.drafts || []).filter((d) => !d.listing_id);
+        const sellerCompleteness =
+          state.assistant.role === "seller" &&
+          editableDrafts.length === 1 &&
+          typeof lib.canonicalFromSellerHome === "function" &&
+          typeof lib.computePropertyCompleteness === "function"
+            ? lib.computePropertyCompleteness(lib.canonicalFromSellerHome(editableDrafts[0]))
+            : undefined;
         result = {
           role: state.assistant.role,
+          ...(sellerCompleteness ? { propertyCompleteness: sellerCompleteness } : {}),
           projectEvidence: context.guides?.map(({ name, facts, citation, item_key, units }) => ({
             name,
             ...(state.assistant.role === "buyer" ? { key: item_key } : {}),
@@ -231,7 +240,7 @@ function createAgentHost({
           },
           journeys: {
             ...state.journeys,
-            drafts: (state.journeys.drafts || []).filter((d) => !d.listing_id),
+            drafts: editableDrafts,
             submittedDrafts: (state.journeys.drafts || [])
               .filter((d) => d.listing_id)
               .map((d) => ({
@@ -263,7 +272,7 @@ function createAgentHost({
             mime: a.mime,
           })),
         };
-      else if (name === "describe_action") {
+      } else if (name === "describe_action") {
         if (!lib.proposalActions[state.assistant.role].includes(input.action))
           throw new PublicError("当前身份不能执行此操作。");
         result = lib.actionDetails[input.action] || {
@@ -454,9 +463,28 @@ function createAgentHost({
         await prepareBusiness(owner, "businessRead", action, crypto.randomUUID());
         const detail = (await call(owner, "businessRead", action)).result;
         const { media, observations, source, project, attributes, guide, ...facts } = detail;
+        const demandFields = {
+          ...state.business?.demand?.fields,
+          ...(state.business?.demand?.id &&
+          state.assistant.buyer_changes?.id === state.business.demand.id
+            ? state.assistant.buyer_changes.fields
+            : {}),
+        };
+        const verificationGaps =
+          typeof lib.buyerDemandFromFields === "function" &&
+          typeof lib.canonicalFromCatalogItem === "function" &&
+          typeof lib.detectPropertyGaps === "function"
+            ? lib
+                .detectPropertyGaps(
+                  lib.buyerDemandFromFields(demandFields),
+                  lib.canonicalFromCatalogItem(detail),
+                )
+                .slice(0, 6)
+            : undefined;
         result = {
           ...facts,
           project_name: project?.name,
+          ...(verificationGaps?.length ? { verificationGaps } : {}),
           evidence: guide
             ? {
                 facts: guide.facts,
@@ -575,7 +603,12 @@ function createAgentHost({
           "这次操作建议尚未生成，也没有执行。" +
           failures.message +
           " 你可以补充信息后再试，或从事项详情继续。";
-      const response = saveBuyerForm(intakeReply(reply, state, scope.jobId), state, scope.jobId);
+      const lib = await runtime();
+      const response = saveBuyerForm(
+        intakeReply(reply, state, scope.jobId, lib),
+        state,
+        scope.jobId,
+      );
       if (metadata.lookupFailed && response.profilePatch && !failures.blocked)
         response.text = metadata.direct
           ? "找房条件已保存。房源查询暂时没成功，可以点下方的需求卡重试。"

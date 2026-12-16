@@ -1,0 +1,14 @@
+<view wx:if="{{shown}}" class="opening phase-{{phase}}" catchtouchmove="hold" catchtap="hold">
+  <view wx:if="{{phase == 'logo' || phase == 'disperse'}}" class="mark">
+    <image class="ink gray" src="/assets/logo-vertical-gray.png" mode="widthFix" aria-label="知己 Soulmate"/>
+    <image class="ink color" src="/assets/logo-vertical.png" mode="scaleToFill"/>
+    <view class="sheen"/>
+  </view>
+  <view wx:else class="greet">
+    <view class="mascot">
+      <view class="lantern"/>
+      <image class="elephant" src="/assets/xiaoan.png" mode="aspectFit"/>
+    </view>
+    <text class="line">欢迎来到你的生活空间</text>
+  </view>
+</view>

@@ -69,7 +69,20 @@ function profilePatch(state, runId, input) {
   const out = {};
   const keys =
     role === "buyer"
-      ? ["city", "area", "rooms", "size", "budget", "commute", "preferences", "kind"]
+      ? [
+          "city",
+          "area",
+          "rooms",
+          "size",
+          "budget",
+          "commute",
+          "preferences",
+          "kind",
+          "dealBreakers",
+          "kitchenPref",
+          "orientationPref",
+          "communityPref",
+        ]
       : ["city", "area", "name", "organization"];
   for (const k of keys) {
     const value = input[k];
@@ -129,7 +142,7 @@ function privateForm(state, runId) {
     return { text: "请核对服务资料，填写至少一项，勿填写证件号码或联系方式。" };
   return { text: "服务资料草稿已保存，尚未提交审核。", profilePatch: patch };
 }
-function intakeReply(raw, state, runId) {
+function intakeReply(raw, state, runId, lib) {
   const { profile, ...reply } = raw;
   const form = privateForm(state, runId);
   if (form)
@@ -139,7 +152,7 @@ function intakeReply(raw, state, runId) {
     };
   if (state.assistant.role === "seller") {
     if (!allowsIntake(turnText(state, runId))) delete reply.home;
-    return sellerReply(reply, state, runId);
+    return sellerReply(reply, state, runId, lib);
   }
   const buyer = state.assistant.role === "buyer";
   const location = buyer && cityOnly(turnText(state, runId), profile?.city);

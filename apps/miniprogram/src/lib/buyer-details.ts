@@ -1,4 +1,10 @@
 import type { CatalogItem, Listing, Thread } from "@rakazo/contracts/soulmate-client";
+import {
+  buyerDemandFromFields,
+  canonicalFromListing,
+  detectPropertyGaps,
+  formatPropertySections,
+} from "@rakazo/contracts/soulmate-property";
 import { confirmedSummary } from "./assistant-summary";
 import type { CaseSnapshot } from "./detail-case";
 import { renderAppointment } from "./detail-case";
@@ -338,6 +344,30 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.text([published.city, published.area, published.rooms].filter(Boolean).join(" · "));
       panel.row("price", String(published.price_wan), "万元");
       panel.text(published.facts);
+      const canonical = canonicalFromListing(published);
+      for (const section of formatPropertySections(canonical, "public")) {
+        panel.heading(section.title);
+        for (const item of section.rows)
+          panel.row(
+            "fact",
+            item.label,
+            item.source ? `${item.value}（${item.source}）` : item.value,
+          );
+      }
+      const demand = t.business.demand;
+      if (demand) {
+        const gaps = detectPropertyGaps(buyerDemandFromFields(demand.fields), canonical).slice(
+          0,
+          4,
+        );
+        if (gaps.length)
+          panel.rows.push({
+            kind: "checklist",
+            key: `published-gaps-${published.id}`,
+            label: "待向卖家核实",
+            body: gaps.map((g) => g.suggestedQuestion).join("\n\n"),
+          });
+      }
       renderListingPhotos(panel, published);
       panel.button("选定这套", choose(panel, panel.id));
       panel.link("房贷试算", "mortgage", panel.id);

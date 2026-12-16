@@ -155,14 +155,88 @@ function normalize(op, input) {
       return { ...current(), handoff: id(input.handoff), broker: id(input.broker) };
     case "withdraw":
       return { ...current(), handoff: id(input.handoff) };
-    case "applyBroker":
+    case "applyBroker": {
       requireValue(input.agreed === true, "请同意服务约定。");
+      const isKycV2 =
+        "brokerType" in input ||
+        "idNumber" in input ||
+        "certType" in input ||
+        "materialIds" in input;
+      if (!isKycV2) {
+        return {
+          name: required("name", 30),
+          city: required("city", 30),
+          organization: required("organization", 80),
+          verificationRef: required("verificationRef", 100),
+        };
+      }
+      const brokerType = value(input.brokerType || "", 20);
+      requireValue(
+        ["agency", "individual"].includes(brokerType),
+        "请选择房产中介或个人经纪人角色。",
+      );
+      const phone = required("phone", 20);
+      requireValue(/^[0-9+\-\s]{7,20}$/.test(phone), "请填写有效的联系电话。");
+      const certType = value(input.certType || "", 30);
+      requireValue(
+        ["national_broker", "national_associate", "local_card"].includes(certType),
+        "请选择行业资格证类型。",
+      );
+      const rawMaterials = input.materialIds;
+      requireValue(
+        rawMaterials && typeof rawMaterials === "object" && !Array.isArray(rawMaterials),
+        "请先上传所需证照材料。",
+      );
+      const allowedSlots = new Set([
+        "id_card_front",
+        "id_card_back",
+        "face_snapshot",
+        "qualification_cert",
+        "business_license",
+        "agency_filing",
+        "employment_proof",
+      ]);
+      const materialIds = {};
+      for (const [slot, mid] of Object.entries(rawMaterials)) {
+        if (!mid) continue;
+        requireValue(allowedSlots.has(slot), "证照类型无效。");
+        materialIds[slot] = id(mid);
+      }
+      let yearsExperience;
+      if (
+        input.yearsExperience !== undefined &&
+        input.yearsExperience !== null &&
+        input.yearsExperience !== ""
+      ) {
+        const y = Number(input.yearsExperience);
+        requireValue(Number.isInteger(y) && y >= 0 && y <= 60, "从业年限需为0到60之间的整数。");
+        yearsExperience = y;
+      }
       return {
+        _kycV2: true,
+        brokerType,
         name: required("name", 30),
+        phone,
         city: required("city", 30),
-        organization: required("organization", 80),
-        verificationRef: required("verificationRef", 100),
+        serviceArea: value(input.serviceArea || "", 60),
+        ...(yearsExperience !== undefined ? { yearsExperience } : {}),
+        idNumber: required("idNumber", 30).toUpperCase(),
+        idCardValidUntil: value(input.idCardValidUntil || "", 40),
+        certType,
+        certNo: required("certNo", 40),
+        certValidUntil: value(input.certValidUntil || "", 40),
+        certQrUrl: value(input.certQrUrl || "", 500),
+        organization:
+          brokerType === "agency"
+            ? required("organization", 80)
+            : value(input.organization || "个人独立经纪人", 80),
+        storeName: brokerType === "agency" ? value(input.storeName || "", 60) : "",
+        licenseCreditCode:
+          brokerType === "agency" ? required("licenseCreditCode", 30).toUpperCase() : "",
+        filingNo: brokerType === "agency" ? value(input.filingNo || "", 60) : "",
+        materialIds,
       };
+    }
     case "offer":
       return { handoff: id(input.handoff) };
     case "brokerUpdate":
@@ -193,7 +267,53 @@ function normalize(op, input) {
       };
     case "answer":
       return { id: id(input.id), answer: required("answer", 500) };
-    case "reviewBroker":
+    case "reviewBroker": {
+      const reason = value(input.reason || "", 300);
+      const allowedDecisions = new Set([
+        "approved",
+        "returned",
+        "rejected",
+        "suspended",
+        "restored",
+      ]);
+      const allowedReturnFields = new Set([
+        "basic_info",
+        "id_card_front",
+        "id_card_back",
+        "face_snapshot",
+        "qualification_cert",
+        "business_license",
+        "agency_filing",
+        "employment_proof",
+      ]);
+      const decision =
+        typeof input.decision === "string" && input.decision.trim()
+          ? input.decision.trim()
+          : typeof input.approve === "boolean"
+            ? input.approve
+              ? "approved"
+              : "returned"
+            : "";
+      requireValue(allowedDecisions.has(decision), "请选择有效的审核决定。");
+      requireValue(
+        ["approved", "restored"].includes(decision) || reason.length > 0,
+        "请填写审核原因或退回说明。",
+      );
+      const returnFields = Array.isArray(input.returnFields)
+        ? input.returnFields.map((x) => {
+            const s = value(x, 40);
+            requireValue(allowedReturnFields.has(s), "退回补正项无效。");
+            return s;
+          })
+        : [];
+      return {
+        id: id(input.id),
+        decision,
+        approve: decision === "approved" || decision === "restored",
+        reason,
+        returnFields: decision === "returned" ? [...new Set(returnFields)] : [],
+      };
+    }
     case "reviewListing": {
       const reason = value(input.reason || "", 160);
       requireValue(
@@ -204,7 +324,7 @@ function normalize(op, input) {
         id: id(input.id),
         approve: input.approve,
         reason,
-        ...(op === "reviewListing" ? { revision: version() } : {}),
+        revision: version(),
       };
     }
     case "agentLocalDeliver":

@@ -6,6 +6,7 @@
     "sm-sheet": "/components/sm-sheet/index",
     "sm-icon": "/components/sm-icon/index",
     "sm-state": "/components/sm-state/index",
-    "sm-markdown": "/components/sm-markdown/index"
+    "sm-markdown": "/components/sm-markdown/index",
+    "broker-onboarding": "/components/broker-onboarding/index"
   }
 }
