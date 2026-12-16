@@ -220,22 +220,35 @@ BEGIN
   -- so Buyer Agent due diligence inspects full R0/R1/R2 public fields without leaking private notes.
   IF to_regprocedure('soulmate_web.direct_connect_call(text,jsonb,uuid)') IS NOT NULL THEN
     body=pg_get_functiondef('soulmate_web.direct_connect_call(text,jsonb,uuid)'::regprocedure);
-    patched=replace(
-      body,
-      '''price'',l.price_wan,''facts'',coalesce(l.facts,''''),'||chr(10)||'    ''photoCount'',coalesce(cardinality(a.photos),0),''videoCount'',coalesce(cardinality(a.videos),0)',
-      '''price'',l.price_wan,''facts'',coalesce(l.facts,''''),''profile'',soulmate_web.strip_private_property_profile(l.profile),''fieldMeta'',soulmate_web.strip_private_field_meta(l.field_meta),''photoCount'',coalesce(cardinality(a.photos),0),''videoCount'',coalesce(cardinality(a.videos),0)'
-    );
-    patched=replace(
-      patched,
-      'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts FROM anjia.listing WHERE NOT sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor',
-      'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,profile,field_meta FROM anjia.listing WHERE NOT sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor'
-    );
-    patched=replace(
-      patched,
-      'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts FROM anjia_workbench.listing WHERE sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor AND review_party(person.owner_id,seller_id)',
-      'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,profile,field_meta FROM anjia_workbench.listing WHERE sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor AND review_party(person.owner_id,seller_id)'
-    );
-    IF strpos(patched,'strip_private_property_profile(l.profile)')>0 THEN
+    IF strpos(body,'strip_private_property_profile(l.profile)')=0 THEN
+      patched=replace(
+        body,
+        '''price'',l.price_wan,''facts'',coalesce(l.facts,''''),',
+        '''price'',l.price_wan,''facts'',coalesce(l.facts,''''),''profile'',soulmate_web.strip_private_property_profile(l.profile),''fieldMeta'',soulmate_web.strip_private_field_meta(l.field_meta),'
+      );
+      patched=replace(
+        patched,
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,updated_at FROM anjia.listing',
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,profile,field_meta,updated_at FROM anjia.listing'
+      );
+      patched=replace(
+        patched,
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,updated_at FROM anjia_workbench.listing',
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,profile,field_meta,updated_at FROM anjia_workbench.listing'
+      );
+      patched=replace(
+        patched,
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts FROM anjia.listing WHERE NOT sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor',
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,profile,field_meta FROM anjia.listing WHERE NOT sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor'
+      );
+      patched=replace(
+        patched,
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts FROM anjia_workbench.listing WHERE sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor AND review_party(person.owner_id,seller_id)',
+        'SELECT id,revision,seller_id,title,city,area,rooms,price_wan,facts,profile,field_meta FROM anjia_workbench.listing WHERE sandbox AND id=l_id AND status=''published'' AND seller_id<>person.actor AND review_party(person.owner_id,seller_id)'
+      );
+      IF strpos(patched,'strip_private_property_profile(l.profile)')=0 THEN
+        RAISE EXCEPTION 'Failed to patch direct_connect_call for property profile';
+      END IF;
       EXECUTE patched;
     END IF;
   END IF;
