@@ -171,10 +171,14 @@ function signMiniProgram(appId, prepayId, privateKey) {
   return { timeStamp, nonceStr, package: pkg, signType: "RSA", paySign };
 }
 
-async function checkout({
+async function checkoutTarget({
+  op,
+  idField,
+  targetId,
+  resultKey,
+  description,
   owner,
   assistantId,
-  matchId,
   orderId,
   platform = {},
   rpc,
@@ -189,16 +193,16 @@ async function checkout({
     if (ownerFromOpenId(c.APP_ID, platform.WX_OPENID) !== owner) {
       throw new PublicError("当前登录身份与微信支付账号不一致。");
     }
-    const order = await rpc(owner, "brokerMatch", {
+    const order = await rpc(owner, op, {
       assistantId,
       action: "payOrder",
-      matchId,
+      [idField]: targetId,
       ...(orderId ? { orderId } : {}),
       provider: "wechat_jsapi",
       merchant: c.MCH_ID,
       appId: c.APP_ID,
     });
-    if (order.paid) return { paid: true, orderId: order.orderId, match: order.match };
+    if (order.paid) return { paid: true, orderId: order.orderId, [resultKey]: order[resultKey] };
     const serial = order.orderId.replace(/-/g, "");
     const prepay = await wxRequest(
       "POST",
@@ -206,7 +210,7 @@ async function checkout({
       {
         appid: c.APP_ID,
         mchid: c.MCH_ID,
-        description: "安家知己三方沟通服务费",
+        description,
         out_trade_no: serial,
         notify_url: c.NOTIFY_URL,
         amount: { total: order.amountCents, currency: "CNY" },
@@ -217,16 +221,16 @@ async function checkout({
     if (typeof prepay?.prepay_id !== "string" || !prepay.prepay_id) {
       throw new PublicError("微信支付未返回预支付单号，请重试。");
     }
-    const latest = await rpc(owner, "brokerMatch", {
+    const latest = await rpc(owner, op, {
       assistantId,
       action: "payOrder",
-      matchId,
+      [idField]: targetId,
       orderId: order.orderId,
       provider: "wechat_jsapi",
       merchant: c.MCH_ID,
       appId: c.APP_ID,
     });
-    if (latest.paid) return { paid: true, orderId: latest.orderId, match: latest.match };
+    if (latest.paid) return { paid: true, orderId: latest.orderId, [resultKey]: latest[resultKey] };
     return {
       paid: false,
       mode: "wechat_jsapi",
@@ -236,16 +240,16 @@ async function checkout({
     };
   }
   if (isSandboxEnabled(env)) {
-    const order = await rpc(owner, "brokerMatch", {
+    const order = await rpc(owner, op, {
       assistantId,
       action: "payOrder",
-      matchId,
+      [idField]: targetId,
       ...(orderId ? { orderId } : {}),
       provider: "local_sandbox",
       merchant: "local-sandbox",
       appId: platform.WX_APPID || "local-sandbox",
     });
-    if (order.paid) return { paid: true, orderId: order.orderId, match: order.match };
+    if (order.paid) return { paid: true, orderId: order.orderId, [resultKey]: order[resultKey] };
     return {
       paid: false,
       mode: "local_sandbox",
@@ -256,7 +260,30 @@ async function checkout({
   throw new PublicError("微信支付尚未在当前环境开通。");
 }
 
-async function verifyOrder({
+function checkout(args) {
+  return checkoutTarget({
+    ...args,
+    op: "brokerMatch",
+    idField: "matchId",
+    targetId: args.matchId,
+    resultKey: "match",
+    description: "安家知己三方沟通服务费",
+  });
+}
+
+function checkoutDirect(args) {
+  return checkoutTarget({
+    ...args,
+    op: "directConnect",
+    idField: "connectId",
+    targetId: args.connectId,
+    resultKey: "connect",
+    description: "安家知己买卖直聊服务费",
+  });
+}
+
+async function verifyTargetOrder({
+  op,
   owner,
   orderId,
   rpc,
@@ -264,9 +291,9 @@ async function verifyOrder({
   wxRequest = request,
   sandboxConfirm = false,
 }) {
-  const existing = await rpc(owner, "brokerMatch", { action: "orderLookup", orderId });
+  const existing = await rpc(owner, op, { action: "orderLookup", orderId });
   if (existing.status === "paid") {
-    return rpc(owner, "brokerMatch", {
+    return rpc(owner, op, {
       action: "paySettle",
       orderId,
       cents: existing.amountCents,
@@ -279,7 +306,7 @@ async function verifyOrder({
     if (!isSandboxEnabled(env) || !sandboxConfirm) {
       return { orderId, paid: false, status: existing.status };
     }
-    return rpc(owner, "brokerMatch", {
+    return rpc(owner, op, {
       action: "paySettle",
       orderId,
       cents: existing.amountCents,
@@ -306,7 +333,7 @@ async function verifyOrder({
   if (queried.trade_state === "SUCCESS") {
     const settled = trade(queried, c);
     if (settled.ownerId !== owner) throw new PublicError("微信付款人与当前账号不符。");
-    return rpc(owner, "brokerMatch", {
+    return rpc(owner, op, {
       action: "paySettle",
       orderId: settled.orderId,
       cents: settled.cents,
@@ -316,9 +343,28 @@ async function verifyOrder({
     });
   }
   if (queried.trade_state === "CLOSED") {
-    return rpc(owner, "brokerMatch", { action: "payClose", orderId });
+    return rpc(owner, op, { action: "payClose", orderId });
   }
   return { orderId, paid: false, status: queried.trade_state || existing.status };
+}
+
+function verifyOrder(args) {
+  return verifyTargetOrder({ ...args, op: "brokerMatch" });
+}
+
+function verifyDirectOrder(args) {
+  return verifyTargetOrder({ ...args, op: "directConnect" });
+}
+
+async function dispatchWebhookRpc(rpc, owner, payload) {
+  try {
+    return await rpc(owner, "brokerMatch", payload);
+  } catch (error) {
+    if (String(error?.message || "").includes("支付订单不存在")) {
+      return await rpc(owner, "directConnect", payload);
+    }
+    throw error;
+  }
 }
 
 async function handleWebhook(event, rpc, env = process.env) {
@@ -345,7 +391,7 @@ async function handleWebhook(event, rpc, env = process.env) {
         /^(.{8})(.{4})(.{4})(.{4})(.{12})$/,
         "$1-$2-$3-$4-$5",
       );
-      await rpc("__wxpay_webhook__", "brokerMatch", {
+      await dispatchWebhookRpc(rpc, "__wxpay_webhook__", {
         action: "payRefund",
         orderId,
         refundId: refund.refund_id,
@@ -355,7 +401,7 @@ async function handleWebhook(event, rpc, env = process.env) {
     }
     const payload = notification(event.headers || {}, raw, c, "TRANSACTION.SUCCESS");
     const settled = trade(payload, c);
-    await rpc(settled.ownerId, "brokerMatch", {
+    await dispatchWebhookRpc(rpc, settled.ownerId, {
       action: "paySettle",
       orderId: settled.orderId,
       cents: settled.cents,
@@ -382,6 +428,8 @@ module.exports = {
   request,
   signMiniProgram,
   checkout,
+  checkoutDirect,
   verifyOrder,
+  verifyDirectOrder,
   handleWebhook,
 };

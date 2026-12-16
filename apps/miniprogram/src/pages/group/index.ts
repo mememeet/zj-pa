@@ -16,6 +16,7 @@ import {
   roleSpeakerLabel,
 } from "../../lib/broker-match";
 import { beijingTime } from "../../lib/detail-values";
+import type { DirectChatState, DirectConnectCard } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { feedback } from "../../lib/feedback";
 import { shellStyle } from "../../lib/theme";
@@ -39,7 +40,9 @@ Page({
     appearance: "system",
     shellStyle: "",
     assistantId: "",
+    mode: "broker" as "broker" | "direct",
     matchId: "",
+    connectId: "",
     loading: true,
     busy: false,
     error: "",
@@ -48,7 +51,7 @@ Page({
     keyboard: 0,
     text: "",
     scrollInto: "",
-    match: null as GroupState["match"] | null,
+    match: null as (GroupState["match"] | DirectConnectCard) | null,
     summaryLine: "",
     listingLine: "",
     demandLine: "",
@@ -88,12 +91,16 @@ Page({
     formTitle: "",
     formNote: "",
   },
-  onLoad(query: { assistantId?: string; matchId?: string }) {
+  onLoad(query: { mode?: string; assistantId?: string; matchId?: string; connectId?: string }) {
     this._alive = true;
     const defaults = defaultDateParts();
+    const mode =
+      query.mode === "direct" || (!!query.connectId && !query.matchId) ? "direct" : "broker";
     this.setData({
+      mode,
       assistantId: query.assistantId || "",
       matchId: query.matchId || "",
+      connectId: query.connectId || "",
       appearance: appearance(),
       shellStyle: shellStyle(),
       formDate: defaults.date,
@@ -124,16 +131,20 @@ Page({
   inputText(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     this.setData({ text: e.detail.value });
   },
-  applyState(state: GroupState, scrollBottom = false) {
-    const { match } = state;
-    const myRole = match.myRole;
-    const comboOptions = combinationOptionsForRole(myRole).map(({ value, label }) => ({
-      value,
-      label,
-    }));
+  applyState(state: GroupState | DirectChatState, scrollBottom = false) {
+    const isDirect = this.data.mode === "direct" || "connect" in state;
+    const record = "connect" in state ? state.connect : state.match;
+    const myRole = record.myRole;
+    const brokerName = "broker" in record ? record.broker?.name : "";
+    const comboOptions = isDirect
+      ? [{ value: "buyer_seller" as MeetupCombination, label: "买卖双方实地看房" }]
+      : combinationOptionsForRole(myRole).map(({ value, label }) => ({
+          value,
+          label,
+        }));
     const messages = (state.messages || []).map((m) => ({
       ...m,
-      author: roleSpeakerLabel(m.senderRole, match.broker.name),
+      author: roleSpeakerLabel(m.senderRole, brokerName),
       mine: m.senderRole === myRole && m.kind !== "meetup_notice",
       timeText: m.createdAt ? beijingTime(m.createdAt).slice(5, 16) : "",
     }));
@@ -145,7 +156,7 @@ Page({
         const confirmedByMe = alreadyConfirmedMeetup(item, myRole);
         return {
           ...item,
-          combinationText: combinationLabel(item.combination),
+          combinationText: isDirect ? "买卖双方看房" : combinationLabel(item.combination),
           statusText: meetupStatusLabel(item.status, item.endedBy),
           timeText: beijingTime(item.scheduledAt),
           participantsText: meetupParticipantSummary(item),
@@ -156,15 +167,19 @@ Page({
           isEnded: item.status === "declined" || item.status === "canceled",
         };
       });
+    const reasons = "reasons" in record && Array.isArray(record.reasons) ? record.reasons : [];
+    const summaryLine = isDirect
+      ? `买家 · 卖家 · 无经纪人直聊${record.listing.price ? ` · ${record.listing.price}万` : ""}`
+      : `买家 · 卖家 · 经纪人 ${brokerName}${record.listing.price ? ` · ${record.listing.price}万` : ""}`;
     this.setData(
       {
         loading: false,
         error: "",
-        match,
-        summaryLine: `买家 · 卖家 · 经纪人 ${match.broker.name}${match.listing.price ? ` · ${match.listing.price}万` : ""}`,
-        listingLine: listingText(match.listing),
-        demandLine: demandText(match.demand?.summary),
-        reasonsText: (match.reasons || []).join("；"),
+        match: record,
+        summaryLine,
+        listingLine: listingText(record.listing),
+        demandLine: demandText(record.demand?.summary),
+        reasonsText: reasons.join("；"),
         messages,
         meetups,
         comboOptions,
@@ -176,16 +191,27 @@ Page({
     );
   },
   async refresh() {
-    if (!this.data.assistantId || !this.data.matchId) {
-      this.setData({ loading: false, error: "缺少三方群聊参数。" });
+    const isDirect = this.data.mode === "direct";
+    const targetId = isDirect ? this.data.connectId : this.data.matchId;
+    if (!this.data.assistantId || !targetId) {
+      this.setData({
+        loading: false,
+        error: isDirect ? "缺少买卖直聊参数。" : "缺少三方群聊参数。",
+      });
       return;
     }
     try {
-      const state = await call<GroupState>("brokerMatch", {
-        assistantId: this.data.assistantId,
-        action: "groupState",
-        matchId: this.data.matchId,
-      });
+      const state = isDirect
+        ? await call<DirectChatState>("directConnect", {
+            assistantId: this.data.assistantId,
+            action: "chatState",
+            connectId: this.data.connectId,
+          })
+        : await call<GroupState>("brokerMatch", {
+            assistantId: this.data.assistantId,
+            action: "groupState",
+            matchId: this.data.matchId,
+          });
       if (!this._alive) return;
       const first = !this.data.match;
       this.applyState(state, first);
@@ -193,7 +219,12 @@ Page({
       if (!this._alive) return;
       this.setData({
         loading: false,
-        error: err instanceof Error ? err.message : "暂时无法加载三方群聊。",
+        error:
+          err instanceof Error
+            ? err.message
+            : isDirect
+              ? "暂时无法加载买卖直聊。"
+              : "暂时无法加载三方群聊。",
       });
     }
   },
@@ -202,12 +233,20 @@ Page({
     if (!text || this.data.busy) return;
     this.setData({ busy: true, text: "" });
     try {
-      const state = await call<GroupState>("brokerMatch", {
-        assistantId: this.data.assistantId,
-        action: "sendMessage",
-        matchId: this.data.matchId,
-        text,
-      });
+      const isDirect = this.data.mode === "direct";
+      const state = isDirect
+        ? await call<DirectChatState>("directConnect", {
+            assistantId: this.data.assistantId,
+            action: "sendMessage",
+            connectId: this.data.connectId,
+            text,
+          })
+        : await call<GroupState>("brokerMatch", {
+            assistantId: this.data.assistantId,
+            action: "sendMessage",
+            matchId: this.data.matchId,
+            text,
+          });
       if (!this._alive) return;
       this.applyState(state, true);
     } catch (err) {
@@ -248,6 +287,7 @@ Page({
     const defaults = defaultDateParts();
     const listing = this.data.match?.listing;
     this.setData({
+      infoOpen: false,
       meetupSheetOpen: true,
       rescheduleId: "",
       rescheduleRevision: 0,
@@ -324,11 +364,15 @@ Page({
     }
     this.setData({ busy: true });
     try {
+      const isDirect = this.data.mode === "direct";
+      const idPayload = isDirect
+        ? { connectId: this.data.connectId }
+        : { matchId: this.data.matchId };
       const payload: Record<string, unknown> = this.data.rescheduleId
         ? {
             assistantId: this.data.assistantId,
             action: "replyMeetup",
-            matchId: this.data.matchId,
+            ...idPayload,
             meetupId: this.data.rescheduleId,
             revision: this.data.rescheduleRevision,
             decision: "counter",
@@ -342,8 +386,12 @@ Page({
         : {
             assistantId: this.data.assistantId,
             action: "createMeetup",
-            matchId: this.data.matchId,
-            combination: this.data.comboOptions[this.data.comboIndex]?.value || "all_three",
+            ...idPayload,
+            ...(isDirect
+              ? {}
+              : {
+                  combination: this.data.comboOptions[this.data.comboIndex]?.value || "all_three",
+                }),
             scheduledAt,
             place,
             address: (this.data.formAddress || "").trim(),
@@ -353,11 +401,15 @@ Page({
               ? { latitude: this.data.formLat, longitude: this.data.formLng }
               : {}),
           };
-      const state = await call<GroupState>("brokerMatch", payload);
+      const state = await call<GroupState | DirectChatState>(
+        isDirect ? "directConnect" : "brokerMatch",
+        payload,
+      );
       if (!this._alive) return;
+      const wasReschedule = !!this.data.rescheduleId;
       this.setData({ meetupSheetOpen: false, rescheduleId: "" });
       this.applyState(state, true);
-      feedback(this.data.rescheduleId ? "已发起改期确认" : "已发送见面确认单", "success");
+      feedback(wasReschedule ? "已发起改期确认" : "已发送看房确认单", "success");
     } catch (err) {
       toast(err);
     } finally {
@@ -380,14 +432,18 @@ Page({
     }
     this.setData({ busy: true });
     try {
-      const state = await call<GroupState>("brokerMatch", {
-        assistantId: this.data.assistantId,
-        action: "replyMeetup",
-        matchId: this.data.matchId,
-        meetupId: item.id,
-        revision: item.revision,
-        decision,
-      });
+      const isDirect = this.data.mode === "direct";
+      const state = await call<GroupState | DirectChatState>(
+        isDirect ? "directConnect" : "brokerMatch",
+        {
+          assistantId: this.data.assistantId,
+          action: "replyMeetup",
+          ...(isDirect ? { connectId: this.data.connectId } : { matchId: this.data.matchId }),
+          meetupId: item.id,
+          revision: item.revision,
+          decision,
+        },
+      );
       if (!this._alive) return;
       this.applyState(state, true);
       feedback(

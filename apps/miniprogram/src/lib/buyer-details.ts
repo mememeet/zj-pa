@@ -256,8 +256,19 @@ export function renderBuyer(panel: Details, t: Thread) {
       !panel.pending.length &&
       !panel.similar.length &&
       !panel.listings.length
-    )
-      panel.text("当前没有符合这些条件的参考资料，可以调整条件继续找。");
+    ) {
+      panel.text("当前严苛条件下没有完全匹配的房源，建议适当放宽预算或片区后再看。");
+      if (panel.filters.district && panel.filters.city) {
+        panel.button(
+          `放宽片区，查看${panel.filters.city}全城房源`,
+          async () => panel.search({ city: panel.filters?.city || "", district: "", query: "" }),
+          [],
+          undefined,
+          undefined,
+          "outline",
+        );
+      }
+    }
     if (panel.catalog.length < panel.total)
       panel.button(
         "加载更多房源",
