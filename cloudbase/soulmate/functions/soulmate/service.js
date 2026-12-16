@@ -111,6 +111,7 @@ const publicOps = new Set([
   "sellerMarket",
   "mandates",
   "brokerIntake",
+  "brokerMatch",
   "metroRoutes",
   "businessRead",
   "business",
@@ -439,7 +440,7 @@ function createService({
     return arg;
   }
   const localWorker = agent ? require("./local-runner").createRunnerHost({ rpc, agent }) : null;
-  async function dispatch(owner, event, onReply) {
+  async function dispatch(owner, event, onReply, context = {}) {
     requireValue(typeof owner === "string" && owner.length > 0 && owner.length < 300, "请先登录。");
     const { op, arg, requestId } = normalizeEvent(event);
     if (op.startsWith("overview")) {
@@ -484,6 +485,8 @@ function createService({
     if (op === "brokerIntake")
       return require("./broker-intake").dispatch(owner, op, arg, requestId, rpc);
     if (op === "mandates") return require("./mandates").dispatch(owner, op, arg, requestId, rpc);
+    if (op === "brokerMatch")
+      return require("./broker-match").dispatch(owner, op, arg, requestId, rpc, context);
     if (op === "metroRoutes") {
       const state = await call("state", { assistantId: id(arg.assistantId) });
       requireValue(state.assistant.role === "buyer", "请在买房知己中查看路线。");

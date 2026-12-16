@@ -58,16 +58,21 @@ type MarketListing = Listing & {
   corrected?: boolean;
   review_note?: string;
   photoCount?: number;
+  videoCount?: number;
   brokerPosted?: boolean;
 };
 
 const photoKey = (id: string) => `photo-${id}`;
+const videoKey = (id: string) => `video-${id}`;
 
 export function sellerPreview(action: Action | undefined, values: Record<string, string>) {
   if (action?.label !== "准备挂牌") return "";
   const photos = action.fields
     ?.filter((f) => f.key.startsWith("photo-") && values[f.key] === "public")
     .map((f) => f.label.replace(/^照片 · /, ""));
+  const videos = action.fields
+    ?.filter((f) => f.key.startsWith("video-") && values[f.key] === "public")
+    .map((f) => f.label.replace(/^视频 · /, ""));
   return [
     "审核通过后买家和同城卖家可见，经纪人不可见",
     values.title,
@@ -75,7 +80,8 @@ export function sellerPreview(action: Action | undefined, values: Record<string,
     values.price && `挂牌价 ${values.price} 万元`,
     values.facts,
     photos?.length ? `公开照片 · ${photos.join("、")}` : "不公开照片",
-    "核验资料、视频和到手价不公开",
+    videos?.length ? `公开视频 · ${videos.join("、")}` : "不公开视频",
+    "核验资料和到手价不公开",
   ]
     .filter(Boolean)
     .join("\n");
@@ -145,6 +151,23 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           { value: "public", label: "随挂牌公开" },
         ],
       });
+    const videos = (t.assets || []).filter(
+      (a) =>
+        b.videoAssetIds?.includes(a.id) &&
+        !b.documentAssetIds?.includes(a.id) &&
+        !!a.file_id &&
+        a.mime === "video/mp4",
+    );
+    for (const video of videos)
+      form.push({
+        key: videoKey(video.id),
+        label: `视频 · ${video.name}`,
+        value: "private",
+        options: [
+          { value: "private", label: "仅自己可见" },
+          { value: "public", label: "随挂牌公开" },
+        ],
+      });
     if (!b.evidence_ref)
       form.push({
         key: "evidence_ref",
@@ -159,8 +182,14 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           .filter((a) => values[photoKey(a.id)] === "public")
           .map((a) => a.id);
         if (approvedPhotos.length > 8) throw Error("最多公开 8 张房屋照片。");
+        const approvedVideos = videos
+          .filter((a) => values[videoKey(a.id)] === "public")
+          .map((a) => a.id);
+        if (approvedVideos.length > 3) throw Error("最多公开 3 段房屋视频。");
         const review = Object.fromEntries(
-          form.filter((f) => !f.key.startsWith("photo-")).map((f) => [f.key, values[f.key]]),
+          form
+            .filter((f) => !f.key.startsWith("photo-") && !f.key.startsWith("video-"))
+            .map((f) => [f.key, values[f.key]]),
         );
         await view.business(
           "journey",
@@ -168,12 +197,13 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           {
             ...submitHome(home, review),
             ...(approvedPhotos.length ? { approvedPhotos } : {}),
+            ...(approvedVideos.length ? { approvedVideos } : {}),
           },
           "已提交房屋审核",
         );
       },
       form,
-      "我确认本人身份、房屋发布权及预览内容，已检查所选照片不含私人信息，同意提交审核。",
+      "我确认本人身份、房屋发布权及预览内容，已检查所选照片与视频不含私人信息，同意提交审核。",
       undefined,
       "outline",
     );
@@ -263,25 +293,50 @@ function renderComparison(
 export function renderListingPhotos(view: Details, l: MarketListing) {
   if (l.brokerPosted) view.text("经纪人代发");
   const count = l.photoCount || 0;
+  const videoCount = l.videoCount || 0;
   const t = view.thread;
-  if (!count || !t || t.assistant.role !== "buyer") return;
-  view.action(`查看房屋照片 · ${count} 张`, async () => {
-    const urls = await Promise.all(
-      Array.from({ length: count }, async (_, index) => {
-        const { url } = await view.client.call<{ url: string }>("sellerMarket", {
-          action: "photo",
-          assistantId: t.assistant.id,
-          listing: l.id,
-          revision: l.revision,
-          index,
+  if (!t || !["buyer", "broker"].includes(t.assistant.role)) return;
+  if (count) {
+    view.action(`查看房屋照片 · ${count} 张`, async () => {
+      const urls = await Promise.all(
+        Array.from({ length: count }, async (_, index) => {
+          const { url } = await view.client.call<{ url: string }>("sellerMarket", {
+            action: "photo",
+            assistantId: t.assistant.id,
+            listing: l.id,
+            revision: l.revision,
+            index,
+          });
+          if (!url?.startsWith("https://")) throw Error("照片暂时无法打开，请稍后重试。");
+          return url;
+        }),
+      );
+      if (view.thread === t && view.published?.id === l.id)
+        await wx.previewImage({ current: urls[0], urls });
+    });
+  }
+  if (videoCount) {
+    view.action(`查看房屋视频 · ${videoCount} 段`, async () => {
+      const urls = await Promise.all(
+        Array.from({ length: videoCount }, async (_, index) => {
+          const { url } = await view.client.call<{ url: string }>("sellerMarket", {
+            action: "video",
+            assistantId: t.assistant.id,
+            listing: l.id,
+            revision: l.revision,
+            index,
+          });
+          if (!url?.startsWith("https://")) throw Error("视频暂时无法打开，请稍后重试。");
+          return url;
+        }),
+      );
+      if (view.thread === t && view.published?.id === l.id && typeof wx.previewMedia === "function")
+        await wx.previewMedia({
+          sources: urls.map((url) => ({ url, type: "video" as const })),
+          current: 0,
         });
-        if (!url?.startsWith("https://")) throw Error("照片暂时无法打开，请稍后重试。");
-        return url;
-      }),
-    );
-    if (view.thread === t && view.published?.id === l.id)
-      await wx.previewImage({ current: urls[0], urls });
-  });
+    });
+  }
 }
 
 function listingRow(view: Details, t: Thread, l: MarketListing, changed?: (state: Thread) => void) {

@@ -3,6 +3,7 @@
     "pages/home/index",
     "pages/create/index",
     "pages/chat/index",
+    "pages/group/index",
     "pages/overview/index",
     "pages/admin/index",
     "pages/discover/index"

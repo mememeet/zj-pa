@@ -148,6 +148,9 @@ exports.sendStream = async (owner, event, onReply) => {
 exports.main = async (event, context) => {
   let stage = "initialize";
   try {
+    if (event?.httpMethod && /\/wxpay\/notify\/?$/.test(event.path || "")) {
+      return require("./wechat-pay").handleWebhook(event, rpc);
+    }
     const current = getService();
     const internal = wake.internal(event);
     if (internal) {
@@ -214,9 +217,10 @@ exports.main = async (event, context) => {
     stage = "identity";
     // The merged SDK context can retain a previous invocation's WX identity in process.env.
     const invocation = tcb.parseContext(context);
-    const uid = callerIdentity(invocation.environment || invocation.environ || {});
+    const platform = invocation.environment || invocation.environ || {};
+    const uid = callerIdentity(platform);
     stage = "dispatch";
-    const data = await current.dispatch(uid, event);
+    const data = await current.dispatch(uid, event, undefined, { platform });
     if (event.op === "assetIntent" && uid.startsWith("wechat:")) {
       const slash = data.cloud_path.indexOf("/");
       const { data: upload, error } = await storageApp()
@@ -231,7 +235,8 @@ exports.main = async (event, context) => {
     }
     if (
       (event.op === "assetUrl" ||
-        (event.op === "sellerMarket" && event.input?.action === "photo")) &&
+        (event.op === "sellerMarket" &&
+          (event.input?.action === "photo" || event.input?.action === "video"))) &&
       data.bucket &&
       data.path
     ) {

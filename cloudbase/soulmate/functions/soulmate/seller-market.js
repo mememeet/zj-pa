@@ -32,6 +32,10 @@ async function dispatch(owner, op, arg, requestId, rpc) {
       if (!version(arg.index) || arg.index >= 8) invalid();
       input.index = arg.index;
       break;
+    case "video":
+      if (!version(arg.index) || arg.index >= 3) invalid();
+      input.index = arg.index;
+      break;
     case "compare":
     case "correct":
       break;

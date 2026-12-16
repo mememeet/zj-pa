@@ -1,0 +1,179 @@
+<view class="sm-shell theme-{{appearance}}" style="{{shellStyle}}height:calc(100vh - {{keyboard}}px);">
+  <view class="sm-chrome"/>
+  <view class="sm-topbar">
+    <button class="sm-menu" bindtap="back" aria-label="返回对话" hover-class="sm-pressed">
+      <sm-icon name="arrow-left" size="21"/>
+    </button>
+    <button class="sm-current-title grow" bindtap="openInfo" disabled="{{!match}}" hover-class="sm-pressed" aria-label="查看三方对接资料">
+      <view class="name">{{match ? match.listing.title : '三方沟通'}}</view>
+      <view class="sm-down"><sm-icon name="chevron-right" size="15" tone="muted"/></view>
+    </button>
+    <button class="sm-menu" bindtap="refresh" disabled="{{loading || busy}}" aria-label="刷新群聊" hover-class="sm-pressed">
+      <sm-icon name="refresh-cw" size="18" tone="muted"/>
+    </button>
+  </view>
+
+  <button wx:if="{{match && !keyboard}}" class="confirmed-summary" bindtap="openInfo" hover-class="sm-pressed">
+    <text>{{summaryLine}}</text>
+    <sm-icon name="chevron-right" size="14" tone="muted"/>
+  </button>
+
+  <sm-state wx:if="{{loading}}" class="sm-fill" label="正在打开三方群聊"/>
+  <sm-state wx:elif="{{error && !match}}" class="sm-fill" kind="error" label="{{error}}" action="重新加载" bindretry="refresh"/>
+
+  <block wx:elif="{{match}}">
+    <scroll-view class="messages" scroll-y scroll-into-view="{{scrollInto}}" scroll-with-animation enhanced>
+      <view wx:if="{{!messages.length && !meetups.length}}" class="group-empty sm-muted">
+        三方沟通已开通，可以直接沟通房源细节，或点左下角发起见面/看房确认。
+      </view>
+
+      <view wx:for="{{messages}}" wx:key="id" class="group-msg {{item.kind === 'meetup_notice' ? 'is-notice' : item.mine ? 'is-mine' : 'is-peer'}}">
+        <view wx:if="{{item.kind === 'meetup_notice'}}" class="group-notice">{{item.author}} {{item.body}}</view>
+        <block wx:elif="{{item.mine}}">
+          <view class="message-user"><text selectable>{{item.body}}</text></view>
+        </block>
+        <block wx:else>
+          <view class="message-author">{{item.author}} · {{item.timeText}}</view>
+          <view class="group-bubble"><text selectable>{{item.body}}</text></view>
+        </block>
+      </view>
+
+      <view wx:if="{{meetups.length}}" class="meetup-section">
+        <view class="meetup-section-head">
+          <text class="sm-caption">见面与看房确认（{{meetups.length}}）</text>
+          <button class="sm-button sm-text-button sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">
+            <sm-icon name="plus" size="14"/>新增见面
+          </button>
+        </view>
+        <view wx:for="{{meetups}}" wx:key="id" class="meetup-card">
+          <view class="meetup-top">
+            <text class="meetup-tag">{{item.combinationText}}</text>
+            <text class="meetup-status {{item.isConfirmed ? 'is-confirmed' : ''}}">{{item.statusText}}</text>
+          </view>
+          <view class="meetup-title">{{item.title}}</view>
+          <view class="meetup-meta sm-numeric">
+            <sm-icon name="clock" size="14" tone="muted"/>
+            <text>{{item.timeText}}</text>
+          </view>
+          <view class="meetup-meta">
+            <sm-icon name="compass" size="14" tone="muted"/>
+            <text class="grow">{{item.place}}{{item.address && item.address !== item.place ? ' · ' + item.address : ''}}</text>
+            <button class="sm-button sm-text-button sm-small map-btn" data-id="{{item.id}}" bindtap="openMap">地图</button>
+          </view>
+          <view class="sm-caption meetup-parties">{{item.participantsText}}</view>
+          <view wx:if="{{item.note}}" class="sm-muted meetup-note">{{item.note}}</view>
+          <view class="meetup-actions">
+            <button wx:if="{{item.canConfirm}}" class="sm-button sm-button-primary sm-small" data-id="{{item.id}}" data-decision="confirm" bindtap="replyMeetup" disabled="{{busy}}">确认见面</button>
+            <button wx:if="{{item.canReply}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" bindtap="openReschedule" disabled="{{busy}}">改期</button>
+            <button wx:if="{{item.isConfirmed}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" bindtap="addCalendar" disabled="{{busy}}">
+              <sm-icon name="calendar-days" size="14"/>加入日历
+            </button>
+            <button wx:if="{{item.canReply}}" class="sm-button sm-text-button sm-small sm-danger" data-id="{{item.id}}" data-decision="{{item.alreadyConfirmed ? 'cancel' : 'decline'}}" bindtap="replyMeetup" disabled="{{busy}}">{{item.alreadyConfirmed ? '取消' : '婉拒'}}</button>
+          </view>
+        </view>
+      </view>
+      <view class="message-bottom" id="group-bottom"/>
+    </scroll-view>
+
+    <view class="composer-area {{keyboard ? 'keyboard-active' : ''}}">
+      <view wx:if="{{notice}}" class="domain-notice {{noticeLeaving ? 'leaving' : ''}}" role="status">{{notice}}</view>
+      <view class="composer">
+        <button class="sm-button sm-icon-button sm-secondary" bindtap="openCreateMeetup" disabled="{{busy}}" aria-label="发起见面确认" hover-class="sm-pressed">
+          <sm-icon name="calendar-days" size="19"/>
+        </button>
+        <textarea value="{{text}}" bindinput="inputText" bindkeyboardheightchange="keyboard" placeholder="在三方群里发消息" aria-label="在三方群里发消息" maxlength="1000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
+        <button class="sm-button sm-button-primary sm-icon-button" bindtap="send" disabled="{{busy || !text}}" aria-label="发送消息" hover-class="sm-pressed">
+          <sm-icon name="arrow-up" tone="inverse" size="20"/>
+        </button>
+      </view>
+    </view>
+  </block>
+
+  <sm-sheet open="{{infoOpen}}" title="三方对接资料" busy="{{busy}}" bindclose="closeInfo">
+    <scroll-view class="sheet-scroll" scroll-y>
+      <view wx:if="{{match}}" class="sheet-pad">
+        <view class="sm-summary">
+          <view class="sm-caption">匹配房源</view>
+          <view class="sm-subtitle">{{match.listing.title}}</view>
+          <view class="sm-muted">{{listingLine}}</view>
+        </view>
+        <view wx:if="{{match.listing.facts}}" class="sm-fact">
+          <view class="label">公开房况</view>
+          <view class="value">{{match.listing.facts}}</view>
+        </view>
+        <view class="sm-fact">
+          <view class="label">买家找房摘要</view>
+          <view class="value">{{demandLine || '同城找房需求'}}</view>
+        </view>
+        <view class="sm-fact">
+          <view class="label">撮合经纪人</view>
+          <view class="value">{{match.broker.name}}{{match.broker.organization ? ' · ' + match.broker.organization : ''}}</view>
+        </view>
+        <view wx:if="{{reasonsText}}" class="sm-fact">
+          <view class="label">匹配依据</view>
+          <view class="value">{{reasonsText}}</view>
+        </view>
+        <view class="sm-actions">
+          <button wx:if="{{match.listing.photoCount}}" class="sm-button sm-outline" data-kind="photo" bindtap="viewMedia" disabled="{{busy}}">
+            <sm-icon name="image" size="16"/>查看照片（{{match.listing.photoCount}}）
+          </button>
+          <button wx:if="{{match.listing.videoCount}}" class="sm-button sm-outline" data-kind="video" bindtap="viewMedia" disabled="{{busy}}">
+            <sm-icon name="file-text" size="16"/>看房视频（{{match.listing.videoCount}}）
+          </button>
+          <button class="sm-button sm-button-primary" bindtap="openCreateMeetup" disabled="{{busy}}">
+            <sm-icon name="calendar-days" tone="inverse" size="16"/>发起见面确认
+          </button>
+        </view>
+      </view>
+    </scroll-view>
+  </sm-sheet>
+
+  <sm-sheet open="{{meetupSheetOpen}}" title="{{rescheduleId ? '调整见面时间与地点' : '发起见面确认'}}" busy="{{busy}}" bindclose="closeMeetupSheet">
+    <scroll-view class="sheet-scroll" scroll-y>
+      <view class="sheet-pad">
+        <view wx:if="{{!rescheduleId}}" class="sm-field">
+          <label class="sm-field-label">见面组合</label>
+          <picker range="{{comboOptions}}" range-key="label" value="{{comboIndex}}" bindchange="pickCombo" disabled="{{busy}}">
+            <view class="sm-picker">
+              <text>{{comboOptions[comboIndex].label}}</text>
+              <sm-icon name="chevron-right" tone="muted" size="16"/>
+            </view>
+          </picker>
+        </view>
+        <view class="sm-field">
+          <label class="sm-field-label">见面时间</label>
+          <view class="datetime">
+            <picker mode="date" value="{{formDate}}" bindchange="pickDate" disabled="{{busy}}">
+              <view class="sm-picker"><sm-icon name="calendar-days" tone="muted" size="16"/>{{formDate || '选择日期'}}</view>
+            </picker>
+            <picker mode="time" value="{{formTime}}" bindchange="pickTime" disabled="{{busy}}">
+              <view class="sm-picker"><sm-icon name="clock" tone="muted" size="16"/>{{formTime || '选择时间'}}</view>
+            </picker>
+          </view>
+        </view>
+        <view class="sm-field">
+          <view class="field-row">
+            <label class="sm-field-label">见面地点</label>
+            <button class="sm-button sm-text-button sm-small map-btn" bindtap="chooseLocation" disabled="{{busy}}">
+              <sm-icon name="compass" size="14"/>地图选点
+            </button>
+          </view>
+          <input class="sm-input" value="{{formPlace}}" data-key="formPlace" bindinput="inputField" placeholder="例如：奉贤南桥花园南门" maxlength="80" disabled="{{busy}}"/>
+        </view>
+        <view class="sm-field">
+          <label class="sm-field-label">详细地址（选填）</label>
+          <input class="sm-input" value="{{formAddress}}" data-key="formAddress" bindinput="inputField" placeholder="用于地图标点与导航" maxlength="160" disabled="{{busy}}"/>
+        </view>
+        <view wx:if="{{!rescheduleId}}" class="sm-field">
+          <label class="sm-field-label">备注（选填）</label>
+          <textarea class="sm-textarea" value="{{formNote}}" data-key="formNote" bindinput="inputField" placeholder="例如：提前十分钟在南门碰头" maxlength="240" auto-height disabled="{{busy}}"/>
+        </view>
+        <button class="sm-button sm-button-primary full-submit" bindtap="submitMeetup" disabled="{{busy}}" hover-class="sm-pressed">
+          <sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>
+          {{rescheduleId ? '发送改期确认单' : '发送见面确认单'}}
+        </button>
+      </view>
+    </scroll-view>
+  </sm-sheet>
+  <sm-feedback/>
+</view>

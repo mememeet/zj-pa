@@ -12,6 +12,14 @@ import {
   upload,
 } from "../../lib/api";
 import { confirmedSummary, roleName } from "../../lib/assistant-summary";
+import type { MatchCard, MatchOverview, MatchSuggestion } from "../../lib/broker-match";
+import {
+  demandText,
+  formatYuan,
+  listingText,
+  openPublicListingMedia,
+  payForMatch,
+} from "../../lib/broker-match";
 import type { UploadFile } from "../../lib/chat-files";
 import { pickFiles } from "../../lib/chat-files";
 import { allowed, available } from "../../lib/connectors";
@@ -95,6 +103,46 @@ Page({
     brokerSeed: {},
     chosen: null,
     viewingNote: "",
+    matchLeads: null as {
+      listings: NonNullable<MatchOverview["listings"]>;
+      demands: NonNullable<MatchOverview["demands"]>;
+      summary: string;
+    } | null,
+    matchSuggestions: [] as (MatchSuggestion & {
+      listingLine: string;
+      demandLine: string;
+      reasonsText: string;
+      feeText: string;
+    })[],
+    matchCards: [] as (MatchCard & {
+      listingLine: string;
+      demandLine: string;
+      reasonsText: string;
+      feeText: string;
+      statusLabel: string;
+      canAgree: boolean;
+      waitingPeer: boolean;
+      canOpenGroup: boolean;
+      canViewMedia: boolean;
+    })[],
+    selectedSuggestion: null as
+      | (MatchSuggestion & {
+          listingLine: string;
+          demandLine: string;
+          reasonsText: string;
+          feeText: string;
+        })
+      | null,
+    inviteNote: "",
+    payMatch: null as
+      | (MatchCard & {
+          listingLine: string;
+          demandLine: string;
+          feeText: string;
+        })
+      | null,
+    payConsent: false,
+    payError: "",
   },
   onResize() {
     this.setData({ shellStyle: shellStyle() });
@@ -182,6 +230,7 @@ Page({
         else this.setData({ error: "项目资料已更新或链接已失效。" });
       }
       await this.receiveHandoff();
+      void this.loadMatches(id, generation);
     } catch (e) {
       if (this._alive)
         this.setData({
@@ -849,6 +898,7 @@ Page({
   },
   threadchange(e: WechatMiniprogram.CustomEvent<Thread>) {
     this.update(e.detail);
+    void this.loadMatches();
   },
   continue() {
     this.setData({ returning: false, scrollTop: this._scrollTop || 0 }, () => {
@@ -916,6 +966,7 @@ Page({
         if (this._alive) this.setData({ entering: false });
       }, motion.panel);
       void call("preferences", { lastAssistant: id }).catch(() => undefined);
+      void this.loadMatches(id, generation);
     } catch (e) {
       toast(e);
     } finally {
@@ -976,6 +1027,203 @@ Page({
     threads.clear();
     wx.removeStorageSync("soulmate:entered");
     wx.reLaunch({ url: "/pages/home/index" });
+  },
+  async loadMatches(assistantId = this.data.id, generation = this._generation) {
+    if (!assistantId) return;
+    try {
+      const overview = await call<MatchOverview>("brokerMatch", {
+        assistantId,
+        action: "overview",
+      });
+      if (!this._alive || this.data.id !== assistantId || generation !== this._generation) return;
+      const feeText = formatYuan(overview.feeCents);
+      const listings = overview.listings || [];
+      const demands = overview.demands || [];
+      const matchLeads =
+        overview.approved && (listings.length || demands.length)
+          ? {
+              listings,
+              demands,
+              summary: `同城卖家房源 ${listings.length} 套 · 同城买家需求 ${demands.length} 条`,
+            }
+          : null;
+      const matchSuggestions = (overview.suggestions || []).map((item) => ({
+        ...item,
+        listingLine: listingText(item.listing),
+        demandLine: demandText(item.demand.summary),
+        reasonsText: item.reasons.join(" · "),
+        feeText,
+      }));
+      const matchCards = (overview.matches || [])
+        .filter((m) => m.status !== "closed")
+        .map((m) => {
+          const isParty = m.myRole === "buyer" || m.myRole === "seller";
+          const paid = m.myPayment === "paid";
+          const canAgree = isParty && m.status === "invited" && !paid;
+          const waitingPeer = isParty && m.status === "invited" && paid;
+          const canOpenGroup = m.status === "open";
+          const statusLabel =
+            m.status === "open"
+              ? m.meetupsCount
+                ? `三方群已开通 · ${m.meetupsCount} 个见面确认`
+                : "三方群已开通"
+              : m.status === "declined"
+                ? m.myPayment === "refund_review"
+                  ? "对方已婉拒 · 已付费用待退回"
+                  : "已婉拒"
+                : m.myRole === "broker"
+                  ? `等待双方确认付款（买家${m.buyerPayment === "paid" ? "已付" : "待付"} · 卖家${m.sellerPayment === "paid" ? "已付" : "待付"}）`
+                  : waitingPeer
+                    ? `已支付 ¥${formatYuan(m.feeCents)} · 等待对方同意并付款`
+                    : `点击同意需先微信支付 ¥${formatYuan(m.feeCents)}`;
+          return {
+            ...m,
+            listingLine: listingText(m.listing),
+            demandLine: demandText(m.demand?.summary),
+            reasonsText: (m.reasons || []).join(" · "),
+            feeText: formatYuan(m.feeCents),
+            statusLabel,
+            canAgree,
+            waitingPeer,
+            canOpenGroup,
+            canViewMedia: m.myRole !== "seller" && !!(m.listing.photoCount || m.listing.videoCount),
+          };
+        });
+      this.setData({ matchLeads, matchSuggestions, matchCards });
+    } catch {
+      // Optional matching deck must never interrupt the primary chat thread.
+    }
+  },
+  openInviteSheet(e: WechatMiniprogram.CustomEvent) {
+    const key = e.currentTarget.dataset.key as string;
+    const target = (this.data.matchSuggestions as { key: string }[]).find((x) => x.key === key);
+    if (!target) return;
+    this.setData({ selectedSuggestion: target, inviteNote: "" });
+  },
+  closeInviteSheet() {
+    this.setData({ selectedSuggestion: null, inviteNote: "" });
+  },
+  inputInviteNote(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+    this.setData({ inviteNote: e.detail.value });
+  },
+  async confirmInvite() {
+    const item = this.data.selectedSuggestion;
+    if (!item || this.data.busy) return;
+    this.setData({ busy: true });
+    try {
+      await call("brokerMatch", {
+        assistantId: this.data.id,
+        action: "invite",
+        listingId: item.listing.id,
+        listingRevision: item.listing.revision,
+        demandId: item.demand.demandId,
+        demandRevision: item.demand.revision,
+        brokerNote: (this.data.inviteNote || "").trim(),
+      });
+      if (!this._alive) return;
+      this.setData({ selectedSuggestion: null, inviteNote: "" });
+      feedback("已向买卖双方发送撮合邀请", "success");
+      await this.loadMatches();
+    } catch (e) {
+      toast(e);
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
+  },
+  openPaySheet(e: WechatMiniprogram.CustomEvent) {
+    const id = e.currentTarget.dataset.id as string;
+    const target = (this.data.matchCards as { id: string }[]).find((m) => m.id === id);
+    if (!target) return;
+    this.setData({ payMatch: target, payConsent: false, payError: "" });
+  },
+  closePaySheet() {
+    if (this.data.busy) return;
+    this.setData({ payMatch: null, payConsent: false, payError: "" });
+  },
+  togglePayConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+    this.setData({ payConsent: e.detail.value.includes("yes"), payError: "" });
+  },
+  async confirmMatchPay() {
+    const target = this.data.payMatch;
+    if (!target || !this.data.payConsent || this.data.busy) return;
+    this.setData({ busy: true, payError: "" });
+    try {
+      const result = await payForMatch(call, this.data.id, target.id, target.feeCents);
+      if (!this._alive) return;
+      this.setData({ payMatch: null, payConsent: false, payError: "" });
+      await this.loadMatches();
+      if (result.opened) {
+        feedback("双方已付款，三方群聊已开通", "success");
+        wx.navigateTo({
+          url: `/pages/group/index?assistantId=${this.data.id}&matchId=${target.id}`,
+        });
+      } else if (result.paid) {
+        feedback("支付成功，等待对方同意并付款后建群", "success");
+      } else {
+        feedback("支付结果待核对，请稍后刷新查看", "info");
+      }
+    } catch (e) {
+      if (this._alive)
+        this.setData({ payError: e instanceof Error ? e.message : "微信支付未完成，请重试。" });
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
+  },
+  async declineMatch(e: WechatMiniprogram.CustomEvent) {
+    if (this.data.busy) return;
+    const id = e.currentTarget.dataset.id as string;
+    const modal = await wx.showModal({
+      title: "婉拒本次撮合",
+      content: "婉拒后不会加入本次三方群聊，对方如已付款将自动进入退费核查。",
+      confirmText: "确认婉拒",
+    });
+    if (!modal.confirm) return;
+    this.setData({ busy: true });
+    try {
+      await call("brokerMatch", { assistantId: this.data.id, action: "decline", matchId: id });
+      if (!this._alive) return;
+      feedback("已婉拒本次撮合", "info");
+      await this.loadMatches();
+    } catch (err) {
+      toast(err);
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
+  },
+  async checkMatchStatus() {
+    if (this.data.busy) return;
+    this.setData({ busy: true });
+    try {
+      await this.loadMatches();
+      feedback("已更新撮合状态", "info");
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
+  },
+  openGroupChat(e: WechatMiniprogram.CustomEvent) {
+    const id = e.currentTarget.dataset.id as string;
+    if (!id) return;
+    wx.navigateTo({ url: `/pages/group/index?assistantId=${this.data.id}&matchId=${id}` });
+  },
+  async openMatchMedia(e: WechatMiniprogram.CustomEvent) {
+    if (this.data.busy) return;
+    const id = e.currentTarget.dataset.id as string;
+    const kind = e.currentTarget.dataset.kind as "photo" | "video";
+    const card = (this.data.matchCards as MatchCard[]).find((m) => m.id === id);
+    const suggestion = !card
+      ? (this.data.matchSuggestions as MatchSuggestion[]).find((s) => s.key === id)
+      : undefined;
+    const listing = card?.listing || suggestion?.listing;
+    if (!listing) return;
+    this.setData({ busy: true });
+    try {
+      const count = kind === "video" ? listing.videoCount || 0 : listing.photoCount || 0;
+      await openPublicListingMedia(call, this.data.id, listing.id, listing.revision, kind, count);
+    } catch (err) {
+      toast(err);
+    } finally {
+      if (this._alive) this.setData({ busy: false });
+    }
   },
   onShareAppMessage() {
     return { title: "知己 · 和小安一起安家", path: "/pages/home/index" };
