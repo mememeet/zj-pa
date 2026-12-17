@@ -95,6 +95,8 @@ Page({
     formNote: "",
     billingSummaryLine: "",
     hasCommissionPlan: false,
+    cardsExpanded: false,
+    cardsSummary: "",
     dealView: null as
       | (DealCommission & {
           feeText: string;
@@ -149,6 +151,12 @@ Page({
   },
   inputText(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     this.setData({ text: e.detail.value });
+  },
+  toggleCards() {
+    this._userToggledCards = true;
+    this.setData({ cardsExpanded: !this.data.cardsExpanded }, () => {
+      if (this.data.cardsExpanded && this._alive) this.setData({ scrollInto: "group-bottom" });
+    });
   },
   applyState(state: GroupState | DirectChatState, scrollBottom = false) {
     const isDirect = this.data.mode === "direct" || "connect" in state;
@@ -221,6 +229,23 @@ Page({
           isNoDeal: rawDeal.status === "no_deal",
         }
       : null;
+    const confirmedMeetups = meetups.filter((m) => m.isConfirmed).length;
+    const summaryParts: string[] = [];
+    if (meetups.length) {
+      summaryParts.push(
+        confirmedMeetups ? `看房已确认 ${confirmedMeetups}/${meetups.length}` : `看房待确认 ${meetups.length}`,
+      );
+    }
+    if (hasCommissionPlan) {
+      summaryParts.push(
+        dealView ? `成交 ${dealView.dealPriceWan}万 · ${dealView.badgeText}` : "成交后 1‰（未成交 ¥0）",
+      );
+    }
+    const cardsSummary = summaryParts.join(" · ");
+    const cardsExpanded = this._userToggledCards
+      ? this.data.cardsExpanded
+      : messages.length === 0 ||
+        (!!dealView && (dealView.canConfirmDeal || dealView.canPayCommission));
     this.setData(
       {
         loading: false,
@@ -232,6 +257,8 @@ Page({
         reasonsText: reasons.join("；"),
         billingSummaryLine,
         hasCommissionPlan,
+        cardsSummary,
+        cardsExpanded,
         dealView,
         messages,
         meetups,

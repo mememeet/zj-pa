@@ -654,6 +654,7 @@ function createService({
           "evidence",
           "creditAdjust",
           "creditAppealReview",
+          "resolveDeal",
         ].includes(arg.action),
         "运营操作未开放。",
       );
@@ -687,6 +688,17 @@ function createService({
         requireValue(typeof arg.input.approve === "boolean", "请选择通过或驳回申诉。");
         const reason = string(arg.input.reason || "", 300);
         requireValue(arg.input.approve || reason.length > 0, "驳回申诉时请填写原因。");
+      } else if (arg.action === "resolveDeal") {
+        id(arg.input.dealId);
+        requireValue(
+          ["confirm_price", "mark_no_deal"].includes(arg.input.decision),
+          "请选择有效的成交复核裁定。",
+        );
+        requireValue(string(arg.input.reason || "", 300).length > 0, "请填写成交复核说明。");
+        if (arg.input.dealPriceWan !== undefined && arg.input.dealPriceWan !== "") {
+          const p = Number(arg.input.dealPriceWan);
+          requireValue(Number.isFinite(p) && p > 0 && p <= 1000000, "成交价范围无效。");
+        }
       } else {
         id(arg.input.case);
         requireValue(

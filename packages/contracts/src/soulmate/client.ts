@@ -205,6 +205,24 @@ export interface OpsBrokerDetail {
   history: OpsSubmissionHistory[];
   events: OpsReviewEvent[];
 }
+export interface OpsDealSummary {
+  id: string;
+  target_kind: "broker_match" | "direct_connect";
+  target_id: string;
+  listing_title: string;
+  deal_price_wan: number;
+  commission_cents: number;
+  proposed_by: "buyer" | "seller" | "broker";
+  buyer_confirmed: boolean;
+  seller_confirmed: boolean;
+  buyer_applies: boolean;
+  seller_applies: boolean;
+  buyer_payment_status: string;
+  seller_payment_status: string;
+  status: "proposed" | "confirmed_unpaid" | "paid" | "no_deal";
+  created_at: string;
+  updated_at: string;
+}
 export interface OpsHome {
   mode: "production" | "isolated";
   stats: {
@@ -219,12 +237,14 @@ export interface OpsHome {
     restrictedAccounts?: number;
     expelledAccounts?: number;
     pendingAppeals?: number;
+    pendingDeals?: number;
   };
   brokers: OpsBrokerSummary[];
   listings: Listing[];
   cases: Journey[];
   credits?: OpsCreditAccount[];
   appeals?: OpsCreditAppeal[];
+  deals?: OpsDealSummary[];
 }
 export interface Bootstrap {
   brokerReviewer?: boolean;

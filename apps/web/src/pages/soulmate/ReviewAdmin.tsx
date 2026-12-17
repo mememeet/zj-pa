@@ -86,13 +86,15 @@ export function ReviewAdmin() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [opsMode, setOpsMode] = useState<"production" | "isolated">("production");
   const [home, setHome] = useState<OpsHome | null>(null);
-  const [activeTab, setActiveTab] = useState<"brokers" | "listings" | "cases" | "credits">(
-    "brokers",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "brokers" | "listings" | "cases" | "credits" | "deals"
+  >("brokers");
   const [creditTargetId, setCreditTargetId] = useState("");
   const [creditEventCode, setCreditEventCode] = useState<CreditOpsEventCode>("chat_misconduct");
   const [creditReason, setCreditReason] = useState("");
   const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
+  const [dealNotes, setDealNotes] = useState<Record<string, string>>({});
+  const [dealPrices, setDealPrices] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<string>("pending");
   const [roleFilter, setRoleFilter] = useState<string>("");
   const [riskFilter, setRiskFilter] = useState<string>("");
@@ -329,6 +331,16 @@ export function ReviewAdmin() {
                 {t`信用与申诉`}
                 {(home?.stats.pendingAppeals || 0) > 0 && (
                   <span className="ops-count">{home?.stats.pendingAppeals}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`ops-tab ${activeTab === "deals" ? "active" : ""}`}
+                onClick={() => setActiveTab("deals")}
+              >
+                {t`1‰ 成交复核`}
+                {(home?.stats.pendingDeals || 0) > 0 && (
+                  <span className="ops-count">{home?.stats.pendingDeals}</span>
                 )}
               </button>
             </nav>
@@ -1435,6 +1447,108 @@ export function ReviewAdmin() {
                   ))
                 )}
               </section>
+            </div>
+          )}
+
+          {activeTab === "deals" && (
+            <div className="ops-simple-list">
+              <div className="ops-status-bar">
+                <span className="ops-status-chip active">
+                  {t`全部成交登记`} <span>{(home?.deals || []).length}</span>
+                </span>
+                <span className="ops-status-chip">
+                  {t`待确认 / 待结算`} <span>{home?.stats.pendingDeals || 0}</span>
+                </span>
+              </div>
+              {(home?.deals || []).length === 0 ? (
+                <div className="ops-empty-state">
+                  <p>{t`暂无 1‰ 成交登记或异议记录。`}</p>
+                </div>
+              ) : (
+                (home?.deals || []).map((deal) => (
+                  <article key={deal.id} className="ops-simple-card">
+                    <div className="ops-simple-card-head">
+                      <h3>
+                        {deal.listing_title} ·{" "}
+                        {deal.target_kind === "direct_connect" ? t`无经纪人直连` : t`经纪人三方撮合`}
+                      </h3>
+                      <span
+                        className={`ops-badge status-${deal.status === "paid" ? "approved" : deal.status === "no_deal" ? "rejected" : "pending"}`}
+                      >
+                        {deal.status === "paid"
+                          ? t`已结清`
+                          : deal.status === "no_deal"
+                            ? t`未成交（¥0）`
+                            : deal.status === "confirmed_unpaid"
+                              ? t`已核价待支付`
+                              : t`待双方核价`}
+                      </span>
+                    </div>
+                    <p style={{ margin: 0 }}>
+                      {t`登记成交价`}：<strong>{deal.deal_price_wan} 万元</strong> ·{" "}
+                      {t`1‰ 平台费`}：<strong>¥{(deal.commission_cents / 100).toFixed(2)}</strong>
+                    </p>
+                    <p className="sm-muted" style={{ margin: 0 }}>
+                      {t`买家`}：{deal.buyer_confirmed ? t`已确认` : t`待确认`}（
+                      {deal.buyer_applies ? deal.buyer_payment_status : t`订阅免付`}） · {t`卖家`}
+                      ：{deal.seller_confirmed ? t`已确认` : t`待确认`}（
+                      {deal.seller_applies ? deal.seller_payment_status : t`订阅免付`}）
+                    </p>
+                    {deal.status !== "paid" && (
+                      <div className="ops-credit-form">
+                        <input
+                          type="number"
+                          placeholder={t`复核成交价（万元，默认 ${deal.deal_price_wan}）`}
+                          value={dealPrices[deal.id] ?? ""}
+                          onChange={(e) =>
+                            setDealPrices((prev) => ({ ...prev, [deal.id]: e.target.value }))
+                          }
+                        />
+                        <input
+                          type="text"
+                          placeholder={t`必填：网签凭证核验或裁定说明`}
+                          value={dealNotes[deal.id] ?? ""}
+                          onChange={(e) =>
+                            setDealNotes((prev) => ({ ...prev, [deal.id]: e.target.value }))
+                          }
+                        />
+                        <div className="ops-card-actions">
+                          <Button
+                            size="sm"
+                            disabled={action.pending || !(dealNotes[deal.id] || "").trim()}
+                            onClick={() =>
+                              operate("resolveDeal", {
+                                dealId: deal.id,
+                                decision: "confirm_price",
+                                dealPriceWan: dealPrices[deal.id]
+                                  ? Number(dealPrices[deal.id])
+                                  : deal.deal_price_wan,
+                                reason: (dealNotes[deal.id] || "").trim(),
+                              })
+                            }
+                          >
+                            {t`核定成交价并生成结算`}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={action.pending || !(dealNotes[deal.id] || "").trim()}
+                            onClick={() =>
+                              operate("resolveDeal", {
+                                dealId: deal.id,
+                                decision: "mark_no_deal",
+                                reason: (dealNotes[deal.id] || "").trim(),
+                              })
+                            }
+                          >
+                            {t`裁定未成交（¥0）`}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                ))
+              )}
             </div>
           )}
         </main>

@@ -1,6 +1,10 @@
 .confirmed-summary{flex:none;display:flex;align-items:center;align-self:flex-start;gap:6px;margin:0 18px 6px 54px;height:32px;max-width:calc(100% - 72px);color:var(--sm-muted);font-size:13px;}
 .confirmed-summary text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
 .confirmed-summary sm-icon{flex:none;}
+.group-bar{flex:none;display:flex;align-items:center;gap:10px;margin:0 16px 8px;padding:8px 14px;border:1px solid var(--sm-line);border-radius:14px;background:var(--sm-secondary);}
+.group-bar-toggle{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}
+.group-bar-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sm-ink);font-weight:550;}
+.group-bar-cta{flex:none;color:var(--sm-deep);font-weight:600;}
 
 .messages{flex:1;height:0;padding:8px 20px 22px;}
 .meetup-section{margin-bottom:20px;}

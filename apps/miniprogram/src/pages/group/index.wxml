@@ -18,6 +18,14 @@
     <sm-icon name="chevron-right" size="14" tone="muted"/>
   </button>
 
+  <view wx:if="{{match && !keyboard && (meetups.length || hasCommissionPlan)}}" class="group-bar">
+    <button class="group-bar-toggle" bindtap="toggleCards" hover-class="sm-pressed">
+      <text class="group-bar-text">{{cardsSummary}}</text>
+      <text class="group-bar-cta">{{cardsExpanded ? '收起' : '展开'}}</text>
+    </button>
+    <button wx:if="{{hasCommissionPlan && (!dealView || dealView.isNoDeal)}}" class="sm-button sm-text-button sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记成交</button>
+  </view>
+
   <sm-state wx:if="{{loading}}" class="sm-fill" label="{{mode === 'direct' ? '正在打开买卖直聊' : '正在打开三方群聊'}}"/>
   <sm-state wx:elif="{{error && !match}}" class="sm-fill" kind="error" label="{{error}}" action="重新加载" bindretry="refresh"/>
 
@@ -38,7 +46,7 @@
         </block>
       </view>
 
-      <view wx:if="{{meetups.length}}" class="meetup-section">
+      <view wx:if="{{meetups.length && cardsExpanded}}" class="meetup-section">
         <view class="meetup-section-head">
           <text class="sm-caption">见面与看房确认（{{meetups.length}}）</text>
           <button class="sm-button sm-text-button sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">
@@ -73,7 +81,7 @@
           </view>
         </view>
       </view>
-      <view wx:if="{{hasCommissionPlan}}" class="meetup-section">
+      <view wx:if="{{hasCommissionPlan && cardsExpanded}}" class="meetup-section">
         <view class="meetup-section-head">
           <text class="sm-caption">成交后 1‰ 平台手续费</text>
           <button wx:if="{{!dealView || dealView.isNoDeal}}" class="sm-button sm-text-button sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记成交价</button>

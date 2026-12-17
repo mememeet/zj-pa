@@ -512,7 +512,11 @@ function listingRow(view: Details, t: Thread, l: MarketListing, changed?: (state
     body: [
       l.facts,
       l.review_note && `审核意见 · ${l.review_note}`,
-      [audience, (pending || active) && l.photoCount ? `照片 ${l.photoCount} 张` : ""]
+      [
+        audience,
+        (pending || active) && l.photoCount ? `照片 ${l.photoCount} 张` : "",
+        (pending || active) && l.videoCount ? `视频 ${l.videoCount} 段` : "",
+      ]
         .filter(Boolean)
         .join(" · "),
     ]
