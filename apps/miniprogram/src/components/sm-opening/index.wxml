@@ -5,10 +5,23 @@
     <view class="sheen"/>
   </view>
   <view wx:else class="greet">
-    <view class="mascot">
-      <view class="lantern"/>
-      <image class="elephant" src="/assets/xiaoan.png" mode="aspectFit"/>
+    <view class="stage">
+      <view class="bubble">欢迎你过来</view>
+      <view class="mascot">
+        <view class="lantern"/>
+        <image class="elephant" src="/assets/xiaoan.png" mode="aspectFit"/>
+      </view>
     </view>
-    <text class="line">欢迎来到你的生活空间</text>
+    <view class="place" aria-label="真我空间，平权世界">
+      <view class="glyph">真</view>
+      <view class="glyph">我</view>
+      <view class="glyph">空</view>
+      <view class="glyph">间</view>
+      <view class="glyph comma">，</view>
+      <view class="glyph">平</view>
+      <view class="glyph">权</view>
+      <view class="glyph">世</view>
+      <view class="glyph">界</view>
+    </view>
   </view>
 </view>

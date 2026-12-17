@@ -1,5 +1,5 @@
 <view wx:if="{{mounted}}" class="sidebar-layer {{visible?'is-open':''}}"><view class="sidebar-backdrop" catchtap="close" catchtouchmove="stop" aria-label="收起侧栏"/><view class="sidebar" aria-label="知己工作区导航"><view class="sidebar-head">
-<button class="wordmark" disabled="{{busy}}" bindtap="home" aria-label="Soulmate，返回智能体地图" hover-class="sm-pressed">Soulmate</button>
+<button class="wordmark sm-brand" disabled="{{busy}}" bindtap="home" aria-label="知己 Soulmate，返回智能体地图" hover-class="sm-pressed"><image class="for-light" src="/assets/logo-vertical.png" mode="aspectFit"/><image class="for-dark" src="/assets/logo-vertical-on-dark.png" mode="aspectFit"/></button>
 <button class="overview {{activeId==='overview'?'is-current':''}}" bindtap="total" disabled="{{busy}}" aria-label="{{overviewName}}，总览知己" hover-class="sm-pressed"><sm-bot-face size="26"/><text>{{overviewName}}</text></button>
 </view>
 <button class="sm-button sm-outline new" disabled="{{busy}}" bindtap="create" hover-class="sm-pressed"><sm-icon name="plus" size="17"/>新建知己</button>
@@ -12,4 +12,5 @@
 <scroll-view scroll-y class="other-domains" aria-hidden="{{!expanded}}"><button wx:for="{{domains}}" wx:key="id" data-label="{{item.short}}" bindtap="pending" hover-class="sm-row-pressed"><sm-icon name="{{item.icon}}" tone="muted" size="18"/><text>{{item.label}}</text></button></scroll-view></view>
 <view class="footer"><view wx:if="{{notice}}" class="domain-notice {{noticeLeaving?'leaving':''}}" role="status" aria-live="polite">{{notice}}</view>
 <button data-kind="connections" bindtap="panel" aria-label="连接器" hover-class="sm-pressed"><view class="tiles"><view/><view/><view/><view class="plus"><view/></view></view></button>
+<button data-kind="systemMessages" bindtap="panel" class="sysmsg-btn" aria-label="系统消息" hover-class="sm-pressed"><sm-icon name="bell" size="21"/><text wx:if="{{unreadSystemMessages>0}}" class="sysmsg-badge">{{unreadSystemMessages>99?'99+':unreadSystemMessages}}</text></button>
 <button data-kind="my" bindtap="panel" aria-label="我的" hover-class="sm-pressed"><sm-icon name="user-round" size="22"/></button></view></view></view>

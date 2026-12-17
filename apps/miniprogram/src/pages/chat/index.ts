@@ -117,6 +117,9 @@ Page({
     sendingText: "",
     partialReply: "",
     handoffError: "",
+    systemUnread: 0,
+    systemBannerTitle: "",
+    systemBannerSeverity: "",
     intake: null,
     intakeOpen: false,
     propertyTypes: ["不限", "新房", "二手房"],
@@ -469,6 +472,7 @@ Page({
         canRetry: true,
         label: j.error || "事项整理暂未完成",
       }));
+    const sysMsg = thread.system_messages || boot()?.system_messages;
     this.setData({
       ...patch,
       thread,
@@ -482,6 +486,9 @@ Page({
       cards,
       confirmed,
       roleLabel: roleName(thread.assistant.role),
+      systemUnread: sysMsg?.unread_count || 0,
+      systemBannerTitle: sysMsg?.latest_unread?.title || "",
+      systemBannerSeverity: sysMsg?.latest_unread?.severity || "",
       proposals: (thread.proposals || [])
         .filter(
           (p) =>
@@ -999,7 +1006,14 @@ Page({
     });
   },
   close() {
-    this.setData({ sheet: "", sheetId: "" });
+    const sysMsg = boot()?.system_messages;
+    this.setData({
+      sheet: "",
+      sheetId: "",
+      systemUnread: sysMsg?.unread_count || 0,
+      systemBannerTitle: sysMsg?.latest_unread?.title || "",
+      systemBannerSeverity: sysMsg?.latest_unread?.severity || "",
+    });
   },
   threadchange(e: WechatMiniprogram.CustomEvent<Thread>) {
     this.update(e.detail);

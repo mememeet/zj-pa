@@ -1,5 +1,6 @@
 import type { Journey, Thread } from "@rakazo/contracts/soulmate-client";
 import { appointmentCalendar } from "./connectors";
+import { COMMUNITY_CHARTER, formatPaymentDeadline } from "./credit";
 import { beijingTime, fields, object, status } from "./detail-values";
 import type { Details, Field } from "./details";
 
@@ -177,7 +178,10 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     terms = object(data.terms),
     handling = object(data[`handling_${c.side}`]);
   const party = c.side === "buyer" || c.side === "seller",
-    ended = endedCase(c);
+    ended = endedCase(c),
+    credit = view.thread?.credit || view.boot.credit,
+    regretLeft = credit ? credit.regret_remaining : 1,
+    paymentCountdown = c.status === "consensus" ? formatPaymentDeadline(c.payment_due_at) : "";
   const brokers: Field = {
     key: "broker",
     label: "经纪人",
@@ -213,6 +217,17 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     ),
   });
   view.heading(data.conversation_open ? "共同会话" : "房源咨询");
+  if (c.participant_credits?.length) {
+    view.row(
+      "fact",
+      "参与方信用分",
+      c.participant_credits.map((p) => `${p.label} ${p.score_text}`).join(" · "),
+    );
+  }
+  if (!ended) {
+    view.row("quote", COMMUNITY_CHARTER.chatBrief);
+    view.link("查看完整社区公约", "credit");
+  }
   if (party && data.question) view.row("quote", `买家提问 · ${data.question}`);
   for (const message of c.messages) {
     const source =
@@ -305,11 +320,14 @@ export function renderCase(view: Details, c: CaseSnapshot) {
         "termsConfirm",
         { version: terms.version },
         [],
-        "我确认页面展示的这一版价格和全部交易条件。",
+        regretLeft > 0
+          ? "我确认以上价格和全部交易条件（成交 ✓）；知晓成交后 3 天内须向平台付款，且主账号终身仅剩 1 次反悔机会（首次毁约扣 5 分，第二次起扣 20 分并限权 30 天）。"
+          : "我确认以上价格和全部交易条件（成交 ✓）；知晓成交后 3 天内须向平台付款，且主账号终身反悔机会已用尽（再次单方毁约将扣 20 分并限权 30 天）。",
       );
   }
   const handlingReady = c.status === "consensus";
   if (handlingReady || handling.mode || c.evidence.length) view.heading("办理与交割");
+  if (paymentCountdown) view.row("fact", "平台付款提醒", paymentCountdown);
   if (handling.mode)
     view.text(
       `${handling.mode === "self" ? "自行办理" : "经纪服务"} · ${status(String(handling.status || ""))}`,
@@ -416,11 +434,29 @@ export function renderCase(view: Details, c: CaseSnapshot) {
       );
     view.caseAction(
       c,
-      "关闭本次对接",
+      data.consensus_at ? "成交后解除 / 反悔" : "关闭本次对接",
       "close",
       {},
-      fields(["text"]),
-      "我确认关闭本次对接，未结事项按原规则处理。",
+      data.consensus_at
+        ? [
+            {
+              key: "mutual_release",
+              label: "解除原因类型",
+              required: true,
+              value: "false",
+              options: [
+                { value: "false", label: "单方反悔 / 毁约（按公约计分）" },
+                { value: "true", label: "双方已友好协商一致解除（无责）" },
+              ],
+            },
+            ...fields(["text"]),
+          ]
+        : fields(["text"]),
+      data.consensus_at
+        ? regretLeft > 0
+          ? "若为单方毁约，将永久消耗主账号终身 1 次反悔机会并扣减 5 信用分；若双方友好协商解除请如实选择。"
+          : "主账号终身 1 次反悔机会已用尽，再次单方毁约（第二次反悔无效）将扣减 20 信用分并限权 30 天。"
+        : "我确认关闭本次对接，未结事项按原规则处理。",
     );
   }
 }

@@ -1,3 +1,5 @@
+import type { CaseParticipantCredit, CreditSummary } from "@rakazo/contracts/soulmate-client";
+
 export type Role = "buyer" | "seller" | "broker";
 export interface Assistant {
   id: string;
@@ -29,6 +31,7 @@ export interface Connection {
 export interface Bootstrap {
   review?: { seat: Role | "ops"; isolated: boolean };
   ops?: { allowed: boolean; mode: "production" | "isolated" };
+  credit?: CreditSummary;
   localRunner?: boolean;
   localCodex?: { ready: boolean; model: string };
   bridgeTicket?: string;
@@ -74,6 +77,8 @@ export interface Journey {
   data: Record<string, unknown>;
   messages: { id: string; body: string; kind: string }[];
   evidence: { kind: string; reference: string }[];
+  participant_credits?: CaseParticipantCredit[];
+  payment_due_at?: string | null;
 }
 export interface Proposal {
   id: string;
@@ -89,6 +94,7 @@ export interface AgentJob {
   lease_until?: string;
 }
 export interface Thread {
+  credit?: CreditSummary;
   proposals?: Proposal[];
   jobs?: AgentJob[];
   steps?: { job_id: string; execution_id: string; tool_name: string; status: string }[];

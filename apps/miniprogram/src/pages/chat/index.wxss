@@ -118,6 +118,12 @@
 .sub-deck{margin-bottom:0;}
 .sub-note{margin-top:4px;line-height:1.5;}
 .match-pill.is-sub-active{color:var(--sm-success);}
+.sysmsg-banner{display:flex;align-items:center;gap:8px;margin:6px 16px 4px;padding:9px 12px;border-radius:12px;border:1px solid var(--sm-line);background:var(--sm-paper);font-size:12px;text-align:left;}
+.sysmsg-banner.is-danger{border-color:#d97b7b;background:#fbeeed;color:#9f2828;}
+.sysmsg-banner.is-warning{border-color:#d6a96a;background:#fdf6ec;color:#8a5310;}
+.sysmsg-banner.is-positive{border-color:#8ac4a2;background:#eef8f2;color:#1f6d43;}
+.sysmsg-banner-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+.sysmsg-banner-count{flex-shrink:0;font-size:11px;opacity:.85;}
 .compact-details{margin-bottom:12px;}
 .plan-card{border:1.5px solid var(--sm-line);border-radius:16px;padding:14px 16px;margin-bottom:12px;background:var(--sm-paper);}
 .plan-card.is-selected{border-color:var(--sm-deep);background:var(--sm-mist);}

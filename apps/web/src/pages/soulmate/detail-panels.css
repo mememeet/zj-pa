@@ -607,3 +607,179 @@
   flex: none;
   margin-top: 4px;
 }
+
+/* Community charter & credit score UI */
+.sm-credit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.sm-credit-hero {
+  border: 1px solid var(--sm-line);
+  border-radius: 20px;
+  padding: 20px;
+  background: var(--sm-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sm-credit-score-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sm-credit-score {
+  display: block;
+  font-size: 34px;
+  line-height: 1.15;
+  font-weight: 700;
+  margin-top: 4px;
+  letter-spacing: -0.5px;
+}
+.sm-credit-tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--sm-line);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sm-ink);
+}
+.sm-credit-hero.is-restricted .sm-credit-tier,
+.sm-credit-hero.is-expelled .sm-credit-tier {
+  border-color: #d97b7b;
+  color: #9f2828;
+}
+.sm-credit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sm-muted);
+}
+.sm-charter-card {
+  border: 1px solid var(--sm-line);
+  border-radius: 18px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+.sm-charter-onboarding {
+  width: 100%;
+  margin: 12px 0 18px;
+}
+.sm-charter-card h3 {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 0;
+}
+.sm-charter-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.sm-charter-list li strong {
+  display: block;
+  font-weight: 600;
+}
+.sm-charter-list li span {
+  color: var(--sm-muted);
+  font-size: 12px;
+}
+.sm-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sm-participant-credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sm-credit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sm-line);
+  font-size: 12px;
+}
+.sm-credit-pill.is-restricted,
+.sm-credit-pill.is-expelled {
+  border-color: #d97b7b;
+  color: #9f2828;
+}
+.sm-chat-charter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--sm-line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 14px 0;
+  font-size: 12px;
+  color: var(--sm-muted);
+}
+.sm-chat-charter-bar p {
+  margin: 0;
+  line-height: 1.6;
+}
+.sm-payment-deadline {
+  border: 1px solid var(--sm-line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 550;
+  margin: 0 0 12px;
+}
+.sm-credit-ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sm-ledger-row {
+  border-bottom: 1px solid var(--sm-line);
+  padding-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sm-ledger-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.sm-ledger-top .is-gain {
+  color: #1f6d43;
+  font-weight: 650;
+}
+.sm-ledger-top .is-loss {
+  color: #9f2828;
+  font-weight: 650;
+}
+.sm-ledger-reason {
+  font-size: 12px;
+  margin: 0;
+}
+.sm-appeal-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

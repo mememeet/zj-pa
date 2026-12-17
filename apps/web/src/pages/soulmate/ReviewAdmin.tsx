@@ -2,10 +2,12 @@ import { useLingui } from "@lingui/react/macro";
 import type {
   BrokerMaterialSlot,
   BrokerReturnField,
+  CreditOpsEventCode,
   OpsBrokerDetail,
   OpsBrokerSummary,
   OpsHome,
 } from "@rakazo/contracts/soulmate-client";
+import { CREDIT_OPS_EVENTS } from "@rakazo/contracts/soulmate-client";
 import { Button } from "@rakazo/ui-web";
 import { ExternalLink, RefreshCw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -84,7 +86,13 @@ export function ReviewAdmin() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [opsMode, setOpsMode] = useState<"production" | "isolated">("production");
   const [home, setHome] = useState<OpsHome | null>(null);
-  const [activeTab, setActiveTab] = useState<"brokers" | "listings" | "cases">("brokers");
+  const [activeTab, setActiveTab] = useState<"brokers" | "listings" | "cases" | "credits">(
+    "brokers",
+  );
+  const [creditTargetId, setCreditTargetId] = useState("");
+  const [creditEventCode, setCreditEventCode] = useState<CreditOpsEventCode>("chat_misconduct");
+  const [creditReason, setCreditReason] = useState("");
+  const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<string>("pending");
   const [roleFilter, setRoleFilter] = useState<string>("");
   const [riskFilter, setRiskFilter] = useState<string>("");
@@ -313,6 +321,16 @@ export function ReviewAdmin() {
                   {t`联调交易事项`}
                 </button>
               )}
+              <button
+                type="button"
+                className={`ops-tab ${activeTab === "credits" ? "active" : ""}`}
+                onClick={() => setActiveTab("credits")}
+              >
+                {t`信用与申诉`}
+                {(home?.stats.pendingAppeals || 0) > 0 && (
+                  <span className="ops-count">{home?.stats.pendingAppeals}</span>
+                )}
+              </button>
             </nav>
 
             <Button
@@ -1248,6 +1266,175 @@ export function ReviewAdmin() {
                   </article>
                 ))
               )}
+            </div>
+          )}
+
+          {activeTab === "credits" && (
+            <div className="ops-simple-list">
+              <div className="ops-status-bar">
+                <span className="ops-status-chip active">
+                  {t`待处理申诉`} <span>{home?.stats.pendingAppeals || 0}</span>
+                </span>
+                <span className="ops-status-chip">
+                  {t`受限账号`} <span>{home?.stats.restrictedAccounts || 0}</span>
+                </span>
+                <span className="ops-status-chip">
+                  {t`已清出账号`} <span>{home?.stats.expelledAccounts || 0}</span>
+                </span>
+              </div>
+
+              {(home?.appeals || []).length > 0 && (
+                <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <h3>{t`待审核信用申诉`}</h3>
+                  {(home?.appeals || []).map((ap) => (
+                    <article key={ap.id} className="ops-simple-card">
+                      <div className="ops-simple-card-head">
+                        <h3>
+                          {ap.owner_hint} · {ap.label} ({ap.delta}分)
+                        </h3>
+                        <span className="ops-badge status-pending">{t`待复核`}</span>
+                      </div>
+                      <p className="sm-muted" style={{ margin: 0 }}>
+                        {t`原裁定原因`}：{ap.reason || "—"}
+                      </p>
+                      <p style={{ margin: 0 }}>
+                        {t`用户申诉理由`}：{ap.appeal_reason}
+                      </p>
+                      <input
+                        type="text"
+                        placeholder={t`审核说明（驳回必填）`}
+                        value={appealNotes[ap.id] || ""}
+                        onChange={(e) =>
+                          setAppealNotes((prev) => ({ ...prev, [ap.id]: e.target.value }))
+                        }
+                      />
+                      <div className="ops-card-actions">
+                        <Button
+                          size="sm"
+                          disabled={action.pending}
+                          onClick={() =>
+                            operate("creditAppealReview", {
+                              ledgerId: ap.id,
+                              approve: true,
+                              reason: appealNotes[ap.id] || "",
+                            })
+                          }
+                        >
+                          {t`通过申诉并冲正恢复`}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={action.pending || !(appealNotes[ap.id] || "").trim()}
+                          onClick={() =>
+                            operate("creditAppealReview", {
+                              ledgerId: ap.id,
+                              approve: false,
+                              reason: (appealNotes[ap.id] || "").trim(),
+                            })
+                          }
+                        >
+                          {t`驳回申诉`}
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+
+              <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <h3>{t`主账号信用台账与裁定`}</h3>
+                {!(home?.credits || []).length ? (
+                  <div className="ops-empty-panel">{t`暂无账号信用记录。`}</div>
+                ) : (
+                  (home?.credits || []).map((acct) => (
+                    <article key={acct.account_id} className="ops-simple-card">
+                      <div className="ops-simple-card-head">
+                        <h3>
+                          {acct.owner_hint} · {acct.score_text}（{acct.tier_label}）
+                        </h3>
+                        <span
+                          className={`ops-badge status-${acct.status === "expelled" ? "rejected" : acct.status === "restricted" ? "suspended" : "approved"}`}
+                        >
+                          {acct.status === "expelled"
+                            ? t`已清出`
+                            : acct.status === "restricted"
+                              ? t`受限`
+                              : t`正常`}
+                        </span>
+                      </div>
+                      <p className="sm-muted" style={{ margin: 0 }}>
+                        {t`角色`}：{acct.roles.length ? acct.roles.join(" / ") : t`未建角`} ·{" "}
+                        {t`公约`}：{acct.charter_accepted ? t`已同意` : t`未签署`} · {t`终身反悔`}：
+                        {acct.regret_used ? t`已用尽` : t`剩 1 次`} · {t`违约次数`}{" "}
+                        {acct.violation_count}
+                      </p>
+                      <div className="ops-card-actions">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setCreditTargetId((cur) =>
+                              cur === acct.account_id ? "" : acct.account_id,
+                            );
+                            setCreditReason("");
+                          }}
+                        >
+                          {creditTargetId === acct.account_id ? t`收起裁定` : t`信用裁定 / 加分`}
+                        </Button>
+                      </div>
+                      {creditTargetId === acct.account_id && (
+                        <div
+                          style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}
+                        >
+                          <select
+                            value={creditEventCode}
+                            onChange={(e) =>
+                              setCreditEventCode(e.target.value as CreditOpsEventCode)
+                            }
+                          >
+                            {CREDIT_OPS_EVENTS.map((ev) => (
+                              <option key={ev.code} value={ev.code}>
+                                {ev.label}（
+                                {ev.basePoints > 0 ? `+${ev.basePoints}` : ev.basePoints}
+                                分）
+                              </option>
+                            ))}
+                          </select>
+                          <p className="sm-muted" style={{ margin: 0 }}>
+                            {CREDIT_OPS_EVENTS.find((ev) => ev.code === creditEventCode)?.hint}
+                          </p>
+                          <input
+                            type="text"
+                            placeholder={t`必填：裁定依据或突出贡献说明`}
+                            value={creditReason}
+                            onChange={(e) => setCreditReason(e.target.value)}
+                          />
+                          <div className="ops-card-actions">
+                            <Button
+                              size="sm"
+                              disabled={action.pending || !creditReason.trim()}
+                              onClick={() => {
+                                operate("creditAdjust", {
+                                  accountId: acct.account_id,
+                                  eventCode: creditEventCode,
+                                  reason: creditReason.trim(),
+                                });
+                                setCreditTargetId("");
+                                setCreditReason("");
+                              }}
+                            >
+                              {creditEventCode === "fake_info_expel"
+                                ? t`确认核实虚假并清出账号`
+                                : t`确认执行信用裁定`}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  ))
+                )}
+              </section>
             </div>
           )}
         </main>

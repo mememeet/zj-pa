@@ -2,8 +2,11 @@ import type {
   Bootstrap,
   BrokerBoardItem,
   CatalogItem,
+  CreditProfile,
+  CreditSummary,
   Listing,
   OverviewState,
+  SystemMessagesResponse,
   Thread,
 } from "@rakazo/contracts/soulmate-client";
 import { confirmedSummary } from "./assistant-summary";
@@ -12,6 +15,7 @@ import { brokerRoleLabel, certTypeLabel, returnFieldLabels } from "./broker-onbo
 import type { BuyerCard, propertyChoice } from "./buyer-details";
 import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
+import { COMMUNITY_CHARTER, formatCreditScore } from "./credit";
 import type { CaseSnapshot } from "./detail-case";
 import { caseStatus, renderCase, renderSellerCases } from "./detail-case";
 import { names, status } from "./detail-values";
@@ -84,6 +88,8 @@ export interface DetailClient {
 }
 const titles: Record<string, string> = {
   my: "我的",
+  credit: "我的信用分与社区公约",
+  systemMessages: "系统消息",
   overviewPermissions: "数据与授权",
   memories: "我的记忆",
   connections: "连接器",
@@ -129,6 +135,8 @@ export class Details {
   brokerSeed?: Partial<Record<"name" | "city" | "organization" | "area", string>>;
   notice = "";
   overview: OverviewState | undefined;
+  creditProfile: CreditProfile | undefined;
+  systemMessages: SystemMessagesResponse | undefined;
   total = 0;
   offset = 0;
   filters: Record<string, string> | null = null;
@@ -181,6 +189,8 @@ export class Details {
       models: "plug",
 
       assets: "file-text",
+      credit: "shield-check",
+      systemMessages: "bell",
       overviewPermissions: "shield-check",
       demand: "house",
       properties: "grid-2x2",
@@ -202,7 +212,8 @@ export class Details {
       if (val !== null && val !== undefined && val !== "")
         this.row(
           "fact",
-          (this.kind === "demand" ? buyerNames[key] : names[key]) || "其他",
+          (this.kind === "demand" ? buyerNames[key] : names[key]) ||
+            (/[\u4e00-\u9fff]/.test(key) ? key : "其他"),
           String(val),
         );
   }
@@ -392,6 +403,22 @@ export class Details {
     if (this.thread && ["broker", "seller", "demand"].includes(kind)) await loadMandates(this);
     if (kind === "overviewPermissions")
       this.overview = await this.client.call<OverviewState>("overviewState");
+    if (kind === "credit") {
+      this.creditProfile = await this.client.call<CreditProfile>("creditProfile");
+      this.boot = { ...this.boot, credit: this.creditProfile.summary };
+      this.changed(undefined, this.boot);
+    }
+    if (kind === "systemMessages") {
+      this.systemMessages = await this.client.call<SystemMessagesResponse>("systemMessages");
+      this.boot = {
+        ...this.boot,
+        system_messages: {
+          unread_count: this.systemMessages.unread_count,
+          latest_unread: this.systemMessages.items.find((x) => !x.read_at) || null,
+        },
+      };
+      this.changed(undefined, this.boot);
+    }
     this.render();
   }
   private async readListings(values: Record<string, string>) {
@@ -480,6 +507,11 @@ export class Details {
           if (parsed.getTime() <= Date.now()) throw Error("请选择未来的看房时间。");
           payload.time = parsed.toISOString();
         }
+        if (op === "close") {
+          if (!payload.reason && typeof payload.text === "string") payload.reason = payload.text;
+          if (payload.mutual_release === "true") payload.mutual_release = true;
+          else if (payload.mutual_release === "false") payload.mutual_release = false;
+        }
         await this.business(
           "journey",
           op,
@@ -539,7 +571,214 @@ export class Details {
       else this.text("当前账号没有审核权限。");
       return;
     }
+    if (this.kind === "systemMessages") {
+      const box = this.systemMessages;
+      const items = box?.items || [];
+      const unread = box?.unread_count || 0;
+      this.rows.push({
+        key: "sysmsg-summary",
+        kind: "summary",
+        label: unread > 0 ? `${unread} 条未读` : "全部已读",
+        caption: "系统消息（信用变动 · 违约提醒 · 申诉结果）",
+        value: b.credit
+          ? `当前主账号信用分 ${b.credit.score_text}（${b.credit.tier_label}）`
+          : "主账号实时推送",
+      });
+      if (unread > 0) {
+        this.button(
+          "全部标为已读",
+          async () => {
+            this.systemMessages = await this.client.call<SystemMessagesResponse>(
+              "markSystemMessagesRead",
+              { all: true },
+            );
+            this.boot = {
+              ...this.boot,
+              system_messages: { unread_count: 0, latest_unread: null },
+            };
+            this.changed(undefined, this.boot);
+          },
+          [],
+          undefined,
+          "check",
+          "outline",
+        );
+      }
+      this.link("查看我的信用分与完整公约", "credit");
+      this.heading("消息列表");
+      if (!items.length) {
+        this.text(
+          "暂无系统消息。当账号发生信用加分、扣分、反悔、限权、清出或申诉结果时，将实时推送到这里。",
+        );
+        return;
+      }
+      for (const msg of items) {
+        const actions: NonNullable<Row["actions"]> = [];
+        if (!msg.read_at) {
+          actions.push({
+            key: this.command("标为已读", async () => {
+              this.systemMessages = await this.client.call<SystemMessagesResponse>(
+                "markSystemMessagesRead",
+                { id: msg.id },
+              );
+              this.boot = {
+                ...this.boot,
+                system_messages: {
+                  unread_count: this.systemMessages.unread_count,
+                  latest_unread: this.systemMessages.items.find((x) => !x.read_at) || null,
+                },
+              };
+              this.changed(undefined, this.boot);
+            }),
+            label: "标为已读",
+          });
+        }
+        actions.push({
+          key: this.command(msg.meta?.can_appeal ? "查看并申诉" : "查看信用明细", async () => {
+            await this.navigate("credit");
+          }),
+          label: msg.meta?.can_appeal ? "去申诉" : "信用明细",
+          destructive: msg.severity === "danger",
+        });
+        this.rows.push({
+          key: `sysmsg-${msg.id}`,
+          kind: "record",
+          label: msg.title,
+          caption: `${msg.read_at ? "已读" : "未读"} · ${msg.created_at.slice(0, 16).replace("T", " ")}`,
+          badge:
+            msg.severity === "danger"
+              ? "严重提醒"
+              : msg.severity === "warning"
+                ? "扣分提醒"
+                : msg.severity === "positive"
+                  ? "加分/恢复"
+                  : "通知",
+          body: msg.body,
+          actions,
+        });
+      }
+      return;
+    }
+    if (this.kind === "credit") {
+      const summary = this.creditProfile?.summary || b.credit;
+      const scoreText = summary ? summary.score_text : formatCreditScore(80);
+      const tierLabel = summary?.tier_label || "信用良好";
+      this.rows.push({
+        key: "credit-summary",
+        kind: "summary",
+        label: scoreText,
+        caption: "个人主账号信用分（全角色共用）",
+        value: `${tierLabel} · 满分 100 分（初始 80 分）`,
+      });
+      this.row(
+        "fact",
+        "终身反悔机会",
+        summary?.regret_used ? "已使用（0 / 1 次）" : "剩余 1 / 1 次（首次毁约扣 5 分）",
+      );
+      this.row(
+        "fact",
+        "社区公约状态",
+        summary?.charter_accepted ? `已签署（${summary.charter_version || "v1"}）` : "待签署",
+      );
+      if (summary?.status === "expelled") {
+        this.text(
+          "该账号因发布虚假信息等严重违约已被清出平台；如认为误判，可在下方记录 7 日内申诉。",
+        );
+      } else if (summary?.status === "restricted") {
+        this.text("当前处于信用受限状态，暂时无法发起新发布、新对接或新成交。");
+      }
+      if (summary && !summary.charter_accepted) {
+        this.button(
+          "同意并签署《安家社区公约》",
+          async () => {
+            const res = await this.client.call<{ credit: CreditSummary }>("acceptCharter", {
+              version: COMMUNITY_CHARTER.version,
+              agreed: true,
+            });
+            this.boot = { ...this.boot, credit: res.credit };
+            this.creditProfile = await this.client.call<CreditProfile>("creditProfile");
+            this.changed(undefined, this.boot);
+          },
+          [],
+          "我已阅读并承诺遵守《安家社区公约》（初始 80 分，全角色共用）。",
+          "shield-check",
+          "primary",
+        );
+      }
+      if (this.creditProfile?.quiz_eligible) {
+        this.button(
+          "完成公约学习修复（+3 分）",
+          async () => {
+            this.creditProfile = await this.client.call<CreditProfile>("completeCharterQuiz", {});
+            this.boot = { ...this.boot, credit: this.creditProfile.summary };
+            this.changed(undefined, this.boot);
+          },
+          [],
+          "我已完成《安家社区公约》守约学习，申请低分修复（封顶 75 分，每年限 1 次）。",
+          "check",
+          "outline",
+        );
+      }
+      this.heading(COMMUNITY_CHARTER.title);
+      for (const rule of COMMUNITY_CHARTER.rules) {
+        this.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
+      }
+      this.text(COMMUNITY_CHARTER.paymentRule);
+      this.text(COMMUNITY_CHARTER.decaySummary);
+      this.heading("信用变动明细");
+      const ledger = this.creditProfile?.ledger || [];
+      if (!ledger.length) {
+        this.text("暂无加扣分记录。当前保持初始 80 分良好信用。");
+      } else {
+        for (const item of ledger) {
+          const sign = item.delta >= 0 ? `+${item.delta}` : String(item.delta);
+          const appealText =
+            item.appeal_status === "pending"
+              ? " · 申诉审核中"
+              : item.appeal_status === "approved"
+                ? " · 申诉已通过"
+                : item.appeal_status === "rejected"
+                  ? " · 申诉已驳回"
+                  : "";
+          this.row(
+            "fact",
+            `${item.label}（${sign}分）`,
+            `${formatCreditScore(item.score_before)} → ${formatCreditScore(item.score_after)}${item.reason ? ` · ${item.reason}` : ""}${appealText}`,
+          );
+          const within7d = Date.now() - Date.parse(item.created_at) <= 7 * 86400 * 1000;
+          if (item.delta < 0 && item.appeal_status === "none" && within7d) {
+            this.button(
+              `申诉：${item.label}`,
+              async (values) => {
+                this.creditProfile = await this.client.call<CreditProfile>("submitCreditAppeal", {
+                  ledgerId: item.id,
+                  reason: values.reason,
+                });
+                this.boot = { ...this.boot, credit: this.creditProfile.summary };
+                this.changed(undefined, this.boot);
+              },
+              [{ key: "reason", label: "申诉说明", type: "textarea", required: true }],
+              "提交后将由平台运营核实，7 日内可申诉一次。",
+              undefined,
+              "outline",
+            );
+          }
+        }
+      }
+      return;
+    }
     if (this.kind === "my") {
+      const unreadCount = b.system_messages?.unread_count || 0;
+      this.link(
+        b.credit
+          ? `我的信用分（${b.credit.score_text} · ${b.credit.tier_label}）`
+          : "我的信用分（80分 · 信用良好）",
+        "credit",
+      );
+      this.link(
+        unreadCount > 0 ? `系统消息（${unreadCount} 条未读）` : "系统消息",
+        "systemMessages",
+      );
       if (b.brokerReviewer)
         this.action("经纪人入驻审核", async () => {
           await wx.navigateTo({ url: "/pages/admin/index" });

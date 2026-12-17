@@ -61,7 +61,7 @@ test("the first open holds the logo, brings in the elephant, then leaves the hom
   assert.equal(instance.data.phase, "disperse");
   assert.equal(advance(queue), 600);
   assert.equal(instance.data.phase, "greet");
-  assert.equal(advance(queue), 2800);
+  assert.equal(advance(queue), 4000);
   assert.equal(instance.data.phase, "leave");
   assert.equal(advance(queue), 500);
   assert.equal(instance.data.phase, "");
@@ -86,7 +86,7 @@ test("a played opening stays down and leaving halfway will not replay it", async
   assert.equal(queue.filter(Boolean).length, 0);
 });
 
-test("the opening uses the vertical logo, the elephant, and one welcome line", async () => {
+test("the opening uses the vertical logo, the elephant, and the welcome line", async () => {
   const markup = await readFile(
     new URL("../src/components/sm-opening/index.wxml", import.meta.url),
     "utf8",
@@ -98,7 +98,8 @@ test("the opening uses the vertical logo, the elephant, and one welcome line", a
   assert.match(markup, /\/assets\/logo-vertical-gray\.png/);
   assert.match(markup, /\/assets\/logo-vertical\.png/);
   assert.match(markup, /\/assets\/xiaoan\.png/);
-  assert.match(markup, /欢迎来到你的生活空间/);
+  assert.match(markup, /欢迎你过来/);
+  assert.match(markup, /aria-label="真我空间，平权世界"/);
   assert.match(home, /<sm-opening\/>/);
   assert.equal(page.usingComponents["sm-opening"], "/components/sm-opening/index");
 });

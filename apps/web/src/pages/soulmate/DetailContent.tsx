@@ -10,8 +10,19 @@ import {
   extractSellerStructuredPatch,
 } from "@rakazo/contracts/soulmate-property";
 import { Button, Input } from "@rakazo/ui-web";
-import { Bell, Brain, ChevronRight, FileText, LogOut, Palette, Plug, Plus } from "lucide-react";
+import {
+  Bell,
+  Brain,
+  ChevronRight,
+  FileText,
+  LogOut,
+  Palette,
+  Plug,
+  Plus,
+  ShieldCheck,
+} from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
+import { CreditPanel } from "./CreditPanel";
 import { Connections, Mortgage } from "./DetailForms";
 import type { ActionForm, CatalogItem, Field, Panel } from "./DetailPages";
 import { Facts } from "./Facts";
@@ -97,6 +108,14 @@ export function DetailContent(props: Props) {
     return (
       <>
         <p className="sm-profile-mark">Soulmate</p>
+        {row(
+          t`我的信用分`,
+          () => open({ kind: "credit" }),
+          boot.credit
+            ? `${boot.credit.score_text} · ${boot.credit.tier_label}`
+            : t`80分 · 信用良好`,
+          <ShieldCheck />,
+        )}
         {row(t`我的记忆`, () => open({ kind: "memories" }), undefined, <Brain />)}
         {row(t`外观`, () => open({ kind: "appearance" }), undefined, <Palette />)}
         {row(t`通知`, () => open({ kind: "notifications" }), undefined, <Bell />)}
@@ -115,6 +134,8 @@ export function DetailContent(props: Props) {
         </Button>
       </>
     );
+  if (current.kind === "credit")
+    return <CreditPanel boot={boot} busy={busy} run={run} updateBoot={updateBoot} />;
   if (current.kind === "appearance")
     return (
       <fieldset className="sm-radio-list">
@@ -413,7 +434,7 @@ export function DetailContent(props: Props) {
         {demand && row(t`查看或修改购房需求`, () => open({ kind: "demand" }))}
         <details open={!profile.fields.city}>
           <summary>
-            <Facts values={[profile.location, profile.criteria]} /> <small>{t`筛选`}</small>
+            {[profile.location, profile.criteria, t`筛选`].filter(Boolean).join(" · ")}
           </summary>
           <form
             className="sm-search"
@@ -852,9 +873,9 @@ export function DetailContent(props: Props) {
           </div>
         ) : (
           <p>
-            <Facts
-              values={[profile.serviceLocation, profile.service.name, profile.service.organization]}
-            />
+            {[profile.serviceLocation, profile.service.name, profile.service.organization]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
         )}
         {thread.business.broker?.review_note && <p>{thread.business.broker.review_note}</p>}
@@ -880,7 +901,7 @@ export function DetailContent(props: Props) {
                     required: true,
                   },
                 ],
-                consent: t`我同意服务约定，确认提交真实资料并等待审核。`,
+                consent: t`我同意服务约定与《安家社区公约》，确认提交真实资料（一次发布虚假将清出平台）并等待审核。`,
                 submit: async (values, client) => {
                   await business(
                     client,

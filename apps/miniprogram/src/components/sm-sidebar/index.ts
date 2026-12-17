@@ -21,6 +21,7 @@ Component({
     assistants: [],
     overviewName: "",
     domains: [],
+    unreadSystemMessages: 0,
   },
   observers: {
     open(value: boolean) {
@@ -66,6 +67,7 @@ Component({
         })),
         overviewName: boot()?.overview?.name || overviewCache()?.name || "小知",
         domains: overviewCache()?.domains?.filter((d) => !d.available) || [],
+        unreadSystemMessages: boot()?.system_messages?.unread_count || 0,
       });
     },
     close() {

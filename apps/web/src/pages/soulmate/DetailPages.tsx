@@ -1,7 +1,12 @@
 import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { SellerHome } from "@rakazo/contracts/soulmate-client";
-import { homeSummary, submitHome } from "@rakazo/contracts/soulmate-client";
+import {
+  COMMUNITY_CHARTER,
+  formatPaymentDeadline,
+  homeSummary,
+  submitHome,
+} from "@rakazo/contracts/soulmate-client";
 import { Button, Dialog, DialogContent, DialogTitle, Input, Textarea } from "@rakazo/ui-web";
 import {
   Bell,
@@ -145,6 +150,7 @@ export function DetailPages(props: Props) {
   const title = current
     ? {
         my: t`我的`,
+        credit: t`我的信用分与社区公约`,
         memories: t`我的记忆`,
         connections: t`连接`,
         appearance: t`外观`,
@@ -282,6 +288,11 @@ export function DetailPages(props: Props) {
         const payload: Record<string, unknown> = { ...data, ...values };
         if (typeof payload.time === "string" && payload.time)
           payload.time = new Date(`${payload.time}+08:00`).toISOString();
+        if (action === "close") {
+          if (!payload.reason && typeof payload.text === "string") payload.reason = payload.text;
+          if (payload.mutual_release === "true") payload.mutual_release = true;
+          else if (payload.mutual_release === "false") payload.mutual_release = false;
+        }
         for (const k of ["price", "fee", "version", "appointment_revision", "terms_version"])
           if (payload[k] !== undefined && payload[k] !== "") payload[k] = Number(payload[k]);
         await business(client, "journey", action, { case: caseId, revision, data: payload }, name);
@@ -410,7 +421,7 @@ export function DetailPages(props: Props) {
           ? []
           : [{ key: "evidence_ref", label: t`产权核验资料凭据`, required: true }]),
       ],
-      consent: t`我确认本人身份、房屋发布权和以上公开展示内容，同意提交审核。`,
+      consent: t`我确认本人身份、房屋发布权和以上公开展示内容真实有效，知晓《安家社区公约》「一次发布虚假清出平台」的规定，同意提交审核。`,
       submit: async (values, client) => {
         await business(
           client,
@@ -429,7 +440,11 @@ export function DetailPages(props: Props) {
       terms = object(c.data.terms),
       handling = object(c.data[`handling_${c.side}`]);
     const isParty = c.side === "buyer" || c.side === "seller",
-      ended = ["closed", "completed", "dispute", "withdrawal_review"].includes(c.status);
+      ended = ["closed", "completed", "dispute", "withdrawal_review"].includes(c.status),
+      participants = c.participant_credits || [],
+      credit = thread?.credit || boot.credit,
+      regretLeft = credit ? credit.regret_remaining : 1,
+      paymentCountdown = c.status === "consensus" ? formatPaymentDeadline(c.payment_due_at) : "";
     return (
       <>
         <div className="sm-detail-summary">
@@ -438,6 +453,22 @@ export function DetailPages(props: Props) {
           <p>
             {t`参考总价`} <b>{c.price_wan}</b> {t`万元`}
           </p>
+          {participants.length > 0 && (
+            <section className="sm-participant-credits" aria-label={t`参与方信用分`}>
+              {participants.map((p) => (
+                <span key={`${p.role}:${p.label}`} className={`sm-credit-pill is-${p.tier}`}>
+                  <strong>{p.label}</strong>
+                  <span>{p.score_text}</span>
+                </span>
+              ))}
+            </section>
+          )}
+        </div>
+        <div className="sm-chat-charter-bar">
+          <p>{COMMUNITY_CHARTER.chatBrief}</p>
+          <Button variant="text" size="sm" onClick={() => open({ kind: "credit" })}>
+            {t`查看社区公约`}
+          </Button>
         </div>
         <div className="sm-timeline">
           {[t`确认需求`, t`房源核实与对接`, t`预约看房`, t`确认交易条件`, t`办理与交割`].map(
@@ -527,7 +558,13 @@ export function DetailPages(props: Props) {
             <>
               {c.side === "buyer" &&
                 row(t`提出看房预约`, () =>
-                  confirm(t`提出看房预约`, "book", {}, t`我确认提交此看房时间。`, fields(["time"])),
+                  confirm(
+                    t`提出看房预约`,
+                    "book",
+                    {},
+                    t`我确认提交此看房时间，并遵守社区公约准时赴约（改期或取消请提前 4 小时沟通）。`,
+                    fields(["time"]),
+                  ),
                 )}
               {c.side === "seller" &&
                 row(t`回复预约`, () =>
@@ -602,12 +639,14 @@ export function DetailPages(props: Props) {
                 ),
               )}
               {Object.keys(terms).length > 0 &&
-                row(t`确认当前版本`, () =>
+                row(t`确认当前版本（成交 ✓）`, () =>
                   confirm(
-                    t`确认当前交易条件`,
+                    t`确认当前交易条件（成交 ✓）`,
                     "termsConfirm",
                     { version: terms.version },
-                    t`我确认页面展示的这一版价格和全部交易条件。`,
+                    regretLeft > 0
+                      ? t`我确认以上价格和交易条件；知晓成交后 3 天内须向平台付款，且主账号终身仅剩 1 次反悔机会（首次毁约扣 5 分，第二次起扣 20 分并限权 30 天）。`
+                      : t`我确认以上价格和交易条件；知晓成交后 3 天内须向平台付款，且主账号终身反悔机会已用尽（再次单方毁约将扣 20 分并限权 30 天）。`,
                   ),
                 )}
             </>
@@ -615,6 +654,11 @@ export function DetailPages(props: Props) {
         </section>
         <section className="sm-detail-section">
           <h2>{t`办理与交割`}</h2>
+          {paymentCountdown && (
+            <p className="sm-payment-deadline" role="status">
+              {paymentCountdown}
+            </p>
+          )}
           {!!handling.mode && (
             <p>
               <Facts
@@ -760,13 +804,31 @@ export function DetailPages(props: Props) {
               row(t`恢复自主找房`, () =>
                 confirm(t`恢复自主找房`, "resume", {}, t`当前有效委托已结束，我确认恢复自主找房。`),
               )}
-            {row(t`关闭本次对接`, () =>
+            {row(c.data.consensus_at ? t`成交后解除 / 反悔` : t`关闭本次对接`, () =>
               confirm(
-                t`关闭本次对接`,
+                c.data.consensus_at ? t`成交后解除 / 反悔` : t`关闭本次对接`,
                 "close",
                 {},
-                t`我确认关闭本次对接，相关未结事项仍按原规则处理。`,
-                fields(["text"]),
+                c.data.consensus_at
+                  ? regretLeft > 0
+                    ? t`若为单方毁约，将永久消耗主账号终身 1 次反悔机会并扣减 5 信用分；若双方友好协商解除请如实选择。`
+                    : t`主账号终身 1 次反悔机会已用尽，再次单方毁约（第二次反悔无效）将扣减 20 信用分并限权 30 天。`
+                  : t`我确认关闭本次对接，相关未结事项仍按原规则处理。`,
+                c.data.consensus_at
+                  ? [
+                      {
+                        key: "mutual_release",
+                        label: t`解除方式`,
+                        required: true,
+                        value: "false",
+                        options: [
+                          { value: "false", label: t`单方反悔 / 毁约（按公约计分）` },
+                          { value: "true", label: t`双方已友好协商一致解除（无责）` },
+                        ],
+                      },
+                      ...fields(["text"]),
+                    ]
+                  : fields(["text"]),
               ),
             )}
           </section>

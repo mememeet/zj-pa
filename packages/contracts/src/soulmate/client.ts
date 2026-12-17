@@ -1,4 +1,12 @@
+import type {
+  CaseParticipantCredit,
+  CreditSummary,
+  OpsCreditAccount,
+  OpsCreditAppeal,
+  SystemMessageSummary,
+} from "./credit.js";
 import type { CanonicalPropertyRecord, ProvenanceMeta } from "./property-schema.js";
+export * from "./credit.js";
 
 export type Role = "buyer" | "seller" | "broker";
 export interface Assistant {
@@ -208,16 +216,23 @@ export interface OpsHome {
     total: number;
     pendingListings: number;
     activeCases: number;
+    restrictedAccounts?: number;
+    expelledAccounts?: number;
+    pendingAppeals?: number;
   };
   brokers: OpsBrokerSummary[];
   listings: Listing[];
   cases: Journey[];
+  credits?: OpsCreditAccount[];
+  appeals?: OpsCreditAppeal[];
 }
 export interface Bootstrap {
   brokerReviewer?: boolean;
   overview?: { name: string };
   review?: { seat: Role | "ops"; isolated: boolean };
   ops?: { allowed: boolean; mode: "production" | "isolated" };
+  credit?: CreditSummary;
+  system_messages?: SystemMessageSummary;
   localRunner?: boolean;
   localCodex?: { ready: boolean; model: string };
   bridgeTicket?: string;
@@ -342,6 +357,8 @@ export interface Journey {
   data: Record<string, unknown>;
   messages: { id: string; body: string; kind: string }[];
   evidence: { kind: string; reference: string }[];
+  participant_credits?: CaseParticipantCredit[];
+  payment_due_at?: string | null;
 }
 export interface Proposal {
   action?: string;
@@ -434,6 +451,8 @@ export function submitHome(home: SellerHome, values: Record<string, string>) {
   };
 }
 export interface Thread {
+  credit?: CreditSummary;
+  system_messages?: SystemMessageSummary;
   propertyHistory?: CatalogItem[];
   lastSearch?: {
     messageId: string;

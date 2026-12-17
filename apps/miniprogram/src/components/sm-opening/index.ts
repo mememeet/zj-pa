@@ -2,7 +2,7 @@ const SEEN = "soulmate:opening";
 const STEPS: Array<[string, number]> = [
   ["logo", 2600],
   ["disperse", 600],
-  ["greet", 2800],
+  ["greet", 4000],
   ["leave", 500],
 ];
 const state = {

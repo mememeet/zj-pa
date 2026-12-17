@@ -1,7 +1,7 @@
 .sidebar-layer{position:fixed;inset:0;z-index:30;}.sidebar-backdrop{position:absolute;inset:0;background:#11182733;backdrop-filter:blur(4px);opacity:0;transition:opacity var(--motion-panel);}.sidebar{position:absolute;inset:0 auto 0 0;width:280px;max-width:85vw;padding:var(--chrome-top,64px) 16px max(6px,env(safe-area-inset-bottom));background:var(--sm-paper);color:var(--sm-ink);border-right:1px solid var(--sm-line);box-shadow:20px 0 60px #0e1a3022;display:flex;flex-direction:column;transform:translateX(-100%);transition:transform var(--motion-panel) var(--motion-curve);}.is-open .sidebar{transform:translateX(0);}.is-open .sidebar-backdrop{opacity:1;}
 .sidebar-head,.overview,.assistant,.more-trigger,.footer,.footer button,.other-domains button{display:flex;align-items:center;}
 .sidebar-head{justify-content:space-between;gap:12px;flex:none;}
-.wordmark{font-size:21px;letter-spacing:-.8px;font-weight:750;padding-left:6px;flex:none;line-height:44px;}
+.wordmark{display:block;padding-left:2px;}
 .overview{min-width:0;height:44px;padding:0 8px;gap:7px;font-size:14px;font-weight:600;border-radius:14px;}
 .overview sm-bot-face,.avatar{flex:none;}
 .overview text,.assistant-role,.assistant-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -31,3 +31,6 @@
 .plus view{transform:rotate(90deg);}
 @media(max-height:500px){.sidebar{padding-top:var(--status-top,20px);}.expanded .other-domains{height:52px;}.sidebar-head{padding-right:50px;}.new{margin:0;}.sidebar-label{margin-top:0;}}
 @media(prefers-reduced-motion:reduce){.sidebar,.sidebar-backdrop,.chev,.other-domains{transition:none;}}
+
+.sysmsg-btn{position:relative;}
+.sysmsg-badge{position:absolute;top:2px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#b92b27;color:#fff;font-size:10px;line-height:16px;text-align:center;font-weight:650;}

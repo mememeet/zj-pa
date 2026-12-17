@@ -148,6 +148,12 @@ const publicOps = new Set([
   "brokerMaterialCommit",
   "brokerMaterialUrl",
   "brokerVerifyStep",
+  "creditProfile",
+  "acceptCharter",
+  "submitCreditAppeal",
+  "completeCharterQuiz",
+  "systemMessages",
+  "markSystemMessagesRead",
 ]);
 function requireValue(test, message) {
   if (!test) throw new PublicError(message);
@@ -640,9 +646,15 @@ function createService({
     }
     if (op === "reviewOperation" || op === "opsOperation") {
       requireValue(
-        ["reviewListing", "reviewBroker", "testReceipt", "brokerTestReceipt", "evidence"].includes(
-          arg.action,
-        ),
+        [
+          "reviewListing",
+          "reviewBroker",
+          "testReceipt",
+          "brokerTestReceipt",
+          "evidence",
+          "creditAdjust",
+          "creditAppealReview",
+        ].includes(arg.action),
         "运营操作未开放。",
       );
       requireValue(
@@ -650,7 +662,32 @@ function createService({
         "请核对审核操作内容。",
       );
       if (arg.action.startsWith("review")) arg.input = normalize(arg.action, arg.input);
-      else {
+      else if (arg.action === "creditAdjust") {
+        const allowedEvents = new Set([
+          "fake_info_expel",
+          "deal_regret_repeat",
+          "payment_overdue",
+          "chat_misconduct",
+          "info_inaccurate",
+          "verified_listing_contribution",
+          "valid_report_contribution",
+          "broker_dual_praise",
+        ]);
+        id(arg.input.accountId);
+        requireValue(allowedEvents.has(arg.input.eventCode), "请选择有效的信用事件类型。");
+        requireValue(string(arg.input.reason || "", 300).length > 0, "请填写信用裁定或奖励说明。");
+        if (arg.input.caseId) id(arg.input.caseId);
+        if (arg.input.roleContext !== undefined)
+          requireValue(
+            ["buyer", "seller", "broker", "general"].includes(arg.input.roleContext),
+            "信用角色上下文无效。",
+          );
+      } else if (arg.action === "creditAppealReview") {
+        id(arg.input.ledgerId);
+        requireValue(typeof arg.input.approve === "boolean", "请选择通过或驳回申诉。");
+        const reason = string(arg.input.reason || "", 300);
+        requireValue(arg.input.approve || reason.length > 0, "驳回申诉时请填写原因。");
+      } else {
         id(arg.input.case);
         requireValue(
           Number.isInteger(arg.input.revision) && arg.input.revision > 0,
@@ -658,6 +695,17 @@ function createService({
         );
       }
       arg.input._fingerprint = fingerprint;
+    }
+    if (op === "acceptCharter") {
+      arg.version = string(arg.version || "v1", 20) || "v1";
+      requireValue(arg.agreed === true, "请先勾选同意《安家社区公约》。");
+    }
+    if (op === "submitCreditAppeal") {
+      id(arg.ledgerId);
+      requireValue(string(arg.reason || "", 500).length > 0, "请填写申诉说明。");
+    }
+    if (op === "markSystemMessagesRead" && arg.id !== undefined && arg.id !== "") {
+      id(arg.id);
     }
     if (op === "opsHome") {
       if (arg.status !== undefined && arg.status !== "")
