@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { database } from "./fixture.mjs";
@@ -70,7 +70,10 @@ test("Chinese ID card and USCC validators enforce real GB checksums and pluggabl
   assert.equal(validateCreditCode(VALID_USCC).valid, true);
   assert.equal(validateCreditCode(`${VALID_USCC.slice(0, 17)}0`).valid, false);
 
-  const verifier = createBrokerVerifier({ env: {} });
+  const unavailable = createBrokerVerifier({ env: {} });
+  assert.equal(unavailable.provider, "unavailable");
+  await assert.rejects(unavailable.verifyAll({}), /暂不可用/);
+  const verifier = createBrokerVerifier({ env: { BROKER_VERIFY_PROVIDER: "sandbox" } });
   assert.equal(verifier.provider, "sandbox");
 
   const mismatch = await verifier.verifyAll({
@@ -95,7 +98,41 @@ test("Chinese ID card and USCC validators enforce real GB checksums and pluggabl
   assert.ok(mismatch.blockers.some((b) => b.includes("姓名不一致")));
   assert.ok(mismatch.blockers.some((b) => b.includes("经营范围")));
 
-  // Pluggable custom adapter overrides default sandbox cleanly
+  // Missing OCR fields and inconsistent codes cannot be replaced by user input.
+  const incomplete = createBrokerVerifier({
+    env: {},
+    adapter: {
+      name: "offline-test",
+      ocrQualification: async () => ({ ok: true, holderName: "", certNo: "" }),
+      ocrAndCheckAgency: async ({ companyName }) => ({
+        ok: true,
+        companyName,
+        creditCode: "different",
+        businessScopeMatched: true,
+      }),
+    },
+  });
+  const unreadable = await incomplete.verifyQualification({
+    certType: "national_broker",
+    name: "示例",
+    certNo: "TEST1234",
+    materials: { qualification_cert: { file_id: "test-cert" } },
+  });
+  assert.equal(unreadable.status, "failed");
+  assert.equal(unreadable.name_matched, false);
+  const conflict = await incomplete.verifyAgency({
+    brokerType: "agency",
+    organization: "示例机构",
+    licenseCreditCode: VALID_USCC,
+    materials: {
+      business_license: { file_id: "test" },
+      employment_proof: { file_id: "test-authorization" },
+    },
+  });
+  assert.equal(conflict.status, "failed");
+  assert.ok(conflict.blockers.some((reason) => reason.includes("代码与填写内容不一致")));
+
+  // Pluggable custom adapter overrides configured adapters.
   const custom = createBrokerVerifier({
     adapter: {
       name: "custom-adapter",
@@ -147,7 +184,33 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
   const { db, rpc } = await database();
   try {
     const key = randomBytes(32).toString("base64");
-    const service = createService({ rpc, box: secretBox(key), idHashSecret: key });
+    // This adapter exists only in the offline database test. Production no longer
+    // silently receives positive sandbox responses when no provider is configured.
+    const brokerVerifier = createBrokerVerifier({
+      adapter: {
+        name: "offline-test",
+        ocrIdCard: async ({ claimedName, claimedIdNumber }) => ({
+          ok: true,
+          name: claimedName,
+          idNumber: claimedIdNumber,
+          validUntil: "长期",
+        }),
+        verifyFaceAndIdentity: async () => ({ ok: true, faceMatchScore: 96 }),
+        ocrQualification: async ({ certNo, holderName }) => ({
+          ok: true,
+          certNo,
+          holderName,
+          validUntil: "长期",
+        }),
+        ocrAndCheckAgency: async ({ companyName, creditCode }) => ({
+          ok: true,
+          companyName,
+          creditCode,
+          businessScopeMatched: true,
+        }),
+      },
+    });
+    const service = createService({ rpc, box: secretBox(key), idHashSecret: key, brokerVerifier });
 
     // Create production users: agency broker, individual broker, duplicate-ID attacker, production operator
     const agencyBot = (await rpc("prod-agency", "createAssistant", { role: "broker" })).assistant
@@ -221,7 +284,9 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
       },
       agreed: true,
     };
+    const originalRequest = randomUUID();
     const submitted = await service.dispatch("prod-agency", {
+      requestId: originalRequest,
       op: "business",
       input: {
         assistantId: agencyBot,
@@ -371,7 +436,7 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
           m.kind === "assistant" &&
           m.body.includes("【待补正】") &&
           m.body.includes("行业资格证") &&
-          m.body.includes("门店在职/挂靠证明"),
+          m.body.includes("机构接单授权书"),
       ),
       "Broker should receive return notification message in chat",
     );
@@ -460,6 +525,48 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
       input: { assistantId: agencyBot, channel: "business", action: "board", input: {} },
     });
     assert.ok(Array.isArray(boardRestored.result));
+
+    // Changing city reopens review and disables the original service immediately.
+    const move = await service.dispatch("prod-agency", {
+      op: "business",
+      input: {
+        assistantId: agencyBot,
+        channel: "business",
+        action: "applyBroker",
+        input: { ...agencyPayload, city: "南京市" },
+        label: "变更服务城市",
+      },
+    });
+    assert.equal(move.state.business.broker.city, "南京");
+    assert.equal(move.state.business.broker.status, "pending");
+    await assert.rejects(
+      service.dispatch("prod-agency", {
+        op: "businessRead",
+        input: { assistantId: agencyBot, channel: "business", action: "board", input: {} },
+      }),
+      /审核通过后/,
+    );
+    await service.dispatch("prod-ops", {
+      op: "opsOperation",
+      input: {
+        action: "reviewBroker",
+        input: { id: agencyId, decision: "approved", reason: "已复核新城市服务资格" },
+      },
+    });
+    await service.dispatch("prod-agency", {
+      op: "business",
+      requestId: originalRequest,
+      input: {
+        assistantId: agencyBot,
+        channel: "business",
+        action: "applyBroker",
+        input: agencyPayload,
+        label: "提交房产中介经纪人入驻资料",
+      },
+    });
+    const afterReplay = await rpc("prod-agency", "state", { assistantId: agencyBot });
+    assert.equal(afterReplay.business.broker.status, "approved");
+    assert.equal(afterReplay.business.broker.city, "南京");
 
     // 4. Isolated review ops stays strictly isolated from production data
     await rpc("iso-ops", "bootstrap");

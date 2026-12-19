@@ -216,6 +216,8 @@ test("private application lifecycle, owner and role boundaries, audited decision
       license: await upload(owner, assistantId, "license"),
     },
   };
+  await assert.rejects(call(owner, organization));
+  organization.documents.authorization = await upload(owner, assistantId, "authorization");
   await call(owner, organization);
   await assert.rejects(call(reviewer, { ...decide, approve: true, reason: "" }));
   const [next] = await call(reviewer, queue);

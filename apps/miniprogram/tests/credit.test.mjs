@@ -22,7 +22,7 @@ async function load(file, globals = {}) {
   return context.module.exports;
 }
 
-test("miniprogram shows exact participant credit scores, charter brief, payment deadline, and credit profile actions", async () => {
+test("miniprogram protects counterpart scores and offers zero-point review without legacy deadlines", async () => {
   const { Details } = await load("lib/details.ts");
   const calls = [];
   const summary = {
@@ -36,6 +36,8 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
     charter_version: "",
     charter_accepted: false,
     charter_accepted_at: null,
+    fulfillment_count: 7,
+    regret_count_12m: 1,
     regret_used: true,
     regret_remaining: 0,
     regret_used_at: "2026-12-15T00:00:00Z",
@@ -43,7 +45,7 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
   };
   const profile = {
     summary,
-    quiz_eligible: true,
+    quiz_eligible: false,
     ledger: [
       {
         id: "led-1",
@@ -51,14 +53,17 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
         case_id: "case-1",
         role_context: "buyer",
         event_code: "deal_regret_first",
-        label: "点击成交后单方毁约（消耗终身1次反悔机会）",
-        base_points: -5,
+        label: "核实单方反悔",
+        base_points: 0,
         decay_factor: 1,
-        delta: -5,
-        score_before: 77,
+        delta: 0,
+        score_before: 72,
         score_after: 72,
         reason: "个人计划变动",
         evidence_ref: "",
+        counted: true,
+        can_appeal: true,
+        appeal_deadline: "2027-01-01T00:00:00Z",
         appeal_status: "none",
         appeal_reason: "",
         reversal_of: null,
@@ -90,6 +95,7 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
             {
               role: "buyer",
               label: "买家",
+              is_self: true,
               score: 72,
               score_text: "72分",
               tier: "watch",
@@ -99,6 +105,7 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
             {
               role: "seller",
               label: "卖家",
+              can_serve: false,
               score: 86,
               score_text: "86分",
               tier: "good",
@@ -127,12 +134,12 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
     account_id: "acct-1",
     category: "credit",
     severity: "warning",
-    title: "【信用扣分通知】已消耗终身 1 次反悔机会（-5分）",
-    body: "你在点击成交后发起单方毁约，轻扣 5 分（77分 → 72分）。",
+    title: "已核实单方反悔（0分）",
+    body: "本次计次，不扣分。",
     event_code: "deal_regret_first",
     ledger_id: "led-1",
     case_id: "case-1",
-    meta: { delta: -5, can_appeal: true },
+    meta: { delta: 0, can_appeal: true },
     read_at: null,
     created_at: new Date().toISOString(),
   };
@@ -149,17 +156,22 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
       call: async (op, input) => {
         calls.push({ op, input });
         if (op === "creditProfile") return profile;
+        if (op === "creditFeedback")
+          return {
+            recorded: true,
+            profile: {
+              ...profile,
+              feedback_cases: profile.feedback_cases.map((item) => ({
+                ...item,
+                submitted_at: "2026-12-17T00:00:00Z",
+              })),
+            },
+          };
         if (op === "systemMessages") return { unread_count: 1, items: [sysMsgItem] };
         if (op === "markSystemMessagesRead")
           return { unread_count: 0, items: [{ ...sysMsgItem, read_at: new Date().toISOString() }] };
         if (op === "acceptCharter")
-          return { credit: { ...summary, charter_accepted: true, charter_version: "v1" } };
-        if (op === "completeCharterQuiz")
-          return {
-            ...profile,
-            quiz_eligible: false,
-            summary: { ...summary, score: 75, score_text: "75分" },
-          };
+          return { credit: { ...summary, charter_accepted: true, charter_version: "v2" } };
         if (op === "submitCreditAppeal") return profile;
         return { state: thread, result: {} };
       },
@@ -167,7 +179,7 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
     boot,
     thread,
     () => {},
-    async () => {},
+    async (kind, id) => view.load(kind, id),
     () => {},
     () => {},
   );
@@ -179,40 +191,88 @@ test("miniprogram shows exact participant credit scores, charter brief, payment 
 
   // 1b. "systemMessages" lists credit deduction notice & marks read
   await view.load("systemMessages");
-  assert.ok(view.rows.some((r) => r.label.includes("已消耗终身 1 次反悔机会")));
+  assert.ok(view.rows.some((r) => r.label.includes("已核实单方反悔")));
   const markAllBtn = [...view.actions.values()].find((a) => a.label === "全部标为已读");
   assert.ok(markAllBtn);
   await markAllBtn.run({});
   assert.ok(calls.some((c) => c.op === "markSystemMessagesRead"));
 
-  // 2. "case" shows exact participant scores, charter brief, payment deadline, and post-consensus regret close form
   await view.load("case", "case-1");
-  const participantRow = view.rows.find((r) => r.label === "参与方信用分");
-  assert.ok(participantRow);
-  assert.equal(participantRow.value, "买家 72分 · 卖家 86分 · 经纪人·张敏 91.8分");
-  assert.ok(
-    view.rows.some((r) => r.label === "平台付款提醒" && /3 天内平台付款/.test(r.value || "")),
-  );
-  const closeAction = [...view.actions.values()].find((a) => a.label === "成交后解除 / 反悔");
-  assert.ok(closeAction);
-  assert.match(closeAction.consent || "", /扣减 20 信用分/);
-  await closeAction.run({ mutual_release: "false", text: "不买了" });
-  assert.equal(calls.at(-1).input.input.data.mutual_release, false);
-  assert.equal(calls.at(-1).input.input.data.reason, "不买了");
+  const participantRow = view.rows.find((r) => r.label === "参与方信用");
+  assert.match(participantRow.value, /买家 72分/);
+  assert.match(participantRow.value, /卖家 信用良好 · 服务受限/);
+  assert.doesNotMatch(participantRow.value, /86分|91.8分/);
+  assert.ok(!view.rows.some((r) => r.label === "平台付款提醒"));
+  const close = [...view.actions.values()].find((a) => a.label === "关闭本次对接");
+  assert.match(close.consent, /不会自动扣分/);
+  await close.run({ mutual_release: "true", text: "协商解除" });
+  assert.equal(calls.at(-1).input.input.data.mutual_release, true);
 
-  // 3. "credit" loads profile, supports charter acceptance, quiz repair, and 7-day appeal
   await view.load("credit");
-  assert.ok(view.rows.some((r) => r.kind === "summary" && r.label === "72分"));
-  const acceptBtn = [...view.actions.values()].find((a) => a.label.includes("同意并签署"));
-  assert.ok(acceptBtn);
-  await acceptBtn.run({});
-  assert.ok(calls.some((c) => c.op === "acceptCharter" && c.input.agreed === true));
-  const quizBtn = [...view.actions.values()].find((a) => a.label.includes("公约学习修复"));
-  assert.ok(quizBtn);
-  await quizBtn.run({});
-  assert.ok(calls.some((c) => c.op === "completeCharterQuiz"));
-  const appealBtn = [...view.actions.values()].find((a) => a.label.startsWith("申诉："));
-  assert.ok(appealBtn);
-  await appealBtn.run({ reason: "确属不可抗力" });
-  assert.ok(calls.some((c) => c.op === "submitCreditAppeal" && c.input.ledgerId === "led-1"));
+  const action = (word) => [...view.actions.values()].find((a) => a.label.startsWith(word));
+  assert.ok(view.rows.some((r) => r.label === "累计履约" && r.value === "7 次"));
+  assert.ok(view.rows.some((r) => r.label.includes("单方反悔（0分）")));
+  assert.ok(!action("完成公约学习"));
+  await action("查看完整公约").run({});
+  assert.ok(view.rows.some((r) => r.label.startsWith("12.")));
+  await action("我已阅读并同意").run({});
+  assert.ok(
+    calls.some((c) => c.op === "acceptCharter" && c.input.agreed && c.input.version === "v2"),
+  );
+  await action("申请复核").run({ reason: "核对情况" });
+  assert.equal(calls.at(-1).input.ledgerId, "led-1");
+  assert.equal(calls.at(-1).input.newEvidence, false);
+  Object.assign(profile.ledger[0], {
+    can_appeal: false,
+    can_supplement: true,
+    appeal_status: "rejected",
+  });
+  await view.load("credit");
+  assert.ok(!action("申请复核"));
+  await action("补交重大新证据").run({ reason: "新材料" });
+  assert.equal(calls.at(-1).input.newEvidence, true);
+
+  assert.ok(!action("履约反馈"));
+  await view.load("case", "case-1");
+  assert.ok(!action("反馈履约事实"));
+  thread.journeys.cases[0].data.can_feedback = true;
+  profile.feedback_cases = [
+    {
+      case_id: "case-1",
+      title: "浦东两居",
+      occurred_at: "2026-12-15T00:00:00Z",
+      submitted_at: null,
+    },
+    {
+      case_id: "case-2",
+      title: "示例三居",
+      occurred_at: "2026-12-14T00:00:00Z",
+      submitted_at: null,
+    },
+  ];
+  await view.load("credit");
+  assert.ok(!action("反馈履约事实"));
+  await action("履约反馈").run({});
+  assert.ok(action("反馈履约事实 · 示例三居"));
+  await view.load("case", "case-1");
+  await action("反馈履约事实（自愿）").run({});
+  assert.ok(!action("反馈履约事实 · 示例三居"));
+  assert.ok(!calls.some((c) => c.op === "creditFeedback"));
+  const feedback = action("反馈履约事实 · 浦东两居");
+  assert.ok(view.rows.some((r) => r.label.includes("无需评分")));
+  assert.equal(feedback.consent, undefined);
+  assert.equal(feedback.fields[0].sensitive, true);
+  await assert.rejects(feedback.run({ reason: "字".repeat(501) }), /500/);
+  assert.ok(!calls.some((c) => c.op === "creditFeedback"));
+  assert.equal(feedback.fields.length, 1);
+  await feedback.run({ reason: "  已交接钥匙  " });
+  assert.equal(calls.at(-1).op, "creditFeedback");
+  assert.deepEqual(
+    { ...calls.at(-1).input },
+    { kind: "fulfillment", caseId: "case-1", reason: "已交接钥匙" },
+  );
+  view.render();
+  assert.equal(view.boot.credit.score, 72);
+  assert.ok(view.rows.some((r) => r.label === "已收到履约反馈"));
+  assert.ok(action("补充反馈 · 浦东两居"));
 });

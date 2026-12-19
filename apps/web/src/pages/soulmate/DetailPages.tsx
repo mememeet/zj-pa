@@ -3,40 +3,28 @@ import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { SellerHome } from "@rakazo/contracts/soulmate-client";
 import {
   COMMUNITY_CHARTER,
-  formatPaymentDeadline,
   homeSummary,
+  participantCreditLabel,
   submitHome,
 } from "@rakazo/contracts/soulmate-client";
-import { Button, Dialog, DialogContent, DialogTitle, Input, Textarea } from "@rakazo/ui-web";
-import {
-  Bell,
-  Brain,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  LoaderCircle,
-  LogOut,
-  Palette,
-  Plug,
-  Plus,
-  Share2,
-  X,
-} from "lucide-react";
+import { Button, Dialog, DialogContent, DialogTitle } from "@rakazo/ui-web";
+import { Check, ChevronLeft, ChevronRight, LoaderCircle, Share2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
+import { CaseViewingSections } from "./CaseViewingSections";
 import { cloudClient as client } from "./client";
 import { DetailContent } from "./DetailContent";
 import { SavedForm } from "./DetailForms";
 import { Facts } from "./Facts";
-import type { Bootstrap, Journey, Listing, Thread } from "./types";
+import type { Bootstrap, Listing, Thread } from "./types";
 import type { CloudClient } from "./use-cloud-action";
 import { useCloudAction } from "./use-cloud-action";
 
 export interface Panel {
   kind: string;
   id?: string;
+  fromMandate?: boolean;
 }
 interface Props {
   panel: Panel | null;
@@ -78,6 +66,7 @@ export interface Field {
 }
 export interface ActionForm {
   key: string;
+  submitLabel?: string;
   title: string;
   fields: Field[];
   consent?: string;
@@ -110,6 +99,9 @@ export function DetailPages(props: Props) {
   const [board, setBoard] = useState<
     { id: string; demand_id: string; revision: number; summary: Record<string, string> }[]
   >([]);
+  const [contactHit, setContactHit] = useState<{ form: ActionForm; id: string } | null>(null);
+  const contactBlockId = contactHit?.form === form ? contactHit?.id : undefined;
+  const [reported, setReported] = useState(false);
   const drafts = useRef<Record<string, Record<string, string>>>({});
   const drag = useRef<number | null>(null);
   const [offset, setOffset] = useState(0);
@@ -131,6 +123,7 @@ export function DetailPages(props: Props) {
   };
   const back = () => {
     if (form) {
+      setError("");
       setForm(null);
       return;
     }
@@ -140,6 +133,15 @@ export function DetailPages(props: Props) {
   };
   const save = useCloudAction(`details:${key}:${form?.key || ""}`, setError);
   const busy = isReading || save.pending;
+  useEffect(() => {
+    setContactHit(null);
+    setReported(false);
+  }, [key, form]);
+  const editDraft = () => {
+    setContactHit(null);
+    setReported(false);
+    setError("");
+  };
   const demand = thread?.business.demand;
   const criteria =
     thread?.assistant.buyer_changes?.id && thread.assistant.buyer_changes.id === demand?.id
@@ -150,6 +152,7 @@ export function DetailPages(props: Props) {
   const title = current
     ? {
         my: t`我的`,
+        systemMessages: t`系统消息`,
         credit: t`我的信用分与社区公约`,
         memories: t`我的记忆`,
         connections: t`连接`,
@@ -253,6 +256,7 @@ export function DetailPages(props: Props) {
           if (live) setIsReading(false);
         });
     } else if (current.kind === "broker" && thread.business.broker?.status === "approved") {
+      setBoard([]);
       setIsReading(true);
       void read<typeof board>("business", "board")
         .then((value) => {
@@ -268,7 +272,13 @@ export function DetailPages(props: Props) {
     return () => {
       live = false;
     };
-  }, [key, demand?.revision, criteria?.city, criteria?.area, thread?.business.broker?.status]);
+  }, [
+    key,
+    demand?.revision,
+    criteria?.city,
+    criteria?.area,
+    current?.kind === "broker" ? thread : undefined,
+  ]);
   const confirm = (
     name: string,
     action: string,
@@ -282,6 +292,9 @@ export function DetailPages(props: Props) {
     setForm({
       key: `case:${caseId}:${action}`,
       title: name,
+      submitLabel: ["message", "brokerMessage", "humanAnswer"].includes(action)
+        ? t`发送消息`
+        : undefined,
       fields,
       consent,
       submit: async (values, client) => {
@@ -421,7 +434,7 @@ export function DetailPages(props: Props) {
           ? []
           : [{ key: "evidence_ref", label: t`产权核验资料凭据`, required: true }]),
       ],
-      consent: t`我确认本人身份、房屋发布权和以上公开展示内容真实有效，知晓《安家社区公约》「一次发布虚假清出平台」的规定，同意提交审核。`,
+      consent: t`我确认本人身份、房屋发布权和以上公开展示内容真实有效，同意提交审核。`,
       submit: async (values, client) => {
         await business(
           client,
@@ -441,10 +454,7 @@ export function DetailPages(props: Props) {
       handling = object(c.data[`handling_${c.side}`]);
     const isParty = c.side === "buyer" || c.side === "seller",
       ended = ["closed", "completed", "dispute", "withdrawal_review"].includes(c.status),
-      participants = c.participant_credits || [],
-      credit = thread?.credit || boot.credit,
-      regretLeft = credit ? credit.regret_remaining : 1,
-      paymentCountdown = c.status === "consensus" ? formatPaymentDeadline(c.payment_due_at) : "";
+      participants = c.participant_credits || [];
     return (
       <>
         <div className="sm-detail-summary">
@@ -454,11 +464,10 @@ export function DetailPages(props: Props) {
             {t`参考总价`} <b>{c.price_wan}</b> {t`万元`}
           </p>
           {participants.length > 0 && (
-            <section className="sm-participant-credits" aria-label={t`参与方信用分`}>
-              {participants.map((p) => (
-                <span key={`${p.role}:${p.label}`} className={`sm-credit-pill is-${p.tier}`}>
-                  <strong>{p.label}</strong>
-                  <span>{p.score_text}</span>
+            <section className="sm-participant-credits" aria-label={t`参与方信用`}>
+              {participants.map((p, index) => (
+                <span key={`${p.role}:${index}`} className={`sm-credit-pill is-${p.tier}`}>
+                  {participantCreditLabel(p)}
                 </span>
               ))}
             </section>
@@ -501,107 +510,17 @@ export function DetailPages(props: Props) {
             ))}
           </section>
         )}
-        {!ended && (
-          <section className="sm-detail-section">
-            <h2>{t`对接与沟通`}</h2>
-            {c.data.conversation_open ? (
-              row(t`发送共同会话消息`, () =>
-                confirm(t`发送共同会话消息`, "message", {}, undefined, fields(["text"])),
-              )
-            ) : (
-              <>
-                <p className="sm-muted">{t`双方分别确认对接，适用方案生效后开通共同会话。`}</p>
-                {isParty &&
-                  row(t`确认本次对接`, () =>
-                    confirm(
-                      t`确认本次对接`,
-                      "connectConfirm",
-                      { consent: true },
-                      t`我已核对当前对接对象与方案。`,
-                    ),
-                  )}
-                {isParty &&
-                  row(t`查看开通方案`, () =>
-                    confirm(
-                      t`申请开通会话`,
-                      "payRequest",
-                      {},
-                      t`我已核对开通范围，申请按当前方案办理。`,
-                    ),
-                  )}
-              </>
-            )}
-            {c.side === "seller" &&
-              row(t`核实房屋答复`, () =>
-                confirm(t`核实房屋答复`, "humanAnswer", {}, undefined, fields(["text"])),
-              )}
-          </section>
-        )}
-        <section className="sm-detail-section">
-          <h2>{t`预约与看房`}</h2>
-          {!!appointment.time && (
-            <p>
-              <Facts
-                values={[
-                  new Date(textValue(appointment.time)).toLocaleString("zh-CN", {
-                    timeZone: "Asia/Shanghai",
-                    hour12: false,
-                  }),
-                  t`北京时间`,
-                  status(textValue(appointment.status)),
-                ]}
-              />
-            </p>
-          )}
-          {!!appointment.place && <p>{textValue(appointment.place)}</p>}
-          {!ended && (
-            <>
-              {c.side === "buyer" &&
-                row(t`提出看房预约`, () =>
-                  confirm(
-                    t`提出看房预约`,
-                    "book",
-                    {},
-                    t`我确认提交此看房时间，并遵守社区公约准时赴约（改期或取消请提前 4 小时沟通）。`,
-                    fields(["time"]),
-                  ),
-                )}
-              {c.side === "seller" &&
-                row(t`回复预约`, () =>
-                  confirm(t`回复预约`, "bookingReply", {}, undefined, [
-                    {
-                      key: "decision",
-                      label: t`预约回复`,
-                      options: [
-                        { value: "confirm", label: t`确认时间` },
-                        { value: "counter", label: t`提出改期` },
-                        { value: "cancel", label: t`取消预约` },
-                      ],
-                      required: true,
-                    },
-                    ...fields(["time"]).map((f) => ({
-                      ...f,
-                      when: { key: "decision", value: "counter" },
-                    })),
-                  ]),
-                )}
-              {c.side === "buyer" &&
-                appointment.status === "countered" &&
-                row(t`确认改期`, () =>
-                  confirm(
-                    t`确认改期`,
-                    "bookingAccept",
-                    { accept: true },
-                    t`我同意对方提出的新时间。`,
-                  ),
-                )}
-              {isParty &&
-                row(t`记录看房反馈`, () =>
-                  confirm(t`记录看房反馈`, "visit", {}, undefined, fields(["text"])),
-                )}
-            </>
-          )}
-        </section>
+        <CaseViewingSections
+          journey={c}
+          appointment={appointment}
+          ended={ended}
+          isParty={isParty}
+          row={row}
+          status={status}
+          textValue={textValue}
+          fields={fields}
+          confirm={confirm}
+        />
         <section className="sm-detail-section">
           <h2>{t`交易条件`}</h2>
           {Object.keys(terms).length > 0 ? (
@@ -639,14 +558,12 @@ export function DetailPages(props: Props) {
                 ),
               )}
               {Object.keys(terms).length > 0 &&
-                row(t`确认当前版本（成交 ✓）`, () =>
+                row(t`确认当前版本`, () =>
                   confirm(
-                    t`确认当前交易条件（成交 ✓）`,
+                    t`确认当前交易条件`,
                     "termsConfirm",
                     { version: terms.version },
-                    regretLeft > 0
-                      ? t`我确认以上价格和交易条件；知晓成交后 3 天内须向平台付款，且主账号终身仅剩 1 次反悔机会（首次毁约扣 5 分，第二次起扣 20 分并限权 30 天）。`
-                      : t`我确认以上价格和交易条件；知晓成交后 3 天内须向平台付款，且主账号终身反悔机会已用尽（再次单方毁约将扣 20 分并限权 30 天）。`,
+                    t`我确认本版交易条件。确认条件不会产生账单或计次。`,
                   ),
                 )}
             </>
@@ -654,11 +571,8 @@ export function DetailPages(props: Props) {
         </section>
         <section className="sm-detail-section">
           <h2>{t`办理与交割`}</h2>
-          {paymentCountdown && (
-            <p className="sm-payment-deadline" role="status">
-              {paymentCountdown}
-            </p>
-          )}
+          {c.data.can_feedback === true &&
+            row(t`反馈履约事实（自愿）`, () => open({ kind: "credit", id: c.id }))}
           {!!handling.mode && (
             <p>
               <Facts
@@ -804,26 +718,21 @@ export function DetailPages(props: Props) {
               row(t`恢复自主找房`, () =>
                 confirm(t`恢复自主找房`, "resume", {}, t`当前有效委托已结束，我确认恢复自主找房。`),
               )}
-            {row(c.data.consensus_at ? t`成交后解除 / 反悔` : t`关闭本次对接`, () =>
+            {row(t`关闭本次对接`, () =>
               confirm(
-                c.data.consensus_at ? t`成交后解除 / 反悔` : t`关闭本次对接`,
+                t`关闭本次对接`,
                 "close",
                 {},
-                c.data.consensus_at
-                  ? regretLeft > 0
-                    ? t`若为单方毁约，将永久消耗主账号终身 1 次反悔机会并扣减 5 信用分；若双方友好协商解除请如实选择。`
-                    : t`主账号终身 1 次反悔机会已用尽，再次单方毁约（第二次反悔无效）将扣减 20 信用分并限权 30 天。`
-                  : t`我确认关闭本次对接，相关未结事项仍按原规则处理。`,
+                t`关闭本次对接不会自动扣分。未结事项仍可核对。`,
                 c.data.consensus_at
                   ? [
                       {
                         key: "mutual_release",
                         label: t`解除方式`,
                         required: true,
-                        value: "false",
                         options: [
-                          { value: "false", label: t`单方反悔 / 毁约（按公约计分）` },
-                          { value: "true", label: t`双方已友好协商一致解除（无责）` },
+                          { value: "false", label: t`本人提出结束` },
+                          { value: "true", label: t`双方协商解除` },
                         ],
                       },
                       ...fields(["text"]),
@@ -891,7 +800,11 @@ export function DetailPages(props: Props) {
             <span className="sm-toolbar-spacer" />
           )}
         </div>
-        <div className="sm-sheet-scroll" key={key}>
+        <div
+          className="sm-sheet-scroll"
+          key={key}
+          onInput={contactBlockId || reported ? editDraft : undefined}
+        >
           {(stack.length > 0 || form || sharing) && (
             <Button variant="text" size="sm" onClick={() => (sharing ? setSharing(false) : back())}>
               <ChevronLeft />
@@ -906,6 +819,40 @@ export function DetailPages(props: Props) {
               {error}
             </p>
           )}
+          {form && !sharing && reported && (
+            <p className="sm-muted" role="status">{t`已交运营核对，原消息未发送。`}</p>
+          )}
+          {form && !sharing && contactBlockId && thread && (
+            <div>
+              <p className="sm-muted">{t`反馈时只将脱敏片段交给运营核对。`}</p>
+              <div className="sm-actions">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    editDraft();
+                    document.getElementById("sm-field-text")?.focus();
+                  }}
+                >{t`修改后发送`}</Button>
+                <Button
+                  variant="text"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async (client) => {
+                      await client.call("contactFeedback", {
+                        action: "submit",
+                        assistantId: thread.assistant.id,
+                        blockId: contactBlockId,
+                      });
+                      setError("");
+                      setContactHit(null);
+                      setReported(true);
+                    })
+                  }
+                >{t`反馈误判`}</Button>
+              </div>
+            </div>
+          )}
           {sharing ? (
             <div className="sm-share-preview">
               <pre>{savedShare()}</pre>
@@ -914,7 +861,7 @@ export function DetailPages(props: Props) {
                 <Button
                   variant="outline"
                   onClick={() =>
-                    void run(async (client) => {
+                    void run(async () => {
                       await navigator.clipboard.writeText(savedShare());
                       setCopied(true);
                     })
@@ -936,7 +883,7 @@ export function DetailPages(props: Props) {
                   <Button
                     variant="outline"
                     onClick={() =>
-                      void run(async (client) => {
+                      void run(async () => {
                         try {
                           await navigator.share({ title, text: savedShare() });
                         } catch (e) {
@@ -959,7 +906,14 @@ export function DetailPages(props: Props) {
               busy={busy}
               submit={(values) =>
                 void run(async (client) => {
-                  await form.submit(values, client);
+                  setReported(false);
+                  try {
+                    await form.submit(values, client);
+                  } catch (err) {
+                    const id = (err as { contactBlockId?: string })?.contactBlockId;
+                    setContactHit(id ? { form, id } : null);
+                    throw err;
+                  }
                   delete drafts.current[`${key}:${form.key}`];
                 })
               }
@@ -989,8 +943,9 @@ export function DetailPages(props: Props) {
                 run,
                 business,
                 read,
-                open,
+                open: current?.kind === "systemMessages" ? props.open : open,
                 updateBoot,
+                updateThread,
                 renderCase,
                 close,
                 label,

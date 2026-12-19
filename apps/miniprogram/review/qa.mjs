@@ -189,13 +189,7 @@ try {
       for (const row of d.data.rows.filter((r) => r.kind === "property").slice(0, 2))
         await d.tap({ currentTarget: { dataset: { key: row.selectionKey } } });
     });
-    const labels = await evaluate(() =>
-      [...getCurrentPages().at(-1).selectComponent("#details")._view.actions.values()].map(
-        (a) => a.label,
-      ),
-    );
-    const compare = labels.find((s) => s.startsWith("对比 "));
-    await action(compare);
+    await evaluate(() => getCurrentPages().at(-1).selectComponent("#details").compare());
     await capture("compare");
     assert.equal(
       await evaluate(

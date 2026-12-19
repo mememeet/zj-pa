@@ -85,9 +85,23 @@ test("confirmed buyer forms filter both sources, keep owner-only answers across 
   assert.equal((await scoreHome({ rooms: "至少三房" }, 4, 100, 500)).tier, "match");
   assert.equal(await scoreHome({ size: "至少100平" }, 3, 99, 500), null);
   assert.equal(await scoreHome({ budget: "最多500万" }, 3, 100, 501), null);
-  for (const amount of [800, 1200])
+  for (const amount of [900, 1100])
     assert.equal((await scoreHome({ budget: "1000万左右" }, 3, 100, amount)).tier, "similar");
-  assert.equal(await scoreHome({ budget: "1000万左右" }, 3, 100, 1201), null);
+  for (const [target, low, high] of [
+    [300, 240, 360],
+    [800, 700, 900],
+    [999, 899, 1099],
+    [1000, 900, 1100],
+  ]) {
+    const fields = { budget: target + "万左右" };
+    for (const n of [low, high]) assert.equal((await scoreHome(fields, 3, 100, n)).tier, "similar");
+    for (const n of [low - 1, high + 1]) assert.equal(await scoreHome(fields, 3, 100, n), null);
+  }
+  for (const n of [79, 121]) assert.equal(await scoreHome(targets, 3, n, 800), null);
+  assert.equal(await scoreHome(targets, 4, 100, 799), null);
+  assert.equal(await scoreHome(targets, 3, 101, 799), null);
+  assert.equal(await scoreHome({ budget: "500-600万" }, 3, 100, 601), null);
+  assert.equal(await scoreHome({ size: "90-100平" }, 3, 101, 500), null);
   assert.equal(await scoreHome({ budget: "最多1000万" }, 3, 100, 1001), null);
   const owner = "sample-form";
   await rpc(owner, "bootstrap");
@@ -169,9 +183,13 @@ test("confirmed buyer forms filter both sources, keep owner-only answers across 
   const groups = await read(saved);
   assert.deepEqual(
     groups.list.map((x) => x.key),
-    ["three", "unknown"],
+    ["three"],
   );
-  assert.ok(groups.list[1].fit.checks.includes("地铁距离"));
+  assert.deepEqual(
+    groups.pending.map((x) => x.key),
+    ["unknown"],
+  );
+  assert.ok(groups.pending[0].fit.checks.includes("地铁距离"));
   assert.ok(!groups.list[0].fit.checks.includes("地铁距离"));
   assert.ok(groups.list[0].fit.checks.includes("学校"));
   assert.deepEqual(
@@ -209,14 +227,11 @@ test("confirmed buyer forms filter both sources, keep owner-only answers across 
   assert.equal(shared.assistant.buyer_private.fields.workArea, "浦东");
   assert.match(shared.messages.at(-1).body, /共享的摘要保持不变/);
   const sharedRows = await read(shared, "listings");
-  assert.deepEqual(
-    sharedRows.list.map((x) => x.rooms),
-    ["三房"],
-  );
-  assert.deepEqual(
-    sharedRows.similar.map((x) => x.rooms),
-    ["四房"],
-  );
+  // Missing measured distance cannot be certified by the published card.
+  assert.equal(sharedRows.list.length, 0);
+  assert.equal(sharedRows.similar.length, 0);
+  assert.deepEqual(sharedRows.pending.map((x) => x.rooms).sort(), ["三房", "四房"]);
+  assert.ok(sharedRows.pending.every((x) => x.fit.missing.includes("地铁距离")));
   assert.deepEqual(
     (await read(shared)).similar.map((x) => x.key),
     ["four"],

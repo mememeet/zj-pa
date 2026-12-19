@@ -1,4 +1,4 @@
-import { boot, bootstrap, call, openAsset, toast } from "../../lib/api";
+import { boot, bootstrap, call, openAsset, submitContactFeedback, toast } from "../../lib/api";
 import { chooseBrokerDocument } from "../../lib/broker-intake";
 import { buyerView, propertyChoice } from "../../lib/buyer-details";
 import type { Action, Field, Row } from "../../lib/details";
@@ -6,6 +6,7 @@ import { Details } from "../../lib/details";
 import { feedback } from "../../lib/feedback";
 import { intakeSummary } from "../../lib/intake";
 import { sellerPreview } from "../../lib/seller-home";
+import { calculateMortgage, loanAmount, mortgageFields } from "./mortgage";
 
 function galleryTabs(gallery: Row[]) {
   const groups = [...new Set(gallery.map((x) => x.group || "参考图"))];
@@ -31,9 +32,13 @@ Component({
     transition: "",
     rows: [],
     currentKind: "",
+    newHomeItem: "",
+    newHomeInbox: false,
     loading: false,
     busy: false,
     pendingKey: "",
+    contactBlockId: "",
+    editDraft: false,
     error: "",
     sellerSummary: "",
     form: null,
@@ -305,6 +310,14 @@ Component({
         photoGroup: "全部",
         rows,
         currentKind: view.kind,
+        newHomeItem:
+          ["listing", "selected", "verify"].includes(view.kind) &&
+          view.detail?.kind === "new_home_product"
+            ? view.detail.key
+            : "",
+        newHomeInbox:
+          (view.kind === "broker" && view.thread?.business.broker?.status === "approved") ||
+          (["demand", "properties"].includes(view.kind) && view.thread?.assistant.role === "buyer"),
         canShare: !!view.shareText(),
         loading: false,
         canBack: !!this._stack.length,
@@ -487,6 +500,8 @@ Component({
       );
       this.setData({
         transition: "slide-in",
+        contactBlockId: "",
+        editDraft: false,
         form: {
           note: action.note || "",
           label: action.label,
@@ -560,6 +575,7 @@ Component({
     input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
       const key = e.currentTarget.dataset.key,
         values = { ...this.data.values, [key]: e.detail.value };
+      if (this.data.contactBlockId) this.setData({ contactBlockId: "", error: "" });
       this.setData({
         values,
         fieldErrors: { ...this.data.fieldErrors, [key]: "" },
@@ -576,7 +592,7 @@ Component({
       this.setData({ focused: e.currentTarget.dataset.key });
     },
     blur() {
-      this.setData({ focused: "" });
+      this.setData({ focused: "", editDraft: false });
     },
     pick(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
       const field = this.data.fields.find((f: Field) => f.key === e.currentTarget.dataset.key);
@@ -606,6 +622,25 @@ Component({
     },
     consent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
       this.setData({ consent: e.detail.value.includes("yes") });
+    },
+    editBlockedMessage() {
+      this.setData({ contactBlockId: "", error: "", editDraft: true });
+    },
+    async reportContactBlock() {
+      const { contactBlockId, busy, form } = this.data;
+      if (!form || busy || !contactBlockId) return;
+      const generation = this._generation;
+      this.setData({ busy: true });
+      try {
+        await submitContactFeedback(this.properties.assistantId, contactBlockId);
+        if (generation !== this._generation) return;
+        this.setData({ contactBlockId: "", error: "" });
+        feedback("已交运营核对，原消息未发送", "success");
+      } catch (err) {
+        if (generation === this._generation) toast(err);
+      } finally {
+        if (generation === this._generation) this.setData({ busy: false });
+      }
     },
     async submit() {
       if (this.data.busy || !this._action) return;
@@ -664,6 +699,7 @@ Component({
         if (generation === this._generation)
           this.setData({
             error: e instanceof Error ? e.message : "暂时无法完成，内容已保留。",
+            contactBlockId: (e as { contactBlockId?: string })?.contactBlockId || "",
             loading: false,
           });
       } finally {
@@ -887,38 +923,11 @@ Component({
       }
     },
     prepareMortgage(view: Details) {
-      const item = view.detail;
-      const listing = view.published;
-      const info = item && buyerView(item);
-      const quoted =
-        listing?.price_wan ??
-        (item?.kind === "resale_listing" && !item.availability && !item.guide?.facts.供应
-          ? item.price_min_wan
-          : undefined);
-      const total = quoted && quoted > 0 ? String(quoted) : "";
       const last = this._stack[this._stack.length - 1];
-      this.setData({
-        mortgageFollowUp: last?.kind === "selected" ? "返回已选房源" : view.rows[0]?.label || "",
-        mortgageUnavailable: !!view.id && !listing && !item,
-        mortgageTitle: listing?.title || info?.title || "",
-        mortgageNote: view.viewing?.key === view.id ? view.viewing.text : "",
-        mortgagePrice: listing
-          ? `挂牌价 ${listing.price_wan} 万元`
-          : info
-            ? `${info.kind} · ${info.price}`
-            : "",
-        mortgage: {
-          total,
-          amount: view.id ? this.loanAmount(total) : "200",
-          years: "30",
-          rate: "3",
-        },
-      });
+      this.setData(mortgageFields(view, last?.kind === "selected"));
       this.calculate();
     },
-    loanAmount(total: string) {
-      return Number(total) > 0 ? String(Math.round(Number(total) * 70) / 100) : "";
-    },
+    loanAmount,
     mortgageInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
       const key = e.currentTarget.dataset.key;
       const mortgage = { ...this.data.mortgage, [key]: e.detail.value };
@@ -927,50 +936,7 @@ Component({
       this.calculate();
     },
     calculate() {
-      const v = this.data.mortgage,
-        total = Number(v.total),
-        amount = Number(v.amount) * 10000,
-        years = Number(v.years),
-        rate = Number(v.rate) / 1200,
-        months = years * 12;
-      const bound = !!this.data.mortgageTitle;
-      const invalidTotal = bound && (!Number.isFinite(total) || total <= 0);
-      const over = bound && Number(v.amount) > total;
-      if (
-        invalidTotal ||
-        over ||
-        !v.years ||
-        !v.rate ||
-        !v.amount ||
-        !Number.isInteger(years) ||
-        !Number.isFinite(amount + years + rate) ||
-        amount <= 0 ||
-        years < 1 ||
-        years > 40 ||
-        rate < 0
-      ) {
-        this.setData({
-          monthly: "",
-          interest: "",
-          downPayment: "",
-          principalPercent: 0,
-          mortgageError: invalidTotal
-            ? "请先填写本套房源的试算总价。"
-            : over
-              ? "贷款金额不能超过试算总价。"
-              : "请核对金额、年限和利率。",
-        });
-        return;
-      }
-      const monthly =
-        rate === 0 ? amount / months : (amount * rate) / -Math.expm1(-months * Math.log1p(rate));
-      this.setData({
-        downPayment: bound ? (total - Number(v.amount)).toFixed(2) : "",
-        interest: (Math.max(0, monthly * months - amount) / 10000).toFixed(2),
-        principalPercent: Math.round((100 * amount) / (monthly * months)),
-        monthly: Number.isFinite(monthly) ? monthly.toFixed(2) : "—",
-        mortgageError: "",
-      });
+      this.setData(calculateMortgage(this.data.mortgage, !!this.data.mortgageTitle));
     },
   },
 });

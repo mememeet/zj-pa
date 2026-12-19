@@ -1,0 +1,230 @@
+.id-home-link {
+  position: absolute;
+  top: max(36px, env(safe-area-inset-top));
+  right: max(22px, calc(50% - 215px));
+  z-index: 3;
+  border: 0;
+  background: none;
+  color: var(--sm-deep);
+  padding: 10px;
+  font: inherit;
+}
+.id-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 101;
+  background: rgb(17 24 43 / 0.34);
+}
+.id-popup {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 102;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(460px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  padding: 26px;
+  gap: 18px;
+  background: var(--sm-paper);
+  color: var(--sm-ink);
+  border-radius: 20px;
+  font-size: 15px;
+  line-height: 1.75;
+  outline: none;
+  box-shadow: 0 16px 72px rgb(16 28 60 / 0.12);
+}
+.id-popup .id-title,
+.id-heading h2,
+.id-heading h3 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.id-copy {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.id-copy p {
+  margin: 0 0 14px;
+  white-space: pre-line;
+}
+.id-copy p:last-child {
+  margin-bottom: 0;
+}
+.id-copy summary {
+  color: var(--sm-deep);
+  font-weight: 550;
+  cursor: pointer;
+}
+.id-rules {
+  padding-left: 24px;
+  margin: 12px 0 0;
+}
+.id-rules :where(li) + li {
+  margin-top: 12px;
+}
+.id-rules p {
+  font-size: 14px;
+}
+.id-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.id-actions button {
+  border: 0;
+  cursor: pointer;
+  background: transparent;
+  color: var(--sm-ink);
+  font: inherit;
+  font-weight: 550;
+  padding: 10px 16px;
+  border-radius: 11px;
+  min-height: 44px;
+}
+.id-actions .id-primary {
+  background: var(--sm-ink);
+  color: var(--sm-paper);
+}
+.id-actions button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.id-note {
+  background: var(--sm-mist);
+  color: var(--sm-deep);
+  padding: 12px 15px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.id-queue-summary {
+  display: flex;
+  gap: 16px;
+}
+.id-queue {
+  width: min(100%, 720px);
+  margin: 16px auto;
+  line-height: 1.65;
+  font-size: 14px;
+}
+.id-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.id-heading h3 {
+  font-size: 17px;
+}
+.id-heading span,
+.id-heading time,
+.id-event time,
+.id-affected p,
+.id-review dt {
+  color: var(--sm-muted);
+  font-size: 13px;
+}
+.id-review {
+  padding: 24px;
+  margin-top: 20px;
+  border: 1px solid var(--sm-line);
+  border-radius: 18px;
+  background: var(--sm-paper);
+}
+.id-review dl {
+  margin: 18px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--sm-line);
+}
+.id-review dl div,
+.id-event {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 4px 0;
+}
+.id-review dd {
+  margin: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.id-review .id-note {
+  margin: 0;
+}
+.id-reason {
+  display: grid;
+  gap: 8px;
+  font-weight: 600;
+}
+.id-reason textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--sm-gray);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
+  font: inherit;
+  font-weight: 400;
+}
+.id-confirm {
+  display: flex;
+  line-height: 1.6;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  margin: 16px 0;
+}
+.id-confirm input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--sm-deep);
+}
+.id-affected {
+  line-height: 1.6;
+  font-size: 14px;
+}
+.id-affected ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.id-affected p {
+  margin: 6px 0 16px;
+}
+.id-affected li {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  border-top: 1px solid var(--sm-line);
+  padding: 10px 0;
+}
+.id-affected li:last-child {
+  padding-bottom: 0;
+}
+@media (max-width: 520px) {
+  .id-popup {
+    padding: 21px;
+    gap: 15px;
+  }
+  .id-review {
+    padding: 16px;
+  }
+  .id-actions button {
+    padding: 9px 12px;
+  }
+}

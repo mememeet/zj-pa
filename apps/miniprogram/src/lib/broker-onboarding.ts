@@ -25,7 +25,7 @@ export const ROLE_OPTIONS: {
   {
     value: "agency",
     title: "房产中介",
-    desc: "经纪机构或门店在职/挂靠经纪人，需提交营业执照与在职证明",
+    desc: "由本人接单，另需机构营业执照和接单授权书",
   },
   {
     value: "individual",
@@ -48,7 +48,7 @@ export const RETURN_FIELD_LABELS: Record<BrokerReturnField, string> = {
   qualification_cert: "行业资格证",
   business_license: "机构营业执照",
   agency_filing: "机构备案证明",
-  employment_proof: "门店在职/挂靠证明",
+  employment_proof: "机构接单授权书",
 };
 
 export interface BrokerFormState {
@@ -177,7 +177,9 @@ export function validateStepLocally(
   if (step === "role") {
     if (!form.name.trim()) errors.name = "请填写真实姓名。";
     if (!/^[0-9+\-\s]{7,20}$/.test(form.phone.trim())) errors.phone = "请填写有效联系电话。";
-    if (!form.city.trim()) errors.city = "请填写主要服务城市。";
+    const city = form.city.trim().replace(/市$/, "");
+    if (!/^[一-龥]{2,12}$/.test(city) || ["不限", "全国", "待确认"].includes(city))
+      errors.city = "请填写一座服务城市。";
     if (form.yearsExperience.trim()) {
       const y = Number(form.yearsExperience);
       if (!Number.isInteger(y) || y < 0 || y > 60)
@@ -199,7 +201,7 @@ export function validateStepLocally(
         errors.licenseCreditCode = "请填写18位统一社会信用代码。";
       if (!materials.business_license?.id) errors.business_license = "请上传机构营业执照照片。";
       if (!materials.employment_proof?.id)
-        errors.employment_proof = "请上传门店在职证明、工牌或挂靠协议照片。";
+        errors.employment_proof = "请上传机构向本人出具的接单授权书。";
     }
   }
   return errors;

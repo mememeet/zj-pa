@@ -2,6 +2,8 @@ import type {
   Bootstrap,
   BrokerBoardItem,
   CatalogItem,
+  CreditFeedback,
+  CreditFeedbackResult,
   CreditProfile,
   CreditSummary,
   Listing,
@@ -15,10 +17,19 @@ import { brokerRoleLabel, certTypeLabel, returnFieldLabels } from "./broker-onbo
 import type { BuyerCard, propertyChoice } from "./buyer-details";
 import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
-import { COMMUNITY_CHARTER, formatCreditScore } from "./credit";
+import { COMMUNITY_CHARTER, creditAppealAction, formatCreditScore } from "./credit";
 import type { CaseSnapshot } from "./detail-case";
 import { caseStatus, renderCase, renderSellerCases } from "./detail-case";
-import { names, status } from "./detail-values";
+import {
+  createConnectionForm,
+  renderAccount,
+  renderAppearance,
+  renderMemories,
+  renderModels,
+  renderNotifications,
+  renderOverviewPermissions,
+} from "./detail-settings";
+import { beijingTime, names, status } from "./detail-values";
 import { intakeSummary } from "./intake";
 import { findMandateListing, hasMandateWork, loadMandates, renderMandates } from "./mandates";
 import { propertyView } from "./property-cards";
@@ -136,6 +147,9 @@ export class Details {
   notice = "";
   overview: OverviewState | undefined;
   creditProfile: CreditProfile | undefined;
+  showCharter = false;
+  showFeedback = false;
+  feedbackMessage = "";
   systemMessages: SystemMessagesResponse | undefined;
   total = 0;
   offset = 0;
@@ -248,115 +262,20 @@ export class Details {
     this.changed(undefined, this.boot);
   }
   connectionForm(id?: string) {
-    const c = this.boot.connections.find((c) => c.id === id),
-      local = c?.settings.execution === "local";
-    const form: Field[] = [
-      { key: "label", label: "连接名称", value: c?.label, required: true },
-      ...(!local
-        ? [
-            {
-              key: "baseUrl",
-              label: "服务地址",
-              value: c?.settings.baseUrl,
-              required: true,
-              type: "url",
-            },
-          ]
-        : []),
-      {
-        key: "model",
-        label: "模型名称",
-        value: c?.settings.model,
-        required: true,
-      },
-      ...(!local
-        ? [
-            {
-              key: "contextWindow",
-              label: "上下文容量（按模型支持填写）",
-              value: String(c?.settings.contextWindow || 16384),
-              type: "number",
-            },
-            ...(c?.settings.reasoningEffort
-              ? [
-                  {
-                    key: "reasoningEffort",
-                    label: "思考强度（需模型支持）",
-                    value: c.settings.reasoningEffort,
-                    options: [
-                      { value: "low", label: "低" },
-                      { value: "high", label: "高" },
-                      { value: "max", label: "最高" },
-                    ],
-                  },
-                ]
-              : [
-                  {
-                    key: "thinkingMode",
-                    label: "思考模式（需模型支持）",
-                    value: c?.settings.thinkingMode || "default",
-                    options: [
-                      { value: "default", label: "使用模型默认值" },
-                      { value: "disabled", label: "关闭思考" },
-                      { value: "enabled", label: "开启思考" },
-                    ],
-                  },
-                ]),
-            {
-              key: "secret",
-              label: c ? "新密钥（留空保留）" : "连接密钥",
-              type: "password",
-              required: !c,
-              sensitive: true,
-            },
-          ]
-        : []),
-      {
-        key: "scope",
-        label: "允许使用的知己",
-        value: c ? "current" : "all",
-        required: true,
-        options: [
-          ...(c ? [{ value: "current", label: "保留当前授权范围" }] : []),
-          { value: "all", label: "当前所有知己" },
-          ...this.boot.assistants.map((a) => ({ value: a.id, label: a.name })),
-        ],
-      },
-    ];
-    return this.command(
-      c ? "编辑连接" : "添加模型连接",
-      async (values) => {
-        const settings = {
-          ...c?.settings,
-          execution: local ? "local" : "cloud",
-          baseUrl: values.baseUrl || c?.settings.baseUrl,
-          model: values.model,
-          contextWindow: Number(values.contextWindow) || c?.settings.contextWindow,
-        } as Bootstrap["connections"][number]["settings"];
-        delete settings.thinkingMode;
-        delete settings.reasoningEffort;
-        if (values.thinkingMode && values.thinkingMode !== "default")
-          settings.thinkingMode = values.thinkingMode as "enabled" | "disabled";
-        if (values.reasoningEffort)
-          settings.reasoningEffort = values.reasoningEffort as "low" | "high" | "max";
-        await this.refreshBoot("saveConnection", {
-          ...(c ? { id: c.id } : {}),
-          label: values.label,
-          settings,
-          secret: values.secret || "",
-          assistantIds:
-            values.scope === "current"
-              ? c?.assistant_ids || []
-              : values.scope === "all"
-                ? this.boot.assistants.map((a) => a.id)
-                : [values.scope],
-        });
-      },
-      form,
-    );
+    return createConnectionForm(this, id);
   }
   showMandates() {
     renderMandates(this);
+  }
+  private setInbox(box: SystemMessagesResponse) {
+    this.systemMessages = box;
+    const summary = {
+      unread_count: box.unread_count,
+      latest_unread: box.latest_unread ?? box.items.find((m) => !m.read_at) ?? null,
+    };
+    this.boot.system_messages = summary;
+    if (this.thread) this.thread.system_messages = summary;
+    this.changed(undefined, this.boot);
   }
   async load(kind: string, id = "") {
     this.kind = kind;
@@ -404,20 +323,14 @@ export class Details {
     if (kind === "overviewPermissions")
       this.overview = await this.client.call<OverviewState>("overviewState");
     if (kind === "credit") {
+      this.showFeedback = !!id;
+      this.feedbackMessage = "";
       this.creditProfile = await this.client.call<CreditProfile>("creditProfile");
       this.boot = { ...this.boot, credit: this.creditProfile.summary };
       this.changed(undefined, this.boot);
     }
     if (kind === "systemMessages") {
-      this.systemMessages = await this.client.call<SystemMessagesResponse>("systemMessages");
-      this.boot = {
-        ...this.boot,
-        system_messages: {
-          unread_count: this.systemMessages.unread_count,
-          latest_unread: this.systemMessages.items.find((x) => !x.read_at) || null,
-        },
-      };
-      this.changed(undefined, this.boot);
+      this.setInbox(await this.client.call<SystemMessagesResponse>("systemMessages"));
     }
     this.render();
   }
@@ -522,6 +435,8 @@ export class Details {
       form,
       consent,
     );
+    if (["message", "brokerMessage", "humanAnswer"].includes(op))
+      this.actions.get(key)!.submitLabel = "发送消息";
     if (["book", "bookingReply", "bookingAccept"].includes(op)) {
       const action = this.actions.get(key)!;
       action.formId = `${op}:${c.id}:${c.revision}`;
@@ -537,35 +452,7 @@ export class Details {
     const t = this.thread,
       b = this.boot,
       d = t?.business.demand;
-    if (this.kind === "overviewPermissions") {
-      this.heading("默认可读");
-      this.text("本人各领域的已确认信息与会话状态。");
-      this.heading("按需授权");
-      this.text("聊天原文与私人记忆，仅按你确认的来源、范围和时效读取。");
-      for (const grant of this.overview?.grants || []) {
-        const source = b.assistants.find((a) => a.id === grant.assistantId);
-        this.row(
-          "fact",
-          source?.name || "安家知己",
-          `${grant.scopes.map((s) => (s === "memory" ? "私人记忆" : "聊天原文")).join("、")} · ${grant.active ? "授权中" : grant.revoked ? "已撤销" : "已失效"}`,
-        );
-        if (grant.active)
-          this.button(
-            "撤销这条授权",
-            async () => {
-              this.overview = await this.client.call<OverviewState>("overviewRevoke", {
-                grantId: grant.id,
-              });
-            },
-            [],
-            undefined,
-            "shield-check",
-            "outline",
-          );
-      }
-      if (!this.overview?.grants.length) this.text("还没有额外授权记录。");
-      return;
-    }
+    if (this.kind === "overviewPermissions") return renderOverviewPermissions(this);
     if (this.kind === "brokerReviews") {
       if (b.brokerReviewer) renderBrokerReviews(this);
       else this.text("当前账号没有审核权限。");
@@ -573,30 +460,23 @@ export class Details {
     }
     if (this.kind === "systemMessages") {
       const box = this.systemMessages;
-      const items = box?.items || [];
-      const unread = box?.unread_count || 0;
-      this.rows.push({
-        key: "sysmsg-summary",
-        kind: "summary",
-        label: unread > 0 ? `${unread} 条未读` : "全部已读",
-        caption: "系统消息（信用变动 · 违约提醒 · 申诉结果）",
-        value: b.credit
-          ? `当前主账号信用分 ${b.credit.score_text}（${b.credit.tier_label}）`
-          : "主账号实时推送",
-      });
-      if (unread > 0) {
+      if (!box?.items.length) {
+        this.text("暂无系统消息。");
+        return;
+      }
+      const mark = async (id?: string) => {
+        const next = await this.client.call<SystemMessagesResponse>(
+          "markSystemMessagesRead",
+          id ? { id } : { all: true },
+        );
+        this.setInbox(next);
+        return next.opened === undefined ? next.items.find((m) => m.id === id) : next.opened;
+      };
+      if (box.unread_count > 0) {
         this.button(
           "全部标为已读",
           async () => {
-            this.systemMessages = await this.client.call<SystemMessagesResponse>(
-              "markSystemMessagesRead",
-              { all: true },
-            );
-            this.boot = {
-              ...this.boot,
-              system_messages: { unread_count: 0, latest_unread: null },
-            };
-            this.changed(undefined, this.boot);
+            await mark();
           },
           [],
           undefined,
@@ -604,55 +484,81 @@ export class Details {
           "outline",
         );
       }
-      this.link("查看我的信用分与完整公约", "credit");
-      this.heading("消息列表");
-      if (!items.length) {
-        this.text(
-          "暂无系统消息。当账号发生信用加分、扣分、反悔、限权、清出或申诉结果时，将实时推送到这里。",
-        );
-        return;
-      }
-      for (const msg of items) {
+      for (const msg of box.items) {
         const actions: NonNullable<Row["actions"]> = [];
+        const credit = msg.category === "credit" || msg.category === "charter";
+        const appeal =
+          credit &&
+          msg.meta?.can_appeal &&
+          (!msg.meta.appeal_deadline || Date.now() < Date.parse(msg.meta.appeal_deadline));
+        const label = credit
+          ? appeal
+            ? "去申诉"
+            : "信用明细"
+          : msg.target?.appointmentId
+            ? "查看预约"
+            : msg.event_code.startsWith("deal_")
+              ? "查看交易"
+              : msg.target?.kind === "properties"
+                ? "查看房源"
+                : "查看事项";
+        if (credit || msg.target) {
+          actions.push({
+            label,
+            key: this.command(label, async () => {
+              const current = await mark(msg.id);
+              if (!current) {
+                this.notice = "事项已处理或授权已失效。";
+                return;
+              }
+              if (current.category === "credit" || current.category === "charter") {
+                await this.navigate("credit");
+                return;
+              }
+              const target = current.target;
+              if (!target || target.kind === "credit") return;
+              const { assistantId, id, kind } = target;
+              if (kind === "direct_connect" || kind === "broker_match") {
+                if (!assistantId || !id) return;
+                const ref = kind === "direct_connect" ? "mode=direct&connectId" : "matchId";
+                await wx.navigateTo({
+                  url: `/pages/group/index?assistantId=${encodeURIComponent(assistantId)}&${ref}=${encodeURIComponent(id)}`,
+                });
+              } else if (
+                assistantId &&
+                (kind === "chat" || assistantId !== this.thread?.assistant.id)
+              ) {
+                await wx.navigateTo({
+                  url: `/pages/chat/index?id=${encodeURIComponent(assistantId)}`,
+                });
+              } else if (kind !== "chat") {
+                if (kind === "case" && assistantId)
+                  this.thread = await this.client.call("state", { assistantId });
+                await this.navigate(kind, id);
+              }
+            }),
+          });
+        }
         if (!msg.read_at) {
           actions.push({
             key: this.command("标为已读", async () => {
-              this.systemMessages = await this.client.call<SystemMessagesResponse>(
-                "markSystemMessagesRead",
-                { id: msg.id },
-              );
-              this.boot = {
-                ...this.boot,
-                system_messages: {
-                  unread_count: this.systemMessages.unread_count,
-                  latest_unread: this.systemMessages.items.find((x) => !x.read_at) || null,
-                },
-              };
-              this.changed(undefined, this.boot);
+              await mark(msg.id);
             }),
             label: "标为已读",
           });
         }
-        actions.push({
-          key: this.command(msg.meta?.can_appeal ? "查看并申诉" : "查看信用明细", async () => {
-            await this.navigate("credit");
-          }),
-          label: msg.meta?.can_appeal ? "去申诉" : "信用明细",
-          destructive: msg.severity === "danger",
-        });
         this.rows.push({
           key: `sysmsg-${msg.id}`,
           kind: "record",
           label: msg.title,
-          caption: `${msg.read_at ? "已读" : "未读"} · ${msg.created_at.slice(0, 16).replace("T", " ")}`,
-          badge:
-            msg.severity === "danger"
-              ? "严重提醒"
-              : msg.severity === "warning"
-                ? "扣分提醒"
-                : msg.severity === "positive"
-                  ? "加分/恢复"
-                  : "通知",
+          caption: `${msg.read_at ? "已读" : "未读"} · ${beijingTime(msg.created_at)}`,
+          badge: msg.read_at
+            ? ""
+            : msg.priority === "urgent"
+              ? "优先处理"
+              : msg.priority === "action"
+                ? "待我处理"
+                : "动态",
           body: msg.body,
           actions,
         });
@@ -670,26 +576,34 @@ export class Details {
         caption: "个人主账号信用分（全角色共用）",
         value: `${tierLabel} · 满分 100 分（初始 80 分）`,
       });
-      this.row(
-        "fact",
-        "终身反悔机会",
-        summary?.regret_used ? "已使用（0 / 1 次）" : "剩余 1 / 1 次（首次毁约扣 5 分）",
-      );
-      this.row(
-        "fact",
-        "社区公约状态",
-        summary?.charter_accepted ? `已签署（${summary.charter_version || "v1"}）` : "待签署",
-      );
+      this.row("fact", "累计履约", `${summary?.fulfillment_count ?? 0} 次`);
+      this.row("fact", "近 12 个月单方反悔", `${summary?.regret_count_12m ?? 0} 次`);
       if (summary?.status === "expelled") {
-        this.text(
-          "该账号因发布虚假信息等严重违约已被清出平台；如认为误判，可在下方记录 7 日内申诉。",
-        );
+        this.text("账号已清退。仍可查账、退款或申请复核。");
       } else if (summary?.status === "restricted") {
-        this.text("当前处于信用受限状态，暂时无法发起新发布、新对接或新成交。");
+        this.text("仅暂停新的收费对接。结清或纠错后解除，原有事项仍可办理。");
+      }
+      this.heading(COMMUNITY_CHARTER.title);
+      if (summary && !summary.charter_accepted) this.text(COMMUNITY_CHARTER.shortText);
+      this.button(
+        this.showCharter ? "收起公约" : "查看完整公约",
+        async () => {
+          this.showCharter = !this.showCharter;
+          this.render();
+        },
+        [],
+        undefined,
+        "shield-check",
+        "outline",
+      );
+      if (this.showCharter) {
+        for (const rule of COMMUNITY_CHARTER.rules) {
+          this.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
+        }
       }
       if (summary && !summary.charter_accepted) {
         this.button(
-          "同意并签署《安家社区公约》",
+          "我已阅读并同意",
           async () => {
             const res = await this.client.call<{ credit: CreditSummary }>("acceptCharter", {
               version: COMMUNITY_CHARTER.version,
@@ -700,263 +614,142 @@ export class Details {
             this.changed(undefined, this.boot);
           },
           [],
-          "我已阅读并承诺遵守《安家社区公约》（初始 80 分，全角色共用）。",
+          "我已阅读并同意《知己社区公约》。",
           "shield-check",
           "primary",
         );
       }
-      if (this.creditProfile?.quiz_eligible) {
+      const feedbackCases = (this.creditProfile?.feedback_cases || []).filter(
+        (item) => !this.id || item.case_id === this.id,
+      );
+      if (feedbackCases.length) {
         this.button(
-          "完成公约学习修复（+3 分）",
+          this.showFeedback ? "收起履约反馈" : "履约反馈（自愿）",
           async () => {
-            this.creditProfile = await this.client.call<CreditProfile>("completeCharterQuiz", {});
-            this.boot = { ...this.boot, credit: this.creditProfile.summary };
-            this.changed(undefined, this.boot);
+            this.showFeedback = !this.showFeedback;
+            this.render();
           },
           [],
-          "我已完成《安家社区公约》守约学习，申请低分修复（封顶 75 分，每年限 1 次）。",
-          "check",
+          undefined,
+          undefined,
           "outline",
         );
-      }
-      this.heading(COMMUNITY_CHARTER.title);
-      for (const rule of COMMUNITY_CHARTER.rules) {
-        this.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
-      }
-      this.text(COMMUNITY_CHARTER.paymentRule);
-      this.text(COMMUNITY_CHARTER.decaySummary);
-      this.heading("信用变动明细");
-      const ledger = this.creditProfile?.ledger || [];
-      if (!ledger.length) {
-        this.text("暂无加扣分记录。当前保持初始 80 分良好信用。");
-      } else {
-        for (const item of ledger) {
-          const sign = item.delta >= 0 ? `+${item.delta}` : String(item.delta);
-          const appealText =
-            item.appeal_status === "pending"
-              ? " · 申诉审核中"
-              : item.appeal_status === "approved"
-                ? " · 申诉已通过"
-                : item.appeal_status === "rejected"
-                  ? " · 申诉已驳回"
-                  : "";
-          this.row(
-            "fact",
-            `${item.label}（${sign}分）`,
-            `${formatCreditScore(item.score_before)} → ${formatCreditScore(item.score_after)}${item.reason ? ` · ${item.reason}` : ""}${appealText}`,
-          );
-          const within7d = Date.now() - Date.parse(item.created_at) <= 7 * 86400 * 1000;
-          if (item.delta < 0 && item.appeal_status === "none" && within7d) {
+        if (this.showFeedback) {
+          if (this.feedbackMessage) this.text(this.feedbackMessage);
+          this.text("仅供核实，无需评分。反馈不会直接改变信用分。");
+          for (const item of feedbackCases) {
+            this.row(
+              "fact",
+              item.title,
+              item.submitted_at
+                ? `上次提交 ${beijingTime(item.submitted_at)}`
+                : `开始对接 ${beijingTime(item.occurred_at)}`,
+            );
             this.button(
-              `申诉：${item.label}`,
+              `${item.submitted_at ? "补充反馈" : "反馈履约事实"} · ${item.title}`,
               async (values) => {
-                this.creditProfile = await this.client.call<CreditProfile>("submitCreditAppeal", {
-                  ledgerId: item.id,
-                  reason: values.reason,
-                });
-                this.boot = { ...this.boot, credit: this.creditProfile.summary };
+                const reason = values.reason.trim();
+                if (!reason || reason.length > 500)
+                  throw new Error("请填写 500 字以内的履约事实。");
+                const input = {
+                  kind: "fulfillment",
+                  caseId: item.case_id,
+                  reason,
+                } satisfies CreditFeedback;
+                const result = await this.client.call<CreditFeedbackResult>(
+                  "creditFeedback",
+                  input,
+                );
+                this.creditProfile = result.profile;
+                this.boot = { ...this.boot, credit: result.profile.summary };
+                this.feedbackMessage = result.recorded
+                  ? "已收到履约反馈"
+                  : "已收到相同内容，无需重复提交";
                 this.changed(undefined, this.boot);
               },
-              [{ key: "reason", label: "申诉说明", type: "textarea", required: true }],
-              "提交后将由平台运营核实，7 日内可申诉一次。",
+              [
+                {
+                  key: "reason",
+                  label: "履约事实（限 500 字）",
+                  type: "textarea",
+                  required: true,
+                  sensitive: true,
+                },
+              ],
+              undefined,
               undefined,
               "outline",
             );
           }
         }
       }
-      return;
-    }
-    if (this.kind === "my") {
-      const unreadCount = b.system_messages?.unread_count || 0;
-      this.link(
-        b.credit
-          ? `我的信用分（${b.credit.score_text} · ${b.credit.tier_label}）`
-          : "我的信用分（80分 · 信用良好）",
-        "credit",
-      );
-      this.link(
-        unreadCount > 0 ? `系统消息（${unreadCount} 条未读）` : "系统消息",
-        "systemMessages",
-      );
-      if (b.brokerReviewer)
-        this.action("经纪人入驻审核", async () => {
-          await wx.navigateTo({ url: "/pages/admin/index" });
-        });
-      this.action(
-        "修改总览知己名称",
-        async (values) => {
-          await this.client.call("overviewName", { name: values.name });
-          await this.refreshBoot("bootstrap", {});
-        },
-        [
-          {
-            key: "name",
-            label: "知己的名字",
-            value: b.overview?.name || "",
-            required: true,
-          },
-        ],
-      );
-      this.link("数据与授权", "overviewPermissions");
-      for (const [label, kind] of [
-        ["我的记忆", "memories"],
-        ["我的素材", "assets"],
-        ["外观", "appearance"],
-        ["通知", "notifications"],
-      ])
-        this.link(label, kind);
-      this.button(
-        "退出当前工作区",
-        async () => this.logout(),
-        [],
-        "退出后将返回首页。",
-        "log-out",
-        "text",
-      );
-      return;
-    }
-    if (this.kind === "appearance") {
-      this.text("选择外观");
-      for (const [value, label] of [
-        ["light", "白色"],
-        ["dark", "深色"],
-        ["system", "跟随系统"],
-      ]) {
-        const key = this.command(label, async () => {
-          await this.refreshBoot("preferences", { appearance: value });
-          this.preference(value);
-        });
-        this.rows.push({
-          key,
-          kind: "radio",
-          label,
-          selected: (b.preferences.appearance || "light") === value,
-          icon: { light: "sun", dark: "moon", system: "monitor" }[value],
-        });
-      }
-      return;
-    }
-    if (this.kind === "notifications") {
-      this.text("重新进入或切回小程序时，自动更新事项进展。");
-      const key = this.command("保存事项通知偏好", async () =>
-        this.refreshBoot("preferences", {
-          notifications: !b.preferences.notifications,
-        }),
-      );
-      this.rows.push({
-        key,
-        kind: "toggle",
-        label: "保存事项通知偏好",
-        selected: !!b.preferences.notifications,
-      });
-      this.text("微信订阅通知尚未开通。");
-      return;
-    }
-    if (this.kind === "connections" || this.kind === "connector") return renderConnectors(this);
-    if (this.kind === "models") {
-      this.text("选择可使用连接的知己。保存配置不会发起模型请求。");
-      for (const c of b.connections) {
-        const edit = this.connectionForm(c.id);
-        const remove = this.command(
-          "移除连接",
-          () => this.refreshBoot("deleteConnection", { id: c.id }),
-          [],
-          "我确认移除此连接，已授权的知己将不能继续使用它。",
-        );
-        this.rows.push({
-          key: `connection-${c.id}`,
-          kind: "record",
-          label: c.label,
-          caption: c.settings.model,
-          body:
-            c.assistant_ids
-              .map((id) => b.assistants.find((a) => a.id === id)?.name)
-              .filter(Boolean)
-              .join(" · ") || "尚未授权知己",
-          actions: [
-            { key: edit, label: "编辑" },
-            { key: remove, label: "移除", destructive: true },
-          ],
-        });
-      }
-      const add = this.connectionForm();
-      this.rows.push({
-        key: add,
-        kind: "action",
-        label: "添加连接",
-        icon: "plus",
-        variant: "outline",
-      });
-      return;
-    }
-    if (this.kind === "memories") {
-      this.text("小安只使用你允许的全局记忆和当前知己的记忆。");
-      for (const m of b.memories) {
-        const edit = this.command(
-          "编辑记忆",
-          async (v) =>
-            this.refreshBoot("saveMemory", {
-              id: m.id,
-              text: v.text,
-              ...(m.assistant_id ? { assistantId: m.assistant_id } : {}),
-            }),
+      this.heading("信用明细");
+      const ledger = this.creditProfile?.ledger || [];
+      if (!ledger.length) this.text("暂无信用记录。");
+      for (const item of ledger) {
+        const delta = item.effective_delta ?? item.delta;
+        const sign = delta > 0 ? `+${delta}` : String(delta);
+        const appeal = creditAppealAction(item);
+        const deadline =
+          item.appeal_deadline && item.can_appeal
+            ? `复核截止 ${beijingTime(item.appeal_deadline)}`
+            : "";
+        this.row(
+          "fact",
+          `${item.label}（${sign}分）`,
           [
+            item.counted && "计入次数",
+            delta === item.delta
+              ? `${formatCreditScore(item.score_before)} → ${formatCreditScore(item.score_after)}`
+              : `原记录 ${item.delta} 分，已重算`,
+            item.reason,
+            item.recovery,
+            deadline,
             {
-              key: "text",
-              label: "记忆内容",
-              type: "textarea",
-              required: true,
-              value: m.body,
+              none: "",
+              pending: "已受理，复核中",
+              approved: "复核已撤销原处理",
+              rejected: "复核维持原判",
+            }[item.appeal_status],
+            item.review_reason,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+        if (appeal) {
+          this.button(
+            `${appeal.label} · ${item.label}`,
+            async (values) => {
+              this.creditProfile = await this.client.call<CreditProfile>("submitCreditAppeal", {
+                ledgerId: item.id,
+                reason: values.reason,
+                newEvidence: appeal.newEvidence,
+              });
+              this.boot = { ...this.boot, credit: this.creditProfile.summary };
+              this.changed(undefined, this.boot);
             },
-          ],
-        );
-        const remove = this.command(
-          "删除记忆",
-          async () => this.refreshBoot("deleteMemory", { id: m.id }),
-          [],
-          "删除后，小安将不再使用这条记忆。",
-        );
-        this.rows.push({
-          key: `memory-${m.id}`,
-          kind: "record",
-          label: "",
-          caption: m.assistant_id
-            ? b.assistants.find((a) => a.id === m.assistant_id)?.name || "知己"
-            : "所有知己",
-          body: m.body,
-          actions: [
-            { key: edit, label: "编辑" },
-            { key: remove, label: "删除", destructive: true },
-          ],
-        });
-      }
-      this.button(
-        "添加记忆",
-        async (v) =>
-          this.refreshBoot("saveMemory", {
-            text: v.text,
-            ...(v.scope !== "all" ? { assistantId: v.scope } : {}),
-          }),
-        [
-          { key: "text", label: "记忆内容", type: "textarea", required: true },
-          {
-            key: "scope",
-            label: "使用范围",
-            value: t?.assistant.id || "all",
-            required: true,
-            options: [
-              { value: "all", label: "所有知己" },
-              ...b.assistants.map((a) => ({ value: a.id, label: a.name })),
+            [
+              {
+                key: "reason",
+                label: appeal.newEvidence ? "重大新证据" : "事实与依据",
+                type: "textarea",
+                required: true,
+              },
             ],
-          },
-        ],
-        undefined,
-        "plus",
-        "outline",
-      );
+            "由其他工作人员复核，目标在 2 个工作日内首次回应。",
+            undefined,
+            "outline",
+          );
+        }
+      }
       return;
     }
+    if (this.kind === "my") return renderAccount(this);
+    if (this.kind === "appearance") return renderAppearance(this);
+    if (this.kind === "notifications") return renderNotifications(this);
+    if (this.kind === "connections" || this.kind === "connector") return renderConnectors(this);
+    if (this.kind === "models") return renderModels(this);
+    if (this.kind === "memories") return renderMemories(this);
     if (!t) {
       this.text("请先选择一位知己。");
       return;
@@ -1084,9 +877,13 @@ export class Details {
             .filter(Boolean)
             .join(" · "),
         );
-      if (info.editable) {
+      if (info.editable || broker?.status === "approved") {
         const applyKey = this.button(
-          broker ? "补正并重新提交" : "开始实名入驻认证",
+          broker?.status === "approved"
+            ? "变更服务城市"
+            : broker
+              ? "补正并重新提交"
+              : "开始实名入驻认证",
           async () => {},
           [],
           undefined,

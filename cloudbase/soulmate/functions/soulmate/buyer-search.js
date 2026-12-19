@@ -41,7 +41,7 @@ function criteria(fields) {
     ...range(fields.budget, "min_price_wan", "max_price_wan", "target_price_wan", false),
     ...range(fields.size, "min_area_sqm", "max_area_sqm", "target_area_sqm", true),
   };
-  const layout = fields.rooms?.match(rooms)?.[0]?.split(/[房室居][一二两三123]厅/)[0];
+  const layout = fields.rooms?.match(rooms)?.[0]?.replace(/[一二两三123]厅/g, "");
   const counts = [...new Set((layout?.match(amount) || []).map(number))];
   if (counts.length === 1) result.bedrooms = counts[0];
   if (counts.length > 1) result.room_options = counts;
@@ -440,7 +440,7 @@ function recommendationRules(fields, search) {
     fields.scope && fields.scope !== "附近" && "环线",
     /厅/.test(fields.rooms) && "厅数",
     ...transport,
-    traffic && !transport.length && "通勤",
+    traffic && (!transport.length || /通勤|分钟/.test(traffic)) && "通勤",
     ...(search?.checks || []),
     fields.preferences &&
       !/不限|不考虑/.test(fields.preferences) &&

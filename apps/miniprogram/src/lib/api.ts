@@ -5,6 +5,7 @@ import type {
   BrokerMaterialSlot,
   Thread,
 } from "@rakazo/contracts/soulmate-client";
+import { clearConsent, handleAccessError } from "./auth";
 import type { BrokerStepVerifyResult } from "./broker-onboarding";
 import { feedback } from "./feedback";
 import { applyTheme } from "./theme";
@@ -24,6 +25,13 @@ export async function requestId() {
   const hex = Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+export function submitContactFeedback(assistantId: string, blockId: string) {
+  return call<{ submitted: boolean }>("contactFeedback", {
+    action: "submit",
+    assistantId,
+    blockId,
+  });
+}
 export function boot() {
   return session;
 }
@@ -33,6 +41,7 @@ export function observe(fn: () => void) {
 }
 export function reset() {
   epoch++;
+  clearConsent();
   session = undefined;
   intents.clear();
   observers.forEach((fn) => {
@@ -52,6 +61,7 @@ export async function call<T = Thread>(
   input: Record<string, unknown> = {},
   id?: string,
   onPreview?: (text: string) => void,
+  resumed = false,
 ): Promise<T> {
   const started = epoch,
     key = JSON.stringify([op, input]);
@@ -68,9 +78,37 @@ export async function call<T = Thread>(
   if (started !== epoch) throw Error("登录状态已变化，请重新打开。");
   if (!response.result || typeof response.result !== "object")
     throw Error("服务暂时不可用，请稍后重试。");
-  const payload = response.result as { data?: T; error?: { message: string } };
+  const payload = response.result as {
+    data?: T;
+    error?: { message: string; contactBlockId?: string };
+  };
   if (payload?.error) {
     intents.delete(key);
+    if (payload.error.contactBlockId) {
+      throw Object.assign(new Error(payload.error.message), {
+        contactBlockId: payload.error.contactBlockId,
+      });
+    }
+    if (
+      ![
+        "acceptCharter",
+        "identityStatus",
+        "requestIdentityReview",
+        "authorizeIdentityReview",
+      ].includes(op)
+    ) {
+      const checkSession = () => {
+        if (started !== epoch) throw Error("登录状态已变化，请重新打开。");
+      };
+      const retry = await handleAccessError(payload.error.message, (method, fields) => {
+        checkSession();
+        return call(method, fields);
+      });
+      if (retry && !resumed) {
+        checkSession();
+        return call<T>(op, input, operation, onPreview, true);
+      }
+    }
     throw Error(payload.error.message);
   }
   if (!payload || !("data" in payload)) throw Error("服务暂时不可用，请稍后重试。");

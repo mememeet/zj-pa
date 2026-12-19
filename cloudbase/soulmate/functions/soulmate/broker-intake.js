@@ -2,7 +2,7 @@ const { PublicError } = require("./business");
 const { storageLink } = require("./storage-link");
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
-const slots = ["idFront", "idBack", "qualification", "license"];
+const slots = ["idFront", "idBack", "qualification", "license", "authorization"];
 const bucket = "soulmate-broker-private";
 function privateStorage() {
   const accessKey = process.env.SOULMATE_STORAGE_APIKEY;
@@ -65,6 +65,7 @@ function validate(arg) {
       );
       field(arg.name, 30);
       field(arg.city, 30);
+      require("./identity").brokerCity(arg.city);
       field(arg.area, 120);
       const organization = arg.kind === "organization";
       field(arg.organization ?? "", 80, organization);

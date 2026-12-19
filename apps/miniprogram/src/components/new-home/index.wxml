@@ -1,0 +1,42 @@
+<view wx:if="{{itemKey || assigned || rows.length || error}}" class="new-home">
+ <view class="heading">
+  <text class="grow">{{simulation?'演练 · ':''}}新房接待</text>
+  <button class="sm-button sm-text-button sm-small" bindtap="load" disabled="{{busy}}" aria-label="刷新接待进度">{{busy?'处理中…':'刷新'}}</button>
+ </view>
+ <view wx:if="{{error}}" class="sm-field-error">{{error}}</view>
+ <view wx:elif="{{!rows.length && !busy}}" class="sm-muted">{{assigned?'暂无待接待的咨询。':'仅供参考，暂不可咨询或约看。'}}</view>
+ <view class="inquiry" wx:for="{{rows}}" wx:key="id">
+  <view class="name">{{item.title}}</view>
+  <view>{{item.price}}</view>
+  <view class="sm-muted">{{item.publisher}}</view>
+  <view class="status">{{item.status}}</view>
+  <view wx:if="{{item.visit}}">{{item.visit}}</view>
+  <view wx:if="{{item.disclosure}}" class="sm-muted">{{item.disclosure}}</view>
+  <button wx:if="{{item.canCopy}}" class="sm-button sm-outline" bindtap="copy" data-id="{{item.id}}" disabled="{{busy}}">复制本次报备单</button>
+  <view wx:if="{{editingId===item.id}}" class="entry">
+   <block wx:if="{{editor==='verify'}}">
+    <label>到访时间（北京时间）</label>
+    <view class="pickers">
+     <picker class="grow" mode="date" start="{{today}}" data-key="date" bindchange="input" disabled="{{busy}}"><view class="sm-picker">{{form.date || '选择日期'}}</view></picker>
+     <picker class="grow" mode="time" data-key="time" bindchange="input" disabled="{{busy}}"><view class="sm-picker">{{form.time || '选择时间'}}</view></picker>
+    </view>
+    <label>集合地点</label><input class="sm-input" maxlength="60" data-key="meetingPoint" value="{{form.meetingPoint}}" bindinput="input" disabled="{{busy}}"/>
+   </block>
+   <block wx:if="{{options.length}}">
+    <label>{{editor==='dispute'?'待核实事项':editor==='finish'?'带看结果':'机构回复'}}</label>
+    <picker range="{{options}}" data-key="choice" bindchange="input" disabled="{{busy}}"><view class="sm-picker">{{form.result || '请选择'}}</view></picker>
+   </block>
+   <block wx:if="{{proof}}">
+    <label>{{proof}}</label>
+    <input class="sm-input" data-key="ref" maxlength="160" value="{{form.ref}}" bindinput="input" disabled="{{busy}}"/>
+   </block>
+   <view class="buttons">
+    <button class="sm-button sm-button-primary" bindtap="save" disabled="{{busy}}">{{label}}</button>
+    <button class="sm-button sm-text-button" bindtap="cancel" disabled="{{busy}}">取消</button>
+   </view>
+  </view>
+  <view wx:elif="{{item.buttons.length}}" class="buttons">
+   <button wx:for="{{item.buttons}}" wx:for-item="op" wx:key="key" class="sm-button {{op.primary?'sm-button-primary':'sm-text-button'}}" data-id="{{item.id}}" data-action="{{op.key}}" bindtap="edit" disabled="{{busy}}">{{op.label}}</button>
+  </view>
+ </view>
+</view>

@@ -12,92 +12,20 @@ const { chatRoute, localMetro } = require("./metro");
 const { intakeReply, criteria } = require("./intake");
 const { reviewedHome, homes } = require("./seller-home");
 const crypto = require("node:crypto");
-const { normalize, PublicError } = require("./business");
+const { normalize, PublicError, reads, businessRoles, journeyActions } = require("./business");
 const { endpoint } = require("./provider");
 const { instructions } = require("./soulmate.prompt.ts");
 const { parseReply } = require("./reply");
 const {
+  brokerMaterialSlots,
   createBrokerVerifier,
   maskIdCard,
   hashIdCard,
   sealIdCard,
 } = require("./broker-verification");
 
-const brokerMaterialSlots = new Set([
-  "id_card_front",
-  "id_card_back",
-  "face_snapshot",
-  "qualification_cert",
-  "business_license",
-  "agency_filing",
-  "employment_proof",
-]);
-
 const roles = new Set(["buyer", "seller", "broker"]);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const reads = {
-  business: new Set(["home", "sellerHome", "board", "listings"]),
-  journey: new Set(["home", "search", "searchPermission"]),
-  catalog: new Set(["catalogSearch", "catalogDetail", "agentProperties"]),
-};
-const businessRoles = {
-  buyer: new Set([
-    "home",
-    "create",
-    "append",
-    "privateNote",
-    "save",
-    "confirm",
-    "accept",
-    "withdraw",
-    "listings",
-    "ask",
-  ]),
-  seller: new Set(["sellerHome", "publish", "unlist", "answer"]),
-  broker: new Set(["home", "board", "applyBroker", "offer", "brokerUpdate"]),
-};
-const journeyActions = new Set([
-  "draftAssist",
-  "demandAssist",
-  "draftCreate",
-  "draftClaim",
-  "draftSave",
-  "draftSubmit",
-  "open",
-  "humanAnswer",
-  "connectConfirm",
-  "payRequest",
-  "message",
-  "book",
-  "bookingReply",
-  "bookingAccept",
-  "visit",
-  "terms",
-  "termsConfirm",
-  "handling",
-  "serviceReply",
-  "serviceProgress",
-  "serviceAck",
-  "evidence",
-  "resultConfirm",
-  "sold",
-  "delegate",
-  "jointConsent",
-  "revoke",
-  "resume",
-  "expire",
-  "redCard",
-  "listingChange",
-  "reconfirm",
-  "close",
-  "refund",
-  "brokerConnect",
-  "brokerConfirm",
-  "brokerPayRequest",
-  "brokerMessage",
-  "intent",
-  "expireInvitation",
-]);
 const publicOps = new Set([
   "overviewState",
   "overviewName",
@@ -122,6 +50,7 @@ const publicOps = new Set([
   "assetCommit",
   "assetUrl",
   "projectQuestion",
+  "newHome",
   "discoverySearch",
   "discoveryResolve",
   "sellerMarket",
@@ -129,6 +58,7 @@ const publicOps = new Set([
   "brokerIntake",
   "brokerMatch",
   "directConnect",
+  "contactFeedback",
   "billing",
   "metroRoutes",
   "businessRead",
@@ -149,7 +79,13 @@ const publicOps = new Set([
   "brokerMaterialUrl",
   "brokerVerifyStep",
   "creditProfile",
+  "creditFeedback",
   "acceptCharter",
+  "identityStatus",
+  "requestIdentityReview",
+  "authorizeIdentityReview",
+  "opsIdentityReviews",
+  "opsReviewIdentity",
   "submitCreditAppeal",
   "completeCharterQuiz",
   "systemMessages",
@@ -197,6 +133,13 @@ function createService({
   defaultConnection,
 }) {
   const verifier = brokerVerifier || createBrokerVerifier({ readFileBuffer: readStorageBuffer });
+  async function verificationFor(owner) {
+    if (verifier.provider === "sandbox") {
+      const seat = await rpc(owner, "reviewInfo", {});
+      requireValue(seat?.isolated && seat.seat === "broker", "模拟核验仅限隔离联调账号。");
+    }
+    return verifier;
+  }
   const sourceRpc = rpc;
   rpc = async (...args) => require("./reply").readableReplyState(await sourceRpc(...args));
   const defaultBindings = new Map();
@@ -390,10 +333,11 @@ function createService({
       if (action === "listings" && arg.input.query) rules.query = string(arg.input.query, 100);
       arg.input = normalize(action, arg.input);
       if (action === "applyBroker" && arg.input._kycV2) {
+        arg.input.city = require("./identity").brokerCity(arg.input.city);
         const materials = await rpc(owner, "brokerMaterialResolve", {
           materialIds: arg.input.materialIds,
         });
-        const report = await verifier.verifyAll({ ...arg.input, materials });
+        const report = await (await verificationFor(owner)).verifyAll({ ...arg.input, materials });
         if (report.blockers.length > 0) {
           throw new PublicError(report.blockers[0]);
         }
@@ -478,33 +422,12 @@ function createService({
           requireValue(typeof details.sync_to_profile === "boolean", "同步选项格式有误。");
         if (details.field_path !== undefined)
           requireValue(string(details.field_path, 160).length > 0, "字段路径格式有误。");
-        if (
-          details.sync_to_profile !== false &&
-          typeof details.field_path === "string" &&
-          details.field_path.trim() &&
-          !details.profile_patch &&
-          runtime
-        ) {
-          const lib = await runtime();
-          if (typeof lib.buildVerifiedAnswerSyncPatch === "function") {
-            const sync = lib.buildVerifiedAnswerSyncPatch({
-              question: typeof details.question === "string" ? details.question : "",
-              answer: details.text,
-              fieldPath: details.field_path.trim(),
-              structuredValue: details.structured_value,
-              syncToProfile: true,
-              answeredBy: "seller_human",
-            });
-            arg.input = {
-              ...arg.input,
-              data: {
-                ...details,
-                profile_patch: sync.profilePatch,
-                field_meta_patch: sync.fieldMetaPatch,
-              },
-            };
-          }
-        }
+        if (details.archive !== undefined)
+          requireValue(["consult", "private"].includes(details.archive), "请选择答复保存范围。");
+        // Only the seller's confirmed text may be copied. Public listing edits
+        // require a separate publication and review.
+        delete details.profile_patch;
+        delete details.field_meta_patch;
       }
       if (action === "bookingReply")
         requireValue(
@@ -577,6 +500,7 @@ function createService({
       .update(JSON.stringify([op, arg]))
       .digest("hex");
     const call = (operation, input = arg) => rpc(owner, operation, input, requestId);
+    if (op === "newHome") return require("./new-home").dispatch(owner, op, arg, requestId, rpc);
     if (op === "projectQuestion")
       return require("./project-guide").dispatch(owner, op, arg, requestId, rpc);
     if (op === "discoverySearch" || op === "discoveryResolve")
@@ -590,6 +514,22 @@ function createService({
       return require("./broker-match").dispatch(owner, op, arg, requestId, rpc, context);
     if (op === "directConnect")
       return require("./direct-connect").dispatch(owner, op, arg, requestId, rpc, context);
+    if (op === "contactFeedback") {
+      requireValue(["submit", "pending", "review"].includes(arg.action), "请核对反馈操作。");
+      if (arg.action !== "pending") id(arg.blockId);
+      if (arg.action === "submit") id(arg.assistantId);
+      if (arg.action === "review")
+        requireValue(["false_positive", "keep_blocked"].includes(arg.decision), "请核对处理结果。");
+      const fields =
+        arg.action === "pending"
+          ? ["action"]
+          : ["action", "blockId", arg.action === "submit" ? "assistantId" : "decision"];
+      requireValue(
+        Object.keys(arg).every((key) => fields.includes(key)),
+        "仅可反馈本次拦截。",
+      );
+      return call(op);
+    }
     if (op === "billing")
       return require("./billing").dispatch(owner, op, arg, requestId, rpc, context);
     if (op === "metroRoutes") {
@@ -655,6 +595,8 @@ function createService({
           "creditAdjust",
           "creditAppealReview",
           "resolveDeal",
+          "resolveBillingIdentity",
+          "resolveSubscriptionOverlap",
         ].includes(arg.action),
         "运营操作未开放。",
       );
@@ -664,41 +606,89 @@ function createService({
       );
       if (arg.action.startsWith("review")) arg.input = normalize(arg.action, arg.input);
       else if (arg.action === "creditAdjust") {
-        const allowedEvents = new Set([
-          "fake_info_expel",
-          "deal_regret_repeat",
-          "payment_overdue",
-          "chat_misconduct",
-          "info_inaccurate",
-          "verified_listing_contribution",
-          "valid_report_contribution",
-          "broker_dual_praise",
-        ]);
-        id(arg.input.accountId);
-        requireValue(allowedEvents.has(arg.input.eventCode), "请选择有效的信用事件类型。");
-        requireValue(string(arg.input.reason || "", 300).length > 0, "请填写信用裁定或奖励说明。");
-        if (arg.input.caseId) id(arg.input.caseId);
-        if (arg.input.roleContext !== undefined)
+        const input = arg.input;
+        const checks = ["receiptChecked", "objectionChecked", "intentional"];
+        const fields = {
+          deal_regret_repeat: ["caseId", "occurredAt", "responsibility"],
+          chat_misconduct: ["caseId", "buyerStatement", "sellerStatement", "unexcused"],
+          payment_overdue: ["caseId", "dealId", "writtenNotice", ...checks],
+          fake_info_expel: ["listingId", "intentional", "severe"],
+          info_inaccurate: ["listingId"],
+        };
+        const code = string(input.eventCode ?? "", 40);
+        requireValue(code === input.eventCode && Object.hasOwn(fields, code), "信用事件类型无效。");
+        const allowed = ["accountId", "eventCode", "evidenceRef", "reason", ...fields[code]];
+        requireValue(
+          Object.keys(input).every((key) => allowed.includes(key)),
+          "请核对信用事件的事实和免责情形。",
+        );
+        id(input.accountId);
+        const required = (value, max = 300) => string(value ?? "", max).length > 0;
+        requireValue(
+          required(input.reason) && required(input.evidenceRef, 200),
+          "请填写事实凭证编号和裁定说明。",
+        );
+        if (fields[code].includes("listingId")) id(input.listingId);
+        else id(input.caseId);
+        if (code === "deal_regret_repeat") {
           requireValue(
-            ["buyer", "seller", "broker", "general"].includes(arg.input.roleContext),
-            "信用角色上下文无效。",
+            input.responsibility === "unilateral" &&
+              Number.isFinite(Date.parse(string(input.occurredAt ?? "", 40))),
+            "请核实反悔时间和单方责任，协商解除、争议或免责不计。",
           );
+        } else if (code === "chat_misconduct") {
+          requireValue(
+            input.unexcused === true &&
+              required(input.buyerStatement) &&
+              required(input.sellerStatement),
+            "请核实无故爽约和双方说明。",
+          );
+        } else if (code === "payment_overdue") {
+          id(input.dealId);
+          requireValue(
+            checks.every((key) => input[key] === true) && required(input.writtenNotice),
+            "请核对回执和异议，证实故意拒付并填写书面告知记录。",
+          );
+        } else if (code === "fake_info_expel") {
+          requireValue(
+            input.intentional === true && input.severe === true,
+            "须独立确认故意且严重。",
+          );
+        }
+        const signed = { ...input, _fingerprint: fingerprint };
+        return call(op, { ...arg, input: signed, _fingerprint: fingerprint });
       } else if (arg.action === "creditAppealReview") {
         id(arg.input.ledgerId);
         requireValue(typeof arg.input.approve === "boolean", "请选择通过或驳回申诉。");
         const reason = string(arg.input.reason || "", 300);
         requireValue(arg.input.approve || reason.length > 0, "驳回申诉时请填写原因。");
+      } else if (["resolveBillingIdentity", "resolveSubscriptionOverlap"].includes(arg.action)) {
+        const choices =
+          arg.action === "resolveBillingIdentity"
+            ? ["same", "different", "needs_evidence"]
+            : ["verified", "duplicate", "needs_evidence"];
+        id(arg.input.reviewId);
+        requireValue(
+          op === "opsOperation" &&
+            Number.isSafeInteger(arg.input.version) &&
+            arg.input.version > 0 &&
+            arg.input.version < 2147483647 &&
+            choices.includes(arg.input.decision) &&
+            Object.keys(arg.input).every((key) =>
+              ["reviewId", "version", "decision", "reason"].includes(key),
+            ),
+          "请核对复核事项、版本和处理方式。",
+        );
+        requireValue(string(arg.input.reason || "", 300).length > 0, "请填写核对依据。");
       } else if (arg.action === "resolveDeal") {
         id(arg.input.dealId);
         requireValue(
-          ["confirm_price", "mark_no_deal"].includes(arg.input.decision),
-          "请选择有效的成交复核裁定。",
+          op === "opsOperation" &&
+            arg.input.decision === "request_reconfirm" &&
+            Object.keys(arg.input).every((key) => ["dealId", "decision", "reason"].includes(key)),
+          "运营仅可请求双方重新核对，不能代确认或定价。",
         );
         requireValue(string(arg.input.reason || "", 300).length > 0, "请填写成交复核说明。");
-        if (arg.input.dealPriceWan !== undefined && arg.input.dealPriceWan !== "") {
-          const p = Number(arg.input.dealPriceWan);
-          requireValue(Number.isFinite(p) && p > 0 && p <= 1000000, "成交价范围无效。");
-        }
       } else {
         id(arg.input.case);
         requireValue(
@@ -708,9 +698,42 @@ function createService({
       }
       arg.input._fingerprint = fingerprint;
     }
+    if (op === "authorizeIdentityReview") {
+      requireValue(
+        Object.keys(arg).length === 2 && arg.authorized === true && arg.version === "identity-v1",
+        "请使用本人账号明确授权本次实名核验。",
+      );
+      return call(op);
+    }
+    if (op === "opsReviewIdentity") {
+      id(arg.reviewId);
+      id(arg.receiptId);
+      requireValue(
+        Object.keys(arg).length === 5 &&
+          arg.confirmed === true &&
+          ["verified", "failed"].includes(arg.decision) &&
+          string(arg.reason, 240).length >= 6,
+        "请核对授权和回执，并填写复核依据。",
+      );
+      return call(op);
+    }
+    if (op === "identityStatus" || op === "requestIdentityReview" || op === "opsIdentityReviews") {
+      requireValue(!Object.keys(arg).length, "请使用本人账号申请核验。");
+      return call(op);
+    }
     if (op === "acceptCharter") {
-      arg.version = string(arg.version || "v1", 20) || "v1";
-      requireValue(arg.agreed === true, "请先勾选同意《安家社区公约》。");
+      arg.version = string(arg.version || "", 20);
+      requireValue(arg.agreed === true, "请先勾选同意《知己社区公约》。");
+    }
+    if (op === "creditFeedback") {
+      requireValue(
+        arg.kind === "fulfillment" &&
+          Object.keys(arg).every((key) => ["kind", "caseId", "reason"].includes(key)),
+        "请只填写本次履约事实，无需评分。",
+      );
+      const reason = string(arg.reason || "", 500);
+      requireValue(reason.length > 0, "请填写履约事实。");
+      return call(op, { kind: arg.kind, caseId: id(arg.caseId), reason });
     }
     if (op === "submitCreditAppeal") {
       id(arg.ledgerId);
@@ -775,7 +798,7 @@ function createService({
       const materials = Object.keys(materialIds).length
         ? await rpc(owner, "brokerMaterialResolve", { materialIds })
         : {};
-      return verifier.verifyStep(step, {
+      return (await verificationFor(owner)).verifyStep(step, {
         brokerType: arg.brokerType === "individual" ? "individual" : "agency",
         name: string(arg.name || "", 30),
         idNumber: string(arg.idNumber || "", 30).toUpperCase(),
@@ -938,7 +961,7 @@ function createService({
         result.runId,
         op === "send" && !arg.assets.length ? onReply : undefined,
       );
-    if (agent && op === "business") {
+    if (agent && op === "business" && !result?.contactBlockId) {
       await agent.drain(owner, "cloud", true);
       return { ...result, state: await call("state", { assistantId: arg.assistantId }) };
     }
@@ -948,6 +971,11 @@ function createService({
     agent,
     async dispatch(...args) {
       const result = await dispatch(...args);
+      if (result?.contactBlockId) {
+        throw Object.assign(new PublicError("疑似包含联系方式，消息未发送。"), {
+          contactBlockId: id(result.contactBlockId),
+        });
+      }
       const state = result?.state || result;
       if (state?.propertyCards?.items?.length && state.assistant?.role === "buyer") {
         const trip = chatRoute(state, localMetro());

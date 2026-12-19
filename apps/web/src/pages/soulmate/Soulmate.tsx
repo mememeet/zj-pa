@@ -1,11 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
-import {
-  COMMUNITY_CHARTER,
-  homeSummary,
-  intakeSummary,
-  privateHomes,
-} from "@rakazo/contracts/soulmate-client";
+import { homeSummary, intakeSummary, privateHomes } from "@rakazo/contracts/soulmate-client";
 import { Button, Input, Textarea } from "@rakazo/ui-web";
 import {
   ArrowUp,
@@ -32,6 +27,7 @@ import type { Panel } from "./DetailPages";
 import { DetailPages } from "./DetailPages";
 import { Facts } from "./Facts";
 import { HomeMap } from "./HomeMap";
+import { IdentityAccess } from "./IdentityAccess";
 import type { Asset, Assistant, Bootstrap, Role, Thread } from "./types";
 import { useCloudAction } from "./use-cloud-action";
 import elephant from "./xiaoan.png";
@@ -74,7 +70,6 @@ function Workspace() {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [loginAfter, setLoginAfter] = useState("/new");
   const [creatingRole, setCreatingRole] = useState<Role | null>(null);
-  const [charterChecked, setCharterChecked] = useState(false);
   const inputFile = useRef<HTMLInputElement>(null),
     chatScroll = useRef<HTMLDivElement>(null);
   const positions = useRef<Record<string, number>>({});
@@ -280,17 +275,6 @@ function Workspace() {
     setError("");
     setCreatingRole(role);
     startAction.run(async (client) => {
-      if (boot.credit && !boot.credit.charter_accepted) {
-        if (!charterChecked) {
-          setCreatingRole(null);
-          throw new Error("请先阅读并勾选同意《安家社区公约》。");
-        }
-        const accepted = await client.call<{ credit: Bootstrap["credit"] }>("acceptCharter", {
-          version: COMMUNITY_CHARTER.version,
-          agreed: true,
-        });
-        setBoot((all) => ({ ...all, credit: accepted.credit }));
-      }
       const value = await client.call("createAssistant", { role });
       acceptThread(value);
       await refresh();
@@ -524,30 +508,6 @@ function Workspace() {
                 </p>
                 <h1>{t`这一次，你想做什么？`}</h1>
                 <p>{t`每位小安，专心陪你处理一件安家的事。`}</p>
-                {boot.credit && !boot.credit.charter_accepted && (
-                  <div className="sm-charter-card sm-charter-onboarding">
-                    <h3>{COMMUNITY_CHARTER.title}</h3>
-                    <p className="sm-muted">{COMMUNITY_CHARTER.subtitle}</p>
-                    <ol className="sm-charter-list">
-                      {COMMUNITY_CHARTER.rules.map((r) => (
-                        <li key={r.index}>
-                          <strong>{r.title}</strong>
-                          <span>{r.detail}</span>
-                        </li>
-                      ))}
-                    </ol>
-                    <p className="sm-muted">{COMMUNITY_CHARTER.paymentRule}</p>
-                    <label className="sm-check">
-                      <input
-                        type="checkbox"
-                        checked={charterChecked}
-                        onChange={(e) => setCharterChecked(e.target.checked)}
-                        disabled={busy}
-                      />
-                      {t`我已阅读并同意遵守《安家社区公约》（初始 80 分，全角色共用）`}
-                    </label>
-                  </div>
-                )}
                 <div>
                   {(
                     [
@@ -559,9 +519,7 @@ function Workspace() {
                     <button
                       type="button"
                       key={item.role}
-                      disabled={
-                        busy || (!!boot.credit && !boot.credit.charter_accepted && !charterChecked)
-                      }
+                      disabled={busy}
                       onClick={() => void create(item.role)}
                     >
                       <span>
@@ -705,7 +663,7 @@ function Workspace() {
                       >
                         <span>
                           <small>
-                            {profile.change ? t`我的购房需求 · 修改仅自己可见` : t`我的购房需求`}
+                            {profile.change ? t`我的购房需求（修改仅自己可见）` : t`我的购房需求`}
                           </small>
                           <strong>
                             <Facts values={[profile.location, profile.criteria]} />
@@ -926,6 +884,7 @@ function Workspace() {
           </Button>
         </div>
       )}
+      <IdentityAccess home={isHome} />
       <DetailPages
         panel={panel}
         close={() => setPanel(null)}

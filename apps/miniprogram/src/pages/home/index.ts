@@ -1,4 +1,5 @@
 import { appearance, boot, bootstrap, call, reset, toast } from "../../lib/api";
+import { COMMUNITY_CHARTER } from "../../lib/credit";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { rubberBand, Spring } from "../../lib/motion";
 import type { OverviewResult } from "../../lib/overview";
@@ -21,6 +22,9 @@ Page({
     loading: true,
     error: "",
     sheet: "",
+    charter: COMMUNITY_CHARTER,
+    charterMode: "",
+    charterFull: false,
     mapScale: 1,
     cameraX: 0,
     cameraY: 0,
@@ -72,7 +76,31 @@ Page({
     this.setData({ appearance: appearance() });
     void this.refresh();
   },
+  viewCharter() {
+    this.setData({ charterMode: "read", charterFull: true });
+  },
+  confirmCharter() {
+    if (!this._visible) return Promise.resolve(false);
+    this.setData({ charterMode: "confirm", charterFull: false, focusInput: false, status: "" });
+    return new Promise<boolean>((resolve) => {
+      this._resolveCharter = resolve;
+    });
+  },
+  expandCharter() {
+    this.setData({ charterFull: true });
+  },
+  agreeCharter() {
+    this._resolveCharter?.(true);
+    this._resolveCharter = undefined;
+    this.setData({ charterMode: "" });
+  },
+  closeCharter() {
+    this._resolveCharter?.(false);
+    this._resolveCharter = undefined;
+    if (this.data.charterMode) this.setData({ charterMode: "" });
+  },
   onHide() {
+    this.closeCharter();
     clearNotice(this);
     this._visible = false;
     this.setData({ focusInput: false, voiceOpen: false, keyboardHeight: 0 });
@@ -81,6 +109,7 @@ Page({
     this.saveCamera();
   },
   onUnload() {
+    this.closeCharter();
     clearNotice(this, true);
     this._alive = false;
     this._x?.stop();
@@ -357,6 +386,7 @@ Page({
     this.setData({ sheet: "" });
   },
   logout() {
+    this.closeCharter();
     reset();
     clearOverview();
     this._deferredResult = null;

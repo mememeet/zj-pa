@@ -1,4 +1,5 @@
 import { bestEffort } from "@rakazo/logging/best-effort";
+import { resolveIdentityAccess } from "./identity-access";
 import { LocalRuntimeConnection } from "./local-runtime";
 import type { Asset, Bootstrap, Thread } from "./types";
 
@@ -62,6 +63,7 @@ export async function call<T = Thread>(
   op: string,
   input: Record<string, unknown> = {},
   requestId?: string,
+  resumed = false,
 ): Promise<T> {
   const epoch = sessionEpoch;
   if (!(await signedIn())) throw new Error("请先登录。");
@@ -83,9 +85,34 @@ export async function call<T = Thread>(
     { timeout: 180000 },
   );
   if (epoch !== sessionEpoch) throw new Error("登录状态已变化，请重新打开当前事项。");
-  const payload = result.result as { data?: T; error?: { message: string } };
+  const payload = result.result as {
+    data?: T;
+    error?: { message: string; contactBlockId?: string };
+  };
   if (payload?.error) {
     intents.delete(key);
+    if (payload.error.contactBlockId) {
+      throw Object.assign(new Error(payload.error.message), {
+        contactBlockId: payload.error.contactBlockId,
+      });
+    }
+    if (!["identityStatus", "authorizeIdentityReview", "acceptCharter"].includes(op)) {
+      const checkSession = () => {
+        if (epoch !== sessionEpoch) throw new Error("登录状态已变化，请重新打开当前事项。");
+      };
+      const retry = await resolveIdentityAccess(
+        payload.error.message,
+        (method, fields) => {
+          checkSession();
+          return call(method, fields);
+        },
+        resumed,
+      );
+      if (retry) {
+        checkSession();
+        return call<T>(op, input, operationId, true);
+      }
+    }
     throw new Error(payload.error.message);
   }
   if (!payload || !("data" in payload)) throw new Error("服务暂时没有返回结果，请稍后重试。");
@@ -105,6 +132,7 @@ export async function call<T = Thread>(
     (reviewTicket || localRuntime.ready) &&
     typeof input.assistantId === "string" &&
     localAssistants.has(input.assistantId) &&
+    op !== "contactFeedback" &&
     !["bootstrap", "state", "businessRead", "assetUrl", "draft", "preferences"].includes(op)
   )
     void bestEffort(

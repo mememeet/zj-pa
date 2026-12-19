@@ -38,6 +38,7 @@ async function copy(dir) {
       name = relative(source, file);
     // Only error notices use the danger palette and both render circle-alert.
     if (/^assets\/icons\/(light|dark)\/danger\/(?!circle-alert\.png$)/.test(name)) continue;
+    if (name === "lib/cloud-http.ts") continue;
     if (item.isDirectory()) await copy(file);
     else if (/\.(wxml|wxss|json|png|txt)$/.test(item.name)) {
       const target = join(out, "miniprogram", name);
@@ -73,7 +74,7 @@ if (httpAuth && !reviewing) {
   const sdk = dirname(dirname(require.resolve("@cloudbase/js-sdk")));
   await build({
     entryPoints: [join(source, "lib/cloud-http.ts")],
-    outfile: join(out, "miniprogram/lib/cloud-http.js"),
+    outfile: join(out, "miniprogram/pkg-net/cloud-http.js"),
     bundle: true,
     platform: "neutral",
     format: "cjs",
@@ -82,10 +83,11 @@ if (httpAuth && !reviewing) {
     alias: { "@cloudbase/js-sdk": join(sdk, "miniprogram_dist/index.js") },
     define: definitions,
   });
-} else await rm(join(out, "miniprogram/lib/cloud-http.js"));
+} else await rm(join(out, "miniprogram/pkg-net/cloud-http.js"), { force: true });
 await build({
   entryPoints: [
     join(source, "lib/markdown.ts"),
+    join(source, "lib/mandates.ts"),
     join(source, "lib/seller-home.ts"),
     join(source, "lib/buyer-details.ts"),
     join(source, "lib/credit.ts"),
@@ -132,6 +134,16 @@ if (reviewing) {
     },
   });
 }
+// WeChat cannot resolve workspace packages on a device. Type checking and
+// bundled node tests do not detect a missing entry in the list above.
+const built = join(out, "miniprogram");
+for (const file of await readdir(built, { recursive: true })) {
+  if (!file.endsWith(".js")) continue;
+  const js = await readFile(join(built, file), "utf8");
+  if (/require\(["']@rakazo\//.test(js))
+    throw Error("小程序仍引用未打包的工作区依赖，请补齐打包入口 " + file);
+}
+
 await writeFile(
   join(out, "project.config.json"),
   JSON.stringify(

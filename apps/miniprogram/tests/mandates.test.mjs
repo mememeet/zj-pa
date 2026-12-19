@@ -285,3 +285,113 @@ test("seller visibility without a mandate is read-only", async () => {
   assert.match(rows.at(-1).label, /测试花园/);
   assert.equal(actions.size, 0);
 });
+
+const assigned = {
+  id: "assignment",
+  name: "经纪人甲",
+  scope: "prepare",
+  status: "granted",
+  exclusive: { version: 2, status: "none" },
+};
+const active = {
+  version: 2,
+  status: "active",
+  startedAt: "2026-12-21T06:30:00Z",
+  expiresAt: "2026-12-24T06:30:00Z",
+};
+
+test("exclusive confirmation is separate from posting and scoped to the saved round", async () => {
+  const { actions, calls, rows } = await view("demand", {
+    sources: [{ ...source, assignment: assigned }],
+  });
+  const command = [...actions.values()].find((a) => a.label === "确认专属服务");
+  assert.match(command.consent, /经纪人甲.*500万.*72 小时.*直连.*撤回/);
+  assert.doesNotMatch(rows[0].caption, /专属跟进中|北京时间/);
+  await command.run({ revision: "9", exclusiveVersion: "3", broker: "intruder" });
+  assert.deepEqual(calls[1].arg, {
+    assistantId: "bot",
+    action: "confirmExclusive",
+    agreed: true,
+    id: assigned.id,
+    revision: 3,
+    exclusiveVersion: 2,
+  });
+  assert.equal(calls[2].arg.action, "list");
+});
+
+test("pending acceptance, active time range, release and explicit renewal stay on the same detail row", async () => {
+  const work = {
+    ...source,
+    ...assigned,
+    exclusive: { version: 2, status: "awaitingBroker" },
+    client: 1,
+  };
+  const broker = await view("broker", { work: [work] });
+  const row = broker.rows.at(-1);
+  assert.match(row.caption, /待经纪人接单/);
+  assert.doesNotMatch(row.caption, /北京时间/);
+  const accept = broker.actions.get(row.actions[0].key);
+  assert.equal(accept.label, "接单");
+  await accept.run({});
+  assert.equal(broker.calls[1].arg.action, "accept");
+  const activeBroker = await view("broker", { work: [{ ...work, exclusive: active }] });
+  const followup = activeBroker.rows.at(-1);
+  assert.match(followup.caption, /12-21 14:30:00 至 2026-12-24 14:30:00/);
+  assert.ok(!followup.actions.some((a) => a.label === "接单" || a.label === "确认代发"));
+  const resign = [...activeBroker.actions.values()].find((a) => a.label === "放弃委托");
+  await resign.run({});
+  assert.equal(activeBroker.calls[1].arg.action, "resign");
+  for (const [status, label, action] of [
+    ["active", "撤回专属", "releaseExclusive"],
+    ["expired", "重新授权专属", "renewExclusive"],
+  ]) {
+    const seller = await view("seller", {
+      sources: [
+        {
+          ...source,
+          kind: "seller",
+          consentVersion: 2,
+          assignment: {
+            ...assigned,
+            exclusive: { ...active, status, endReason: status === "expired" ? "expired" : null },
+          },
+        },
+      ],
+    });
+    const listing = seller.rows[0];
+    assert.match(listing.caption, /2026-12-24 14:30:00/);
+    assert.match(listing.caption, status === "active" ? /专属跟进中/ : /专属已到期/);
+    const button = listing.actions.find((a) => a.label === label);
+    await seller.actions.get(button.key).run({});
+    assert.equal(seller.calls[1].arg.action, action);
+    assert.equal(seller.calls[1].arg.exclusiveVersion, 2);
+  }
+});
+
+test("recommendation consent alone cannot grant work, old listing protection remains revocable after a price change", async () => {
+  const seller = await view("seller", {
+    sources: [{ ...source, kind: "seller", recommendationVersion: 1, recommendations: false }],
+    history: [
+      { id: "prior", source: source.source, kind: "seller", revision: 2, exclusive: active },
+    ],
+  });
+  assert.deepEqual(
+    seller.rows[0].actions.map((a) => a.label),
+    ["接收经纪推荐"],
+  );
+  await seller.actions.get(seller.rows[0].actions[0].key).run({});
+  assert.deepEqual(seller.calls[1].arg, {
+    action: "recommendations",
+    agreed: true,
+    assistantId: "bot",
+    source: source.source,
+    revision: 3,
+    recommendationVersion: 1,
+    enabled: true,
+  });
+  const old = seller.rows.at(-1);
+  assert.equal(old.actions[0].label, "撤回专属");
+  await seller.actions.get(old.actions[0].key).run({});
+  assert.equal(seller.calls[3].arg.revision, 2);
+  assert.equal(seller.calls[3].arg.action, "releaseExclusive");
+});

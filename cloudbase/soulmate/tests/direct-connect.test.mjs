@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { historicalOrder } from "./billing-legacy.mjs";
 import { database } from "./fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -256,7 +257,7 @@ async function seedDirectScenario(t) {
   };
 }
 
-test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mode A/B, dual WeChat Pay, 2-party chat & meetup boundaries", async (t) => {
+test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mode A/B, legacy WeChat orders, 2-party chat & meetup boundaries", async (t) => {
   const s = await seedDirectScenario(t);
   const wx = makeWxEnv();
 
@@ -271,7 +272,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
   assert.equal(brokerView.listings.length, 0, "broker must not see broker_visible=false home");
 
-  // 2. Young Shanghai buyer hits 0 exact matches, sees relaxed same-city listing + relaxAdvice
+  // 2. Young Shanghai buyer hits 0 exact matches, keeps the district and price ceiling, even with no exact results
   const buyerOv0 = await s.service.dispatch(
     s.buyerOwner,
     { op: "directConnect", input: { assistantId: s.buyerBot, action: "overview" } },
@@ -280,10 +281,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
   assert.equal(buyerOv0.role, "buyer");
   assert.equal(buyerOv0.exactListings.length, 0);
-  assert.equal(buyerOv0.relaxedListings.length, 1);
-  assert.equal(buyerOv0.relaxedListings[0].id, s.listingId);
-  assert.equal(buyerOv0.relaxedListings[0].photoCount, 1);
-  assert.equal(buyerOv0.relaxedListings[0].videoCount, 1);
+  assert.deepEqual(buyerOv0.relaxedListings, []);
   assert.ok(buyerOv0.relaxAdvice.length >= 1, "should give explicit relax advice");
   assert.equal(buyerOv0.sellerVisible, false);
 
@@ -297,7 +295,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
     { env: wx.env },
   );
   assert.equal(inspected.listing.id, s.listingId);
-  assert.ok(inspected.report.score > 0);
+  assert.equal(inspected.report.score, 0);
   assert.ok(inspected.report.verified.some((v) => v.includes("1 张实拍照片")));
   assert.ok(inspected.report.verified.some((v) => v.includes("1 段看房视频")));
   assert.ok(inspected.report.gaps.length >= 1);
@@ -335,7 +333,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   assert.equal(sellerOv1.buyerLeads.length, 0, "buyer has not opted into sellerVisible yet");
   assert.equal(sellerOv1.connects.length, 1);
   const eval1 = sellerOv1.connects[0].buyerEvaluation;
-  assert.ok(eval1.score > 0);
+  assert.equal(eval1.score, 0);
   assert.ok(eval1.privacyNotice.includes("未查阅任何私人聊天或交易记录"));
   assert.ok(!JSON.stringify(sellerOv1).includes("个人隐私不对外公开"));
   assert.ok(!JSON.stringify(sellerOv1).includes("陆家嘴"));
@@ -372,7 +370,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
         s.rpc,
         { env: wx.env, platform: { WX_APPID: s.wxAppId, WX_OPENID: s.buyerOpenId } },
       ),
-    /已结束/,
+    /按次付费/,
   );
 
   // 5. Mode B: Buyer turns on sellerVisible -> Seller sees lead + pitches listing -> Buyer pays -> Seller declines -> refund_review -> webhook refund
@@ -396,7 +394,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
   assert.equal(sellerOv2.buyerLeads.length, 1);
   assert.equal(sellerOv2.buyerLeads[0].demandId, s.demandId);
-  assert.ok(sellerOv2.buyerLeads[0].evaluation.score > 0);
+  assert.equal(sellerOv2.buyerLeads[0].evaluation.score, 0);
   assert.ok(!JSON.stringify(sellerOv2.buyerLeads).includes("个人隐私不对外公开"));
 
   const pitchRes = await directConnect.dispatch(
@@ -418,22 +416,26 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   assert.equal(pitchRes.connect.initiatedBy, "seller");
   const connect2Id = pitchRes.connect.id;
 
-  // Buyer pays ¥9.90 via WeChat Pay v3 JSAPI mock + webhook
-  const buyerPrepay = await directConnect.dispatch(
-    s.buyerOwner,
-    "directConnect",
-    { assistantId: s.buyerBot, action: "payCheckout", connectId: connect2Id },
-    crypto.randomUUID(),
-    s.rpc,
-    {
-      env: wx.env,
-      platform: { WX_APPID: s.wxAppId, WX_OPENID: s.buyerOpenId },
-      wxRequest: async () => ({ prepay_id: "wx_prepay_direct_buyer_2" }),
-    },
+  await assert.rejects(
+    s.rpc(s.buyerOwner, "directConnect", {
+      assistantId: s.buyerBot,
+      action: "payOrder",
+      connectId: connect2Id,
+    }),
+    /按次付费/,
   );
-  assert.equal(buyerPrepay.mode, "wechat_jsapi");
+  const buyer = { owner: s.buyerOwner, bot: s.buyerBot };
+  const seller = { owner: s.sellerOwner, bot: s.sellerBot };
+  const buyerPrepay = await historicalOrder(
+    s.db,
+    s.rpc,
+    "directConnect",
+    connect2Id,
+    buyer,
+    wx.env,
+  );
+  assert.equal(buyerPrepay.provider, "wechat_jsapi");
   assert.equal(buyerPrepay.amountCents, 990);
-  assert.ok(buyerPrepay.paymentParams.paySign);
 
   const buyerWebhook = wx.encryptNotification({
     appid: s.wxAppId,
@@ -501,7 +503,28 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
   assert.equal(buyerAfterRefund.connects.find((c) => c.id === connect2Id).myPayment, "refunded");
 
-  // 6. Happy path: New direct request -> Dual ¥9.90 payment -> Direct 2-party chat opens -> Chat & Meetup boundaries
+  // Replaying the earlier success after a refund cannot reactivate the old payment.
+  assert.equal(
+    (
+      await wechatPay.handleWebhook(
+        { httpMethod: "POST", headers: buyerWebhook.headers, body: buyerWebhook.raw },
+        s.rpc,
+        wx.env,
+      )
+    ).statusCode,
+    204,
+  );
+  assert.equal(
+    (
+      await s.rpc(s.buyerOwner, "directConnect", {
+        action: "orderLookup",
+        orderId: buyerPrepay.orderId,
+      })
+    ).status,
+    "refunded",
+  );
+
+  // 6. Two historical payments can still finish opening their direct chat.
   const req3 = await directConnect.dispatch(
     s.buyerOwner,
     "directConnect",
@@ -519,18 +542,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   const connect3Id = req3.connect.id;
 
   // Buyer pays via webhook
-  const bOrder3 = await directConnect.dispatch(
-    s.buyerOwner,
-    "directConnect",
-    { assistantId: s.buyerBot, action: "payCheckout", connectId: connect3Id },
-    crypto.randomUUID(),
-    s.rpc,
-    {
-      env: wx.env,
-      platform: { WX_APPID: s.wxAppId, WX_OPENID: s.buyerOpenId },
-      wxRequest: async () => ({ prepay_id: "wx_prepay_direct_buyer_3" }),
-    },
-  );
+  const bOrder3 = await historicalOrder(s.db, s.rpc, "directConnect", connect3Id, buyer, wx.env);
   const bWh3 = wx.encryptNotification({
     appid: s.wxAppId,
     mchid: wx.env.ANJIA_WXPAY_MCH_ID,
@@ -548,18 +560,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
 
   // Seller pays via active payVerify
-  const sOrder3 = await directConnect.dispatch(
-    s.sellerOwner,
-    "directConnect",
-    { assistantId: s.sellerBot, action: "payCheckout", connectId: connect3Id },
-    crypto.randomUUID(),
-    s.rpc,
-    {
-      env: wx.env,
-      platform: { WX_APPID: s.wxAppId, WX_OPENID: s.sellerOpenId },
-      wxRequest: async () => ({ prepay_id: "wx_prepay_direct_seller_3" }),
-    },
-  );
+  const sOrder3 = await historicalOrder(s.db, s.rpc, "directConnect", connect3Id, seller, wx.env);
   const sVerify3 = await directConnect.dispatch(
     s.sellerOwner,
     "directConnect",
@@ -696,6 +697,49 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   assert.equal(m1Confirmed.buyerConfirmed, true);
   assert.equal(m1Confirmed.sellerConfirmed, true);
 
+  const respond = (choice, seller = false, revision = m1Confirmed.revision) =>
+    directConnect.dispatch(
+      seller ? s.sellerOwner : s.buyerOwner,
+      "directConnect",
+      {
+        assistantId: seller ? s.sellerBot : s.buyerBot,
+        action: "viewingFeedback",
+        connectId: connect3Id,
+        meetupId: m1.id,
+        revision,
+        choice,
+      },
+      crypto.randomUUID(),
+      s.rpc,
+    );
+  await assert.rejects(respond("pause"), /时间/);
+  await s.db.query(
+    "UPDATE soulmate_web.direct_meetup SET scheduled_at=now()-interval '1 hour' WHERE id=$1",
+    [m1.id],
+  );
+  await assert.rejects(respond("pause", true), /买家/);
+  await assert.rejects(respond("pause", false, 99), /更新/);
+  assert.equal((await respond("pause")).meetups.find((m) => m.id === m1.id).followup, "pause");
+  assert.equal((await respond("pause")).meetups.find((m) => m.id === m1.id).followup, "pause");
+  await assert.rejects(respond("report"), /已反馈/);
+  assert.equal(
+    (await s.rpc(s.buyerOwner, "directConnect", { assistantId: s.buyerBot, action: "overview" }))
+      .searchPaused,
+    true,
+  );
+  const otherState = await s.rpc(s.sellerOwner, "directConnect", {
+    assistantId: s.sellerBot,
+    action: "chatState",
+    connectId: connect3Id,
+  });
+  assert.equal(otherState.meetups.find((m) => m.id === m1.id).followup, undefined);
+  await respond("resume");
+  assert.equal(
+    (await s.rpc(s.buyerOwner, "directConnect", { assistantId: s.buyerBot, action: "overview" }))
+      .searchPaused,
+    false,
+  );
+
   // Meetup 2: Seller creates -> Buyer declines -> Seller also declines (endedBy = both)
   const m2State = await directConnect.dispatch(
     s.sellerOwner,
@@ -780,4 +824,55 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
   assert.equal(m3Cancel.meetups.find((x) => x.id === m3.id).status, "canceled");
   assert.ok(m3Cancel.messages.length >= 6);
+});
+
+test("three distinct, complete direct recommendations prompt once per demand version, without a fee or penalty", async (t) => {
+  const s = await seedDirectScenario(t);
+  const call = (action, input = {}) =>
+    directConnect.dispatch(
+      s.buyerOwner,
+      "directConnect",
+      { assistantId: s.buyerBot, action, ...input },
+      crypto.randomUUID(),
+      s.rpc,
+    );
+  await s.db.query(
+    `INSERT INTO anjia.listing(seller_id,title,city,area,rooms,price_wan,facts,profile,publication_consent_at,status)
+    SELECT l.seller_id,'合格房源'||n,'上海','徐汇','三房',410,'南向采光','{"unit":{"grossAreaSqm":100}}',now(),'published'
+    FROM anjia.listing l CROSS JOIN generate_series(1,5) n WHERE l.id=$1`,
+    [s.listingId],
+  );
+  await s.db.query(
+    "INSERT INTO soulmate_web.workspace_record SELECT $1,'listing',id,$2 FROM anjia.listing WHERE title LIKE '合格房源%'",
+    [s.sellerOwner, s.sellerBot],
+  );
+  const initial = await call("overview");
+  const items = initial.exactListings;
+  assert.equal(items.length, 5);
+  const arg = { demandId: initial.demandId, demandRevision: initial.demandRevision };
+  const skip = (item, extra = {}) =>
+    call("skipCandidate", { ...arg, listingId: item.id, listingRevision: item.revision, ...extra });
+  await assert.rejects(skip({ id: s.listingId, revision: s.listingRevision }), /待核实/);
+  await assert.rejects(skip(items[0], { demandRevision: 99 }), /更新/);
+  assert.equal((await skip(items[0])).askToAdjust, false);
+  await assert.rejects(skip(items[0]), /更新/);
+  assert.equal((await call("overview")).exactListings.length, 4);
+  assert.equal((await skip(items[1])).askToAdjust, false);
+  assert.equal((await skip(items[2])).askToAdjust, true);
+  assert.equal((await skip(items[3])).askToAdjust, false);
+  assert.equal((await call("overview")).exactListings.length, 1);
+  assert.equal(
+    (await s.db.query("SELECT count(*)::int n FROM soulmate_web.direct_payment")).rows[0].n,
+    0,
+  );
+  await call("requestFromBuyer", {
+    listingId: items[4].id,
+    listingRevision: items[4].revision,
+    question: "可以看房吗？",
+  });
+  assert.equal(
+    (await s.db.query("SELECT count(*)::int n FROM soulmate_web.recommendation_feedback")).rows[0]
+      .n,
+    0,
+  );
 });

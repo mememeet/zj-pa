@@ -57,6 +57,7 @@
   },
   "devDependencies": {
     "@rakazo/adapters": "workspace:*",
+    "@rakazo/contracts": "workspace:*",
     "@rakazo/core": "workspace:*",
     "@biomejs/biome": "2.6.6",
     "@electric-sql/pglite": "0.6.1",

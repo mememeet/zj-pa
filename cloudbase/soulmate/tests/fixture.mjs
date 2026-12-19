@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { prepareMigration } from "../scripts/prepare-migration.mjs";
-export async function database({ until = "999", beforeMigration } = {}) {
+export async function database({ until = "999", beforeMigration, identity = "sample" } = {}) {
   const db = new PGlite();
   await db.exec(`CREATE ROLE service_role; CREATE ROLE anon; CREATE ROLE authenticated;
  CREATE SCHEMA storage; CREATE SCHEMA auth;
@@ -35,7 +35,14 @@ export async function database({ until = "999", beforeMigration } = {}) {
     await db.exec(sql);
     await db.exec(sql);
   }
+  // Older business samples start with the access prerequisites for their scenario.
+  // Identity tests opt into fresh accounts. Raw SQL always executes the real guard.
+  const prepareSample =
+    identity === "sample" && until >= "049"
+      ? (await import("./identity-sample.mjs")).prepareSample
+      : null;
   const rpc = async (owner, op, arg = {}, request = randomUUID()) => {
+    if (prepareSample) await prepareSample(db, owner, op, arg);
     const value = (
       await db.query("SELECT public.soulmate_web_call($1,$2,$3,$4) AS value", [
         owner,

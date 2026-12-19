@@ -1,6 +1,6 @@
 import type { Journey, Thread } from "@rakazo/contracts/soulmate-client";
 import { appointmentCalendar } from "./connectors";
-import { COMMUNITY_CHARTER, formatPaymentDeadline } from "./credit";
+import { COMMUNITY_CHARTER, participantCreditLabel } from "./credit";
 import { beijingTime, fields, object, status } from "./detail-values";
 import type { Details, Field } from "./details";
 
@@ -114,7 +114,39 @@ export function renderAppointment(view: Details, c: CaseSnapshot) {
     });
     appointmentCalendar(view, c);
     if (!party) return;
-    view.caseAction(c, "记录看房反馈", "visit", version, fields(["text"]));
+    if (c.side === "buyer" && !data.visit_buyer) {
+      view.heading("看完这套房，下一步呢？");
+      for (const [followup, label] of [
+        ["discuss", "继续谈"],
+        ["skip", "不合适，继续找"],
+        ["pause", "暂时停找"],
+        ["report", "反馈成交，去核价"],
+      ])
+        view.caseAction(c, label, "visit", { ...version, text: label, followup });
+      view.caseAction(
+        c,
+        "更多 · 结束寻找",
+        "visit",
+        { ...version, text: "结束寻找", followup: "finish", consent: true },
+        [],
+        "结束这条需求的推荐，保留现有预约。",
+      );
+    } else if (c.side === "seller" && !data.visit_seller) {
+      view.caseAction(c, "记录接待反馈", "visit", version, fields(["text"]));
+    } else if (data.followup === "report") {
+      view.text("已记录意向。双方分别核对签约房屋和总价后才能确认成交。");
+    } else if (data.followup) {
+      view.text(
+        (
+          {
+            discuss: "继续谈",
+            skip: "不合适，继续找",
+            pause: "暂时停找",
+            finish: "结束寻找",
+          } as Record<string, string>
+        )[String(data.followup)] || "已反馈",
+      );
+    }
     if (
       data.visit_buyer ||
       data.visit_seller ||
@@ -178,10 +210,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     terms = object(data.terms),
     handling = object(data[`handling_${c.side}`]);
   const party = c.side === "buyer" || c.side === "seller",
-    ended = endedCase(c),
-    credit = view.thread?.credit || view.boot.credit,
-    regretLeft = credit ? credit.regret_remaining : 1,
-    paymentCountdown = c.status === "consensus" ? formatPaymentDeadline(c.payment_due_at) : "";
+    ended = endedCase(c);
   const brokers: Field = {
     key: "broker",
     label: "经纪人",
@@ -218,11 +247,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
   });
   view.heading(data.conversation_open ? "共同会话" : "房源咨询");
   if (c.participant_credits?.length) {
-    view.row(
-      "fact",
-      "参与方信用分",
-      c.participant_credits.map((p) => `${p.label} ${p.score_text}`).join(" · "),
-    );
+    view.row("fact", "参与方信用", c.participant_credits.map(participantCreditLabel).join(" / "));
   }
   if (!ended) {
     view.row("quote", COMMUNITY_CHARTER.chatBrief);
@@ -291,8 +316,32 @@ export function renderCase(view: Details, c: CaseSnapshot) {
           "我已核对开通范围，申请按当前方案办理。",
         );
     }
-    if (c.side === "seller")
-      view.caseAction(c, "核实房屋答复", "humanAnswer", {}, fields(["text"]));
+    if (c.side === "seller") {
+      view.caseAction(
+        c,
+        "核实房屋答复",
+        "humanAnswer",
+        {},
+        [
+          ...fields(["text"]),
+          {
+            key: "archive",
+            label: "答复范围",
+            required: true,
+            options: [
+              { value: "consult", label: "仅回复本次咨询" },
+              { value: "private", label: "回复并另存私人档案" },
+            ],
+          },
+        ],
+        "我已核对答复内容和接收人。本次不会改动公开挂牌。",
+      );
+      if (Array.isArray(data.private_answers) && data.private_answers.length) {
+        view.heading("私人档案 · 仅自己可见");
+        for (const answer of data.private_answers)
+          view.text([answer.question, answer.answer].filter(Boolean).join("\n"));
+      }
+    }
   }
   renderAppointment(view, c);
   if (!party && !data.handling_buyer && !data.handling_seller) return;
@@ -320,14 +369,13 @@ export function renderCase(view: Details, c: CaseSnapshot) {
         "termsConfirm",
         { version: terms.version },
         [],
-        regretLeft > 0
-          ? "我确认以上价格和全部交易条件（成交 ✓）；知晓成交后 3 天内须向平台付款，且主账号终身仅剩 1 次反悔机会（首次毁约扣 5 分，第二次起扣 20 分并限权 30 天）。"
-          : "我确认以上价格和全部交易条件（成交 ✓）；知晓成交后 3 天内须向平台付款，且主账号终身反悔机会已用尽（再次单方毁约将扣 20 分并限权 30 天）。",
+        "我确认本版交易条件。确认条件不会产生账单或计次。",
       );
   }
   const handlingReady = c.status === "consensus";
-  if (handlingReady || handling.mode || c.evidence.length) view.heading("办理与交割");
-  if (paymentCountdown) view.row("fact", "平台付款提醒", paymentCountdown);
+  if (handlingReady || handling.mode || c.evidence.length || data.can_feedback)
+    view.heading("办理与交割");
+  if (data.can_feedback === true) view.link("反馈履约事实（自愿）", "credit", c.id);
   if (handling.mode)
     view.text(
       `${handling.mode === "self" ? "自行办理" : "经纪服务"} · ${status(String(handling.status || ""))}`,
@@ -434,7 +482,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
       );
     view.caseAction(
       c,
-      data.consensus_at ? "成交后解除 / 反悔" : "关闭本次对接",
+      "关闭本次对接",
       "close",
       {},
       data.consensus_at
@@ -443,20 +491,15 @@ export function renderCase(view: Details, c: CaseSnapshot) {
               key: "mutual_release",
               label: "解除原因类型",
               required: true,
-              value: "false",
               options: [
-                { value: "false", label: "单方反悔 / 毁约（按公约计分）" },
-                { value: "true", label: "双方已友好协商一致解除（无责）" },
+                { value: "false", label: "本人提出结束" },
+                { value: "true", label: "双方协商解除" },
               ],
             },
             ...fields(["text"]),
           ]
         : fields(["text"]),
-      data.consensus_at
-        ? regretLeft > 0
-          ? "若为单方毁约，将永久消耗主账号终身 1 次反悔机会并扣减 5 信用分；若双方友好协商解除请如实选择。"
-          : "主账号终身 1 次反悔机会已用尽，再次单方毁约（第二次反悔无效）将扣减 20 信用分并限权 30 天。"
-        : "我确认关闭本次对接，未结事项按原规则处理。",
+      "关闭本次对接不会自动扣分。未结事项仍可核对。",
     );
   }
 }

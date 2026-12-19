@@ -1,5 +1,6 @@
 const { PublicError } = require("./business");
 const wechatPay = require("./wechat-pay");
+const { criteria, recommendationRules } = require("./buyer-search");
 
 const uuid = (v) =>
   typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
@@ -21,102 +22,74 @@ function parseBedrooms(text) {
   return map[m[1]] ?? Number(m[1]);
 }
 
-function parsePriceRangeWan(text) {
-  const s = String(text || "");
-  const range = s.match(/(\d+(?:\.\d+)?)\s*[-~至到–—]\s*(\d+(?:\.\d+)?)\s*万/);
-  if (range) return { min: Number(range[1]), max: Number(range[2]) };
-  const single = s.match(/(\d+(?:\.\d+)?)\s*万/);
-  if (single) {
-    const val = Number(single[1]);
-    if (/以上|起/.test(s)) return { min: val, max: null };
-    if (/左右|上下|约/.test(s)) return { min: Math.round(val * 0.85), max: Math.round(val * 1.15) };
-    return { min: null, max: val };
-  }
-  return null;
-}
-
 function parseSqm(text) {
   const m = String(text || "").match(/(\d+(?:\.\d+)?)\s*(?:平|㎡|m2|平米|平方米)/i);
   return m ? Number(m[1]) : null;
 }
 
-// Fuzzy matching engine for the broker's Agent: same city is required,
-// while district, budget, layout and size use realistic deal-probability scoring.
+// An explicit ceiling, minimum, district or list of allowed layouts is binding
+// across broker invitations and direct suggestions. Missing hard facts are not leads.
 function scoreCandidate(listing, demand) {
-  const lCity = cleanCity(listing.city);
-  const dCity = cleanCity(demand.city || demand.summary?.city);
-  if (!lCity || !dCity || lCity !== dCity) return null;
-
+  const city = cleanCity(listing.city);
   const summary = demand.summary || {};
-  let score = 0;
+  if (!city || city !== cleanCity(demand.city || summary.city)) return null;
+  const q = { ...criteria(summary), ...recommendationRules(summary) };
   const reasons = [];
-
-  // 1. Area / district (up to 30)
-  const lArea = cleanArea(listing.area);
-  const dArea = cleanArea(summary.area);
-  if (dArea && lArea && (lArea.includes(dArea) || dArea.includes(lArea))) {
+  let score = 0;
+  const changes = [];
+  const area = cleanArea(listing.area);
+  if (q.district) {
+    const allowed = summary.area
+      .split(/[，,、]/)
+      .map((name) => cleanArea(name.replace(/附近$/, "")))
+      .filter(Boolean);
+    if (!area || !allowed.some((district) => area.startsWith(district))) return null;
     score += 30;
-    reasons.push(`同在${dArea}片区`);
-  } else if (!dArea) {
-    score += 18;
-    reasons.push(`同城${lCity}，买家未限具体区域`);
-  } else {
-    score += 10;
-    reasons.push(`同城${lCity}（卖家在${lArea || lCity}，买家意向${dArea}，可弹性沟通）`);
-  }
+    reasons.push("位于" + area);
+  } else score += 18;
 
-  // 2. Price vs budget (up to 30)
   const price = Number(listing.price);
-  const budget = parsePriceRangeWan(summary.budget);
-  if (Number.isFinite(price) && price > 0 && budget) {
-    const ceiling = budget.max ?? budget.min;
-    if (budget.max && price <= budget.max && (!budget.min || price >= budget.min * 0.75)) {
-      score += 30;
-      reasons.push(`挂牌${price}万，在买家${summary.budget}预算内`);
-    } else if (ceiling && price <= ceiling * 1.12) {
-      score += 22;
-      reasons.push(`挂牌${price}万接近买家${summary.budget}，具备谈价成交空间`);
-    } else if (ceiling && price <= ceiling * 1.25) {
-      score += 12;
-      reasons.push(`挂牌${price}万略高于买家预算，可沟通议价或备选`);
-    } else {
-      score += 4;
-    }
-  } else {
-    score += 18;
-    if (Number.isFinite(price) && price > 0) reasons.push(`挂牌${price}万，待与买家核对预算上限`);
-  }
+  if (q.min_price_wan || q.max_price_wan || q.target_price_wan) {
+    if (!Number.isFinite(price) || price <= 0 || price < q.min_price_wan || price > q.max_price_wan)
+      return null;
+    if (q.target_price_wan && price !== q.target_price_wan) {
+      if (Math.abs(price - q.target_price_wan) > Math.min(100, q.target_price_wan * 0.2))
+        return null;
+      changes.push("挂牌" + price + "万，目标" + q.target_price_wan + "万");
+    } else reasons.push("挂牌" + price + "万，在预算内");
+    score += 30;
+  } else score += 18;
 
-  // 3. Rooms / layout (up to 25)
-  const lRooms = parseBedrooms(listing.rooms);
-  const dRooms = parseBedrooms(summary.rooms);
-  if (lRooms && dRooms) {
-    if (lRooms === dRooms) {
-      score += 25;
-      reasons.push(`户型吻合（${listing.rooms}）`);
-    } else if (Math.abs(lRooms - dRooms) === 1) {
-      score += 12;
-      reasons.push(`户型相近（卖家${listing.rooms} / 买家${summary.rooms}）`);
-    }
-  } else {
-    score += 15;
-  }
+  const rooms = parseBedrooms(listing.rooms);
+  if (q.bedrooms || q.room_options) {
+    if (!rooms || (q.room_options && !q.room_options.includes(rooms))) return null;
+    if (q.bedrooms && rooms !== q.bedrooms && !(q.min_rooms && rooms > q.bedrooms)) {
+      if (q.fixed_rooms || rooms !== q.bedrooms + 1) return null;
+      changes.push(rooms + "房，比需求多1间");
+    } else reasons.push("户型符合（" + listing.rooms + "）");
+    score += 25;
+  } else score += 15;
 
-  // 4. Size & features (up to 15)
-  const lSqm = parseSqm(`${listing.title || ""} ${listing.facts || ""}`);
-  const dSqm = parseSqm(summary.size);
-  if (lSqm && dSqm) {
-    const ratio = Math.abs(lSqm - dSqm) / dSqm;
-    if (ratio <= 0.15) {
-      score += 12;
-      reasons.push(`面积接近（约${lSqm}平）`);
-    } else if (ratio <= 0.25) {
-      score += 7;
-    }
-  } else {
-    score += 8;
+  const size =
+    Number(listing.profile?.unit?.grossAreaSqm) ||
+    parseSqm(listing.facts) ||
+    parseSqm(listing.title);
+  if (q.min_area_sqm || q.max_area_sqm || q.target_area_sqm) {
+    if (!size || size < q.min_area_sqm || size > q.max_area_sqm) return null;
+    if (q.approx_area && size !== q.target_area_sqm) {
+      if (Math.abs(size - q.target_area_sqm) > q.target_area_sqm * 0.2) return null;
+      changes.push("面积" + size + "㎡，目标" + q.target_area_sqm + "㎡");
+    } else reasons.push("面积" + size + "㎡");
+    score += 12;
+  } else score += 8;
+  if (changes.length > 1) return null;
+  for (const mode of ["metro", "bus"]) {
+    const limit = q[mode + "_max_m"];
+    if (limit == null) continue;
+    const metres = listing.attributes?.[mode + "_distance_m"];
+    if (metres == null || !Number.isFinite(Number(metres)) || Number(metres) > limit) return null;
   }
-
+  reasons.push(...changes);
   if (listing.photoCount > 0 || listing.videoCount > 0) {
     score += 3;
     const media = [
@@ -128,14 +101,10 @@ function scoreCandidate(listing, demand) {
     reasons.push(`房源资料完整（含${media}）`);
   }
 
-  score = Math.min(100, Math.max(0, Math.round(score)));
-  const agentNote =
-    score >= 80
-      ? `核心条件高度贴合，成交概率高，建议尽快发起三方对接。`
-      : score >= 55
-        ? `同城核心诉求相近，有一定议价或选区弹性，建议拉三方核实细节。`
-        : `同城备选线索，可先了解双方弹性空间。`;
-  return { score, reasons, agentNote };
+  const agentNote = changes.length
+    ? "请先确认这项差异是否可以接受。"
+    : "请核对房源近况和双方意向。";
+  return { score: score - changes.length * 8, reasons, agentNote, changes };
 }
 
 function buildSuggestions(listings = [], demands = [], existingMatches = []) {
@@ -234,14 +203,16 @@ async function dispatch(
       const demand = (overview.demands || []).find(
         (d) => d.demandId === arg.demandId && d.revision === arg.demandRevision,
       );
-      const scored =
-        listing && demand
-          ? scoreCandidate(listing, demand)
-          : {
-              score: Number.isInteger(arg.score) ? arg.score : 75,
-              reasons: Array.isArray(arg.reasons) ? arg.reasons.slice(0, 6).map(String) : [],
-              agentNote: validateText(arg.agentNote, 240, false, "匹配说明"),
-            };
+      if (
+        !overview.approved ||
+        !listing ||
+        !demand ||
+        (arg.consentVersion !== undefined && arg.consentVersion !== listing.consentVersion) ||
+        (arg.handoffId !== undefined && arg.handoffId !== demand.handoffId)
+      )
+        throw new PublicError("房源或需求的推荐授权已变化，请重新查看。");
+      const scored = scoreCandidate(listing, demand);
+      if (!scored) throw new PublicError("房源或需求已变化，请重新匹配。");
       const brokerNote = validateText(arg.brokerNote, 300, false, "撮合介绍");
       return rpc(
         owner,
@@ -253,9 +224,11 @@ async function dispatch(
           listingRevision: arg.listingRevision,
           demandId: arg.demandId,
           demandRevision: arg.demandRevision,
-          score: scored?.score ?? 75,
-          reasons: scored?.reasons ?? [],
-          agentNote: scored?.agentNote ?? "",
+          consentVersion: listing.consentVersion,
+          handoffId: demand.handoffId,
+          score: scored.score,
+          reasons: scored.reasons,
+          agentNote: scored.agentNote,
           brokerNote,
           feeCents: wechatPay.feeCents(env),
         },
@@ -296,6 +269,30 @@ async function dispatch(
         wxRequest,
         sandboxConfirm: arg.sandboxConfirm === true,
       });
+    }
+    case "viewingFeedback": {
+      if (
+        !uuid(arg.matchId) ||
+        !uuid(arg.meetupId) ||
+        !version(arg.revision) ||
+        !["discuss", "skip", "pause", "report", "finish", "resume"].includes(arg.choice) ||
+        (arg.choice === "finish" && arg.confirmed !== true)
+      )
+        throw new PublicError("请确认本次看房进展。");
+      return rpc(
+        owner,
+        op,
+        {
+          assistantId: arg.assistantId,
+          action: "viewingFeedback",
+          matchId: arg.matchId,
+          meetupId: arg.meetupId,
+          revision: arg.revision,
+          choice: arg.choice,
+          confirmed: arg.confirmed === true,
+        },
+        requestId,
+      );
     }
     case "groupState": {
       if (!uuid(arg.matchId)) throw new PublicError("三方群编号无效。");

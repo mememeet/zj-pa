@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { historicalOrder } from "./billing-legacy.mjs";
 import { database } from "./fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -158,7 +159,7 @@ async function seedThreeParties(t) {
     input: {
       op: "draftCreate",
       data: {
-        title: "奉贤南桥花园三房",
+        title: "奉贤南桥花园100平三房",
         city: "上海",
         area: "奉贤南桥",
         rooms: "三房两厅两卫",
@@ -181,7 +182,7 @@ async function seedThreeParties(t) {
       draft: draft.id,
       revision: draft.revision,
       review: {
-        title: "奉贤南桥花园三房",
+        title: "奉贤南桥花园100平三房",
         city: "上海",
         area: "奉贤南桥",
         rooms: "三房两厅两卫",
@@ -245,6 +246,21 @@ async function seedThreeParties(t) {
     },
   });
 
+  for (const [owner, assistantId, source] of [
+    [sellerOwner, sellerBot, listingId],
+    [buyerOwner, buyerBot, demandId],
+  ]) {
+    await rpc(owner, "mandates", {
+      action: "recommendations",
+      assistantId,
+      source,
+      revision: 1,
+      recommendationVersion: 1,
+      enabled: true,
+      agreed: true,
+    });
+  }
+
   return {
     db,
     rpc,
@@ -289,7 +305,7 @@ test("public seller videos work for buyers and same-city authorized brokers", as
   assert.equal(brokerVideo.bucket, "soulmate-web-assets");
 });
 
-test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> dual WeChat Pay v3 (9.90 CNY) -> 3-party chat -> multi-combination meetups", async (t) => {
+test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> legacy WeChat orders -> 3-party chat -> multi-combination meetups", async (t) => {
   const ctx = await seedThreeParties(t);
   const { rpc, wxAppId, buyer, seller, broker, listingId, demandId, demandRev } = ctx;
   const wx = makeWxEnv();
@@ -347,7 +363,7 @@ test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> d
     { env: wx.env },
   );
   assert.equal(buyerView.matches.length, 1);
-  assert.equal(buyerView.matches[0].listing.title, "奉贤南桥花园三房");
+  assert.equal(buyerView.matches[0].listing.title, "奉贤南桥花园100平三房");
   assert.equal(buyerView.matches[0].listing.videoCount, 1);
   assert.equal(buyerView.matches[0].myPayment, "unpaid");
 
@@ -364,43 +380,25 @@ test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> d
     /三方群聊尚未开通/,
   );
 
-  // 4. Buyer clicks agree -> WeChat Pay v3 JSAPI checkout (990 cents = 9.90 CNY)
-  const stubWxRequest = async (method, path, payload) => {
-    if (method === "POST" && path === "/v3/pay/transactions/jsapi") {
-      assert.equal(payload.amount.total, 990);
-      assert.equal(payload.appid, wxAppId);
-      assert.equal(payload.mchid, wx.env.ANJIA_WXPAY_MCH_ID);
-      return { prepay_id: `wx_prepay_${payload.out_trade_no.slice(0, 12)}` };
-    }
-    throw new Error(`unexpected wxRequest ${method} ${path}`);
-  };
-  const buyerCheckout = await brokerMatch.dispatch(
-    buyer.owner,
-    "brokerMatch",
-    { assistantId: buyer.bot, action: "payCheckout", matchId },
-    crypto.randomUUID(),
-    rpc,
-    {
-      platform: { WX_APPID: wxAppId, WX_OPENID: buyer.openId },
-      env: wx.env,
-      wxRequest: stubWxRequest,
-    },
+  // New checkout is blocked before any provider call, including on old clients.
+  await assert.rejects(
+    brokerMatch.dispatch(
+      buyer.owner,
+      "brokerMatch",
+      { assistantId: buyer.bot, action: "payCheckout", matchId },
+      crypto.randomUUID(),
+      rpc,
+      { env: wx.env, wxRequest: () => assert.fail("unexpected provider call") },
+    ),
+    /按次付费/,
   );
-  assert.equal(buyerCheckout.paid, false);
-  assert.equal(buyerCheckout.mode, "wechat_jsapi");
+  await assert.rejects(
+    rpc(buyer.owner, "brokerMatch", { assistantId: buyer.bot, action: "payOrder", matchId }),
+    /按次付费/,
+  );
+  const buyerCheckout = await historicalOrder(ctx.db, rpc, "brokerMatch", matchId, buyer, wx.env);
   assert.equal(buyerCheckout.amountCents, 990);
-  assert.equal(buyerCheckout.paymentParams.signType, "RSA");
-  assert.match(buyerCheckout.paymentParams.package, /^prepay_id=wx_prepay_/);
-
-  // Verify merchant paySign is valid RSA-SHA256
-  const p = buyerCheckout.paymentParams;
-  const sigOk = crypto.verify(
-    "RSA-SHA256",
-    Buffer.from(`${wxAppId}\n${p.timeStamp}\n${p.nonceStr}\n${p.package}\n`),
-    wx.mchKeys.publicKey,
-    Buffer.from(p.paySign, "base64"),
-  );
-  assert.equal(sigOk, true);
+  assert.equal(buyerCheckout.status, "pending");
 
   // Buyer settles via signed + AES-256-GCM encrypted WeChat Pay v3 webhook!
   const buyerOutTradeNo = buyerCheckout.orderId.replace(/-/g, "");
@@ -432,21 +430,10 @@ test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> d
   );
   assert.equal(afterBuyer.matches[0].status, "invited");
   assert.equal(afterBuyer.matches[0].myPayment, "paid");
-  assert.equal(afterBuyer.matches[0].peerPayment, "unpaid");
+  assert.equal(afterBuyer.matches[0].peerPayment, undefined);
 
-  // 5. Seller checks out & settles via active query (payVerify)
-  const sellerCheckout = await brokerMatch.dispatch(
-    seller.owner,
-    "brokerMatch",
-    { assistantId: seller.bot, action: "payCheckout", matchId },
-    crypto.randomUUID(),
-    rpc,
-    {
-      platform: { WX_APPID: wxAppId, WX_OPENID: seller.openId },
-      env: wx.env,
-      wxRequest: stubWxRequest,
-    },
-  );
+  // 5. Seller settles an existing order via active query.
+  const sellerCheckout = await historicalOrder(ctx.db, rpc, "brokerMatch", matchId, seller, wx.env);
   const sellerOutTradeNo = sellerCheckout.orderId.replace(/-/g, "");
   const sellerVerify = await brokerMatch.dispatch(
     seller.owner,
@@ -625,6 +612,36 @@ test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> d
   assert.equal(confirmedAllThree.latitude, 30.9179);
   assert.equal(confirmedAllThree.longitude, 121.4741);
 
+  await ctx.db.query(
+    "UPDATE soulmate_web.group_meetup SET scheduled_at=now()-interval '1 hour' WHERE id=$1",
+    [mAllThree.id],
+  );
+  const follow = (party, choice) =>
+    brokerMatch.dispatch(
+      party.owner,
+      "brokerMatch",
+      {
+        assistantId: party.bot,
+        matchId,
+        action: "viewingFeedback",
+        meetupId: mAllThree.id,
+        revision: confirmedAllThree.revision,
+        choice,
+      },
+      crypto.randomUUID(),
+      rpc,
+    );
+  await assert.rejects(follow(broker, "report"), /买家/);
+  const outcome = await follow(buyer, "skip");
+  assert.equal(outcome.meetups.find((m) => m.id === mAllThree.id).followup, "skip");
+  const sellerAfter = await rpc(seller.owner, "brokerMatch", {
+    assistantId: seller.bot,
+    action: "groupState",
+    matchId,
+  });
+  assert.equal(sellerAfter.meetups.find((m) => m.id === mAllThree.id).followup, undefined);
+  await assert.rejects(follow(buyer, "report"), /已反馈/);
+
   // Ensure service.dispatch routes brokerMatch cleanly
   const svc = createService({ rpc });
   const svcOverview = await svc.dispatch(broker.owner, {
@@ -658,15 +675,8 @@ test("declining an invitation after peer paid queues peer payment for refund_rev
   );
   const matchId = invited.match.id;
 
-  const co = await brokerMatch.dispatch(
-    buyer.owner,
-    "brokerMatch",
-    { assistantId: buyer.bot, action: "payCheckout", matchId },
-    crypto.randomUUID(),
-    rpc,
-    { env: sandboxEnv },
-  );
-  assert.equal(co.mode, "local_sandbox");
+  const co = await historicalOrder(ctx.db, rpc, "brokerMatch", matchId, buyer, sandboxEnv);
+  assert.equal(co.provider, "local_sandbox");
   const verified = await brokerMatch.dispatch(
     buyer.owner,
     "brokerMatch",
@@ -686,7 +696,12 @@ test("declining an invitation after peer paid queues peer payment for refund_rev
     { env: sandboxEnv },
   );
   assert.equal(declined.match.status, "declined");
-  assert.equal(declined.match.buyerPayment, "refund_review");
+  assert.equal(declined.match.buyerPayment, undefined);
+  const refund = await rpc(buyer.owner, "brokerMatch", {
+    action: "orderLookup",
+    orderId: co.orderId,
+  });
+  assert.equal(refund.status, "refund_review");
 });
 
 test("match invitation handles both-declined and blocks payment once declined", async (t) => {
@@ -733,7 +748,7 @@ test("match invitation handles both-declined and blocks payment once declined", 
       rpc,
       { env: sandboxEnv },
     ),
-    /已结束，无法付款/,
+    /按次付费/,
   );
 
   // Seller can also record decline cleanly -> both declined
@@ -771,14 +786,7 @@ test("meetups cover one-agrees-one-declines, both-decline, reschedule-then-decli
   );
   const matchId = invited.match.id;
   for (const party of [buyer, seller]) {
-    const co = await brokerMatch.dispatch(
-      party.owner,
-      "brokerMatch",
-      { assistantId: party.bot, action: "payCheckout", matchId },
-      crypto.randomUUID(),
-      rpc,
-      { env: sandboxEnv },
-    );
+    const co = await historicalOrder(ctx.db, rpc, "brokerMatch", matchId, party, sandboxEnv);
     await brokerMatch.dispatch(
       party.owner,
       "brokerMatch",

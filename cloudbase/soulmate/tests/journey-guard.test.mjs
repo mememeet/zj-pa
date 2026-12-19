@@ -275,3 +275,30 @@ test("retracting joint consent invalidates the broker time, protects messages an
   await assert.rejects(rpc(owner("broker"), "jobContext", scope), /授权/);
   assert.equal((await current("buyer")).data.appointment.status, "confirmed");
 });
+
+test("viewing feedback is private, one-shot and cannot confirm a sale", async (t) => {
+  const { act, current, connect, db } = await setup(t);
+  await connect();
+  await act("buyer", "book", { time: time(1) });
+  await act("seller", "bookingReply", { decision: "confirm" });
+  const data = { text: "暂时停找", followup: "pause" };
+  await assert.rejects(act("seller", "visit", data), /买家/);
+  await assert.rejects(act("buyer", "visit", { ...data, followup: "finish" }), /确认/);
+  await assert.rejects(act("buyer", "visit", { ...data, appointment_revision: 999 }), /更新/);
+  const before = await current("buyer"),
+    rid = randomUUID();
+  await act("buyer", "visit", data, before, rid);
+  await act("buyer", "visit", data, before, rid);
+  await assert.rejects(act("buyer", "visit", { ...data, followup: "report" }), /已反馈/);
+  const buyer = await current("buyer"),
+    seller = await current("seller");
+  assert.equal(buyer.data.followup, "pause");
+  assert.equal(seller.data.followup, undefined);
+  assert.equal(seller.data.visit_buyer, "已看房");
+  assert.equal(buyer.data.appointment.status, "confirmed");
+  assert.equal(buyer.data.buyer_search, "paused");
+  assert.equal(buyer.data.terms, undefined);
+  assert.equal((await db.query("SELECT * FROM soulmate_web.viewing_result")).rows.length, 1);
+  await act("buyer", "resume");
+  assert.equal((await current("buyer")).data.buyer_search, "active");
+});

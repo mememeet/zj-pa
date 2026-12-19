@@ -8,11 +8,12 @@ const labels = {
   idBack: "身份证国徽面",
   qualification: "经纪人资格证",
   license: "营业执照",
+  authorization: "机构接单授权书",
 };
 type Slot = keyof typeof labels;
 const slots = (organization: boolean): Slot[] =>
   organization
-    ? ["idFront", "idBack", "qualification", "license"]
+    ? ["idFront", "idBack", "qualification", "license", "authorization"]
     : ["idFront", "idBack", "qualification"];
 type Photo = { path: string; size: number; mime: string };
 
@@ -91,7 +92,10 @@ export function renderBrokerIntake(view: Details, changed: (state: Thread) => vo
         type: "brokerDocument",
         required: true,
         sensitive: true,
-        when: slot === "license" ? { key: "kind", value: "organization" } : undefined,
+        when:
+          slot === "license" || slot === "authorization"
+            ? { key: "kind", value: "organization" }
+            : undefined,
       }),
     ),
   ];

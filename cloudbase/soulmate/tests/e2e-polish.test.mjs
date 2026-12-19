@@ -5,12 +5,12 @@ import { database } from "./fixture.mjs";
 
 const { createService } = createRequire(import.meta.url)("../functions/soulmate/service.js");
 
-test("043 polish: buyer_fit_published uses profile area/transit, listing change notifies broker match, and ops resolveDeal arbitrates 1‰ deals", async () => {
+test("043 polish: buyer_fit_published uses profile area/transit, listing change notifies broker match, and ops can only request reconfirmation", async () => {
   const { db, rpc } = await database();
   try {
     const service = createService({ rpc });
 
-    // 1. buyer_fit_published eliminates false 面积 / 通勤 checks when profile provides them
+    // 1. buyer_fit_published uses known area but a station alone does not verify the commute
     const { rows: fitRows } = await db.query(
       `SELECT soulmate_web.buyer_fit_published(
         '{"bedrooms":3,"max_price_wan":520,"target_area_sqm":95,"checks":["通勤","配套"]}'::jsonb,
@@ -23,10 +23,10 @@ test("043 polish: buyer_fit_published uses profile area/transit, listing change 
     assert.equal(fit.tier, "match");
     assert.equal(Number(fit.area), 99.4);
     assert.ok(!fit.checks.includes("面积"), `unexpected 面积 in ${JSON.stringify(fit.checks)}`);
-    assert.ok(!fit.checks.includes("通勤"), `unexpected 通勤 in ${JSON.stringify(fit.checks)}`);
+    assert.ok(fit.checks.includes("通勤"), `missing 通勤 in ${JSON.stringify(fit.checks)}`);
     assert.ok(fit.checks.includes("配套"));
 
-    // 2. Listing price change triggers system_message on active broker_match + ops resolveDeal arbitrates 1‰ deal
+    // 2. Listing price change triggers system_message on active broker_match + operators cannot settle a deal
     const opsOwner = "polish-ops";
     const sellerOwner = "polish-seller";
     const buyerOwner = "polish-buyer";
@@ -35,19 +35,27 @@ test("043 polish: buyer_fit_published uses profile area/transit, listing change 
       await service.dispatch(o, { op: "bootstrap" });
     }
     const { rows: opsAcct } = await db.query("SELECT soulmate_web.principal($1) AS id", [opsOwner]);
-    await db.query(
-      "INSERT INTO anjia.operator(account_id) VALUES($1) ON CONFLICT DO NOTHING",
-      [opsAcct[0].id],
-    );
+    await db.query("INSERT INTO anjia.operator(account_id) VALUES($1) ON CONFLICT DO NOTHING", [
+      opsAcct[0].id,
+    ]);
 
-    const sellerBot = (await service.dispatch(sellerOwner, { op: "createAssistant", input: { role: "seller" } })).assistant.id;
-    const buyerBot = (await service.dispatch(buyerOwner, { op: "createAssistant", input: { role: "buyer" } })).assistant.id;
-    const brokerBot = (await service.dispatch(brokerOwner, { op: "createAssistant", input: { role: "broker" } })).assistant.id;
+    const sellerBot = (
+      await service.dispatch(sellerOwner, { op: "createAssistant", input: { role: "seller" } })
+    ).assistant.id;
+    const buyerBot = (
+      await service.dispatch(buyerOwner, { op: "createAssistant", input: { role: "buyer" } })
+    ).assistant.id;
+    const brokerBot = (
+      await service.dispatch(brokerOwner, { op: "createAssistant", input: { role: "broker" } })
+    ).assistant.id;
 
     // Seed published listing with broker_visible=true
-    const { rows: sAcct } = await db.query("SELECT soulmate_web.principal($1) AS id", [sellerOwner]);
-    const { rows: bAcct } = await db.query("SELECT soulmate_web.principal($1) AS id", [buyerOwner]);
-    const { rows: brAcct } = await db.query("SELECT soulmate_web.principal($1) AS id", [brokerOwner]);
+    const { rows: sAcct } = await db.query("SELECT soulmate_web.principal($1) AS id", [
+      sellerOwner,
+    ]);
+    const { rows: brAcct } = await db.query("SELECT soulmate_web.principal($1) AS id", [
+      brokerOwner,
+    ]);
 
     const { rows: listRows } = await db.query(
       `INSERT INTO anjia.listing(seller_id, title, city, area, rooms, price_wan, facts, status, publication_consent_at)
@@ -56,51 +64,73 @@ test("043 polish: buyer_fit_published uses profile area/transit, listing change 
       [sAcct[0].id],
     );
     const listingId = listRows[0].id;
-    const demRes = await service.dispatch(buyerOwner, {
-      op: "business",
+    const demRes = await rpc(buyerOwner, "business", {
+      assistantId: buyerBot,
+      channel: "business",
+      action: "create",
+      label: "保存找房条件",
       input: {
-        assistantId: buyerBot,
-        channel: "business",
-        action: "create",
-        label: "保存找房条件",
-        input: {
-          text: "上海宝山三房520万以内",
-          fields: { city: "上海", area: "宝山", rooms: "三房", budget: "520万以内" },
-        },
+        text: "上海宝山三房520万以内",
+        fields: { city: "上海", area: "宝山", rooms: "三房", budget: "520万以内" },
+        _fingerprint: "deal-create",
       },
     });
-    const demandId = demRes.state.business.demand.id;
+    const demandId = demRes.result.demand;
 
-    // Insert active invited broker_match
-    const { rows: matchRows } = await db.query(
-      `INSERT INTO soulmate_web.broker_match(
-        room, broker_bot, broker_id, broker_owner,
-        buyer_bot, buyer_id, buyer_owner,
-        seller_bot, seller_id, seller_owner,
-        listing_id, listing_revision, consent_version,
-        demand_id, demand_revision, city, score, status
-       ) VALUES(
-        'live', $1, $2, $3,
-        $4, $5, $6,
-        $7, $8, $9,
-        $10, 1, 1,
-        $11, 1, '上海', 95, 'invited'
-       ) RETURNING id`,
-      [
-        brokerBot,
-        brAcct[0].id,
-        brokerOwner,
-        buyerBot,
-        bAcct[0].id,
-        buyerOwner,
-        sellerBot,
-        sAcct[0].id,
-        sellerOwner,
-        listingId,
-        demandId,
-      ],
+    // Create an authorized invitation so deal review uses a real, visible target.
+    await db.query(
+      "INSERT INTO anjia.broker(account_id,name,city,organization,status,verification_ref) VALUES($1,'测试经纪','上海','测试机构','approved','sample')",
+      [brAcct[0].id],
     );
-    const matchId = matchRows[0].id;
+    await db.query("INSERT INTO soulmate_web.workspace_record VALUES($1,'listing',$2,$3)", [
+      sellerOwner,
+      listingId,
+      sellerBot,
+    ]);
+    await rpc(sellerOwner, "sellerMarket", {
+      assistantId: sellerBot,
+      action: "visibility",
+      listing: listingId,
+      revision: 1,
+      brokerVisible: true,
+      consentVersion: 0,
+    });
+    await rpc(buyerOwner, "business", {
+      assistantId: buyerBot,
+      channel: "business",
+      action: "confirm",
+      label: "共享需求",
+      input: {
+        demand: demandId,
+        revision: 1,
+        city: "上海",
+        audience: "approved_city_brokers",
+        _fingerprint: "deal-share",
+      },
+    });
+    for (const [owner, assistantId, source] of [
+      [sellerOwner, sellerBot, listingId],
+      [buyerOwner, buyerBot, demandId],
+    ]) {
+      await rpc(owner, "mandates", {
+        action: "recommendations",
+        assistantId,
+        source,
+        revision: 1,
+        recommendationVersion: 1,
+        enabled: true,
+        agreed: true,
+      });
+    }
+    const { match } = await rpc(brokerOwner, "brokerMatch", {
+      action: "invite",
+      assistantId: brokerBot,
+      listingId,
+      demandId,
+      listingRevision: 1,
+      demandRevision: 1,
+    });
+    const matchId = match.id;
 
     // Seller changes price -> trigger notifies broker & buyer via system_message!
     await db.query("UPDATE anjia.listing SET price_wan = 505 WHERE id = $1", [listingId]);
@@ -115,14 +145,14 @@ test("043 polish: buyer_fit_published uses profile area/transit, listing change 
       "buyer should receive listing_changed notification",
     );
 
-    // Seed proposed 1‰ deal_commission -> ops views in opsHome.deals & resolves via resolveDeal!
+    // The original price and opinions must survive coordination unchanged.
     const { rows: dealRows } = await db.query(
       `INSERT INTO soulmate_web.deal_commission(
         room, target_kind, target_id, buyer_bot, buyer_owner, seller_bot, seller_owner,
         buyer_applies, seller_applies, deal_price_wan, rate_bps, commission_cents,
         proposed_by, buyer_confirmed, seller_confirmed, status, buyer_payment_status, seller_payment_status
        ) VALUES(
-        'prod', 'broker_match', $1, $2, $3, $4, $5,
+        'live', 'broker_match', $1, $2, $3, $4, $5,
         false, true, 510, 10, 510000,
         'buyer', true, false, 'proposed', 'not_applicable', 'unpaid'
        ) RETURNING id`,
@@ -135,21 +165,35 @@ test("043 polish: buyer_fit_published uses profile area/transit, listing change 
     assert.equal(opsHome.deals.length, 1);
     assert.equal(opsHome.deals[0].listing_title, "招商时代乐章108平");
 
-    const resolved = await service.dispatch(opsOwner, {
-      op: "opsOperation",
-      input: {
-        action: "resolveDeal",
-        input: {
-          dealId,
-          decision: "confirm_price",
-          dealPriceWan: 500,
-          reason: "核验网签合同总价为 500 万元",
-        },
-      },
-    });
-    assert.equal(resolved.status, "confirmed_unpaid");
-    assert.equal(resolved.deal_price_wan, 500);
-    assert.equal(resolved.commission_cents, 500000);
+    const request = { dealId, decision: "request_reconfirm", reason: "请双方重新核对签约情况。" };
+    const operation = (input) => ({ action: "resolveDeal", input: { ...input } });
+    const coordinate = (owner, input) =>
+      service.dispatch(owner, { op: "opsOperation", input: operation(input) });
+    await assert.rejects(coordinate(buyerOwner, request), /仅运营/);
+    await assert.rejects(
+      service.dispatch(opsOwner, { op: "reviewOperation", input: operation(request) }),
+      /运营仅可/,
+    );
+    for (const patch of [
+      { decision: "confirm_price" },
+      { decision: "mark_no_deal" },
+      { dealPriceWan: 500 },
+    ]) {
+      const input = { ...request, ...patch };
+      await assert.rejects(coordinate(opsOwner, input), /运营仅可请求/);
+      await assert.rejects(rpc(opsOwner, "opsOperation", operation(input)), /运营仅可协调/);
+    }
+    const response = await coordinate(opsOwner, request);
+    assert.equal(response.requested, true);
+    assert.equal(response.status, "proposed");
+    await coordinate(opsOwner, request);
+    const after = await rpc(opsOwner, "opsHome");
+    assert.deepEqual(after.deals, opsHome.deals);
+    assert.equal((await db.query("SELECT * FROM soulmate_web.deal_bill")).rows.length, 0);
+    for (const owner of [buyerOwner, sellerOwner]) {
+      const inbox = await service.dispatch(owner, { op: "systemMessages" });
+      assert.equal(inbox.items.filter((item) => item.event_code === "deal_reconfirm").length, 1);
+    }
   } finally {
     await db.close();
   }

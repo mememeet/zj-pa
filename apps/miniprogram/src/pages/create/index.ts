@@ -1,5 +1,4 @@
 import { appearance, bootstrap, call } from "../../lib/api";
-import { COMMUNITY_CHARTER } from "../../lib/credit";
 import { overviewState } from "../../lib/overview";
 import { shellStyle } from "../../lib/theme";
 
@@ -12,12 +11,6 @@ Page({
     error: "",
     sidebar: false,
     sheet: "",
-    charterRequired: false,
-    charterAgreed: false,
-    charterTitle: COMMUNITY_CHARTER.title,
-    charterSubtitle: COMMUNITY_CHARTER.subtitle,
-    charterRules: COMMUNITY_CHARTER.rules,
-    charterPayment: COMMUNITY_CHARTER.paymentRule,
     roles: [
       { id: "buyer", name: "我要买房", detail: "说说找房条件，查看匹配房源" },
       { id: "seller", name: "我要卖房", detail: "梳理房屋信息，安心推进出售" },
@@ -37,36 +30,12 @@ Page({
   onShow() {
     this.setData({ appearance: appearance() });
     void overviewState().catch(() => undefined);
-    void this.syncCharter();
-  },
-  async syncCharter() {
-    try {
-      const current = await bootstrap();
-      if (this._alive) {
-        this.setData({
-          charterRequired: !!current.credit && !current.credit.charter_accepted,
-        });
-      }
-    } catch {
-      // ignore offline/unauthenticated check
-    }
-  },
-  toggleCharter(e: WechatMiniprogram.CheckboxGroupChange) {
-    this.setData({ charterAgreed: (e.detail.value || []).includes("yes") });
   },
   async select(e?: WechatMiniprogram.BaseEvent) {
     if (this.data.busy) return;
-    if (this.data.charterRequired && !this.data.charterAgreed) {
-      this.setData({ error: "请先阅读并勾选同意《安家社区公约》。" });
-      return;
-    }
     const role = e?.currentTarget.dataset.role || this.data.creatingRole;
     this.setData({ busy: true, error: "", creatingRole: role });
     try {
-      if (this.data.charterRequired) {
-        await call("acceptCharter", { version: COMMUNITY_CHARTER.version, agreed: true });
-        if (this._alive) this.setData({ charterRequired: false });
-      }
       const thread = await call("createAssistant", { role });
       await bootstrap();
       if (this._alive) wx.redirectTo({ url: `/pages/chat/index?id=${thread.assistant.id}` });

@@ -338,4 +338,68 @@ function normalize(op, input) {
   }
 }
 
-module.exports = { normalize, PublicError };
+const reads = {
+  business: new Set(["home", "sellerHome", "board", "listings"]),
+  journey: new Set(["home", "search", "searchPermission"]),
+  catalog: new Set(["catalogSearch", "catalogDetail", "agentProperties"]),
+};
+const businessRoles = {
+  buyer: new Set([
+    "home",
+    "create",
+    "append",
+    "privateNote",
+    "save",
+    "confirm",
+    "accept",
+    "withdraw",
+    "listings",
+    "ask",
+  ]),
+  seller: new Set(["sellerHome", "publish", "unlist", "answer"]),
+  broker: new Set(["home", "board", "applyBroker", "offer", "brokerUpdate"]),
+};
+const journeyActions = new Set([
+  "draftAssist",
+  "demandAssist",
+  "draftCreate",
+  "draftClaim",
+  "draftSave",
+  "draftSubmit",
+  "open",
+  "humanAnswer",
+  "connectConfirm",
+  "payRequest",
+  "message",
+  "book",
+  "bookingReply",
+  "bookingAccept",
+  "visit",
+  "terms",
+  "termsConfirm",
+  "handling",
+  "serviceReply",
+  "serviceProgress",
+  "serviceAck",
+  "evidence",
+  "resultConfirm",
+  "sold",
+  "delegate",
+  "jointConsent",
+  "revoke",
+  "resume",
+  "expire",
+  "redCard",
+  "listingChange",
+  "reconfirm",
+  "close",
+  "refund",
+  "brokerConnect",
+  "brokerConfirm",
+  "brokerPayRequest",
+  "brokerMessage",
+  "intent",
+  "expireInvitation",
+]);
+
+module.exports = { normalize, PublicError, reads, businessRoles, journeyActions };

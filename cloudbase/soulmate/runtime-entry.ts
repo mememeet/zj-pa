@@ -19,4 +19,4 @@ export {
   projectPropertyByVisibility,
   renderPublicFactsSummary,
   SELLER_DETAIL_KEYS,
-} from "../../packages/contracts/src/soulmate/property-schema.js";
+} from "@rakazo/contracts/soulmate-property";

@@ -1,0 +1,12 @@
+.sm-mandate {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.sm-mandate .sm-actions {
+  margin-top: 12px;
+  gap: 8px;
+}
+.sm-mandate-status {
+  color: var(--sm-deep);
+  font-variant-numeric: tabular-nums;
+}

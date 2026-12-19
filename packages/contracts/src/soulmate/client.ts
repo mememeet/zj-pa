@@ -6,7 +6,9 @@ import type {
   SystemMessageSummary,
 } from "./credit.js";
 import type { CanonicalPropertyRecord, ProvenanceMeta } from "./property-schema.js";
+
 export * from "./credit.js";
+export * from "./mandates.js";
 
 export type Role = "buyer" | "seller" | "broker";
 export interface Assistant {
@@ -200,6 +202,13 @@ export interface OpsSubmissionHistory {
   created_at: string;
 }
 export interface OpsBrokerDetail {
+  affectedClients?: {
+    clientId: string;
+    clientNo?: number;
+    source: "mandate" | "journey" | "handoff" | "match";
+    sourceId: string;
+    interruptedAt: string;
+  }[];
   mode: "production" | "isolated";
   broker: BrokerProfile;
   history: OpsSubmissionHistory[];
@@ -219,7 +228,15 @@ export interface OpsDealSummary {
   seller_applies: boolean;
   buyer_payment_status: string;
   seller_payment_status: string;
-  status: "proposed" | "confirmed_unpaid" | "paid" | "no_deal";
+  version?: number;
+  disputed?: boolean;
+  buyer_due_at?: string | null;
+  seller_due_at?: string | null;
+  buyer_due_cents?: number;
+  seller_due_cents?: number;
+  buyer_refund_cents?: number;
+  seller_refund_cents?: number;
+  status: "proposed" | "disputed" | "confirmed_unpaid" | "confirmed_free" | "paid" | "no_deal";
   created_at: string;
   updated_at: string;
 }

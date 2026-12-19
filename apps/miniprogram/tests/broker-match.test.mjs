@@ -50,47 +50,25 @@ function mockWx(overrides = {}) {
   return { store, calls };
 }
 
-test("payForMatch executes WeChat JSAPI requestPayment, caches orderId and verifies settlement", async () => {
-  const mod = await loadModule("lib/broker-match.ts");
-  const { store, calls } = mockWx();
-  assert.equal(mod.formatYuan(990), "9.90");
-
-  const rpcCalls = [];
-  const callFn = async (op, input) => {
-    rpcCalls.push([op, input]);
-    if (input.action === "payCheckout") {
-      return {
-        paid: false,
-        mode: "wechat_jsapi",
-        orderId: "11111111-1111-4111-8111-111111111111",
-        amountCents: 990,
-        paymentParams: {
-          timeStamp: "1797078000",
-          nonceStr: "abc123",
-          package: "prepay_id=wx_prepay_001",
-          signType: "RSA",
-          paySign: "signed",
-        },
-      };
-    }
-    if (input.action === "payVerify") {
-      return {
-        orderId: input.orderId,
-        paid: true,
-        status: "paid",
-        opened: true,
-        caseId: "22222222-2222-4222-8222-222222222222",
-      };
-    }
-    throw Error("unexpected");
+test("broker invitations require both intents and reuse the original plan when transferring", async () => {
+  const { planActions, planStatus } = await loadModule("lib/billing.ts");
+  const card = {
+    status: "invited",
+    myRole: "buyer",
+    myIntentAccepted: false,
+    peerIntentAccepted: true,
   };
-
-  const res = await mod.payForMatch(callFn, "bot-buyer", "match-1", 990);
-  assert.equal(res.paid, true);
-  assert.equal(res.opened, true);
-  assert.equal(calls.filter(([name]) => name === "requestPayment").length, 1);
-  assert.equal(store.has(mod.payOrderStorageKey("bot-buyer", "match-1")), false);
-  assert.equal(rpcCalls[1][1].action, "payVerify");
+  assert.equal(planActions(card).canAccept, true);
+  assert.equal(planActions(card).canChoose, false);
+  const ready = { ...card, myIntentAccepted: true, myBillingMode: "subscription" };
+  assert.equal(planActions(ready).canChoose, true);
+  assert.equal(planActions(ready).canWithdraw, true);
+  assert.match(planStatus({ ...ready, planExpired: true }, "对方"), /到期/);
+  assert.equal(planActions({ ...ready, billingLocked: true }).canChoose, false);
+  assert.equal(planActions({ ...ready, status: "open" }).canWithdraw, false);
+  assert.equal(planActions({ ...ready, myRole: "broker" }).canChoose, false);
+  assert.equal(planActions({ ...ready, reusedPlan: true }).canWithdraw, false);
+  assert.match(planStatus({ ...ready, reusedPlan: true }, "对方"), /不重复收费/);
 });
 
 test("multi-combination meetup helpers enforce participants, map pin and phone calendar", async () => {
@@ -197,11 +175,11 @@ test("matchStatusLabel and meetupStatusLabel distinguish one-sided decline, refu
       myPayment: "unpaid",
       myDecision: "declined",
     }),
-    /你已婉拒.*对方已付费用将退回/,
+    /你已婉拒本次撮合，未产生费用/,
   );
   assert.match(
     mod.matchStatusLabel({ ...baseMatch, myRole: "broker", myPayment: "not_required" }),
-    /卖家已婉拒.*买家已付.*9\.90/,
+    /卖家已婉拒，本次撮合已结束/,
   );
   assert.equal(
     mod.matchStatusLabel({

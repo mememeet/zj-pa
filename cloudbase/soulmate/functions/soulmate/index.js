@@ -293,6 +293,9 @@ exports.main = async (event, context) => {
     return {
       error: {
         message: error instanceof PublicError ? error.message : "暂时无法完成操作，请稍后重试。",
+        ...(error instanceof PublicError && error.contactBlockId
+          ? { contactBlockId: error.contactBlockId }
+          : {}),
       },
     };
   }

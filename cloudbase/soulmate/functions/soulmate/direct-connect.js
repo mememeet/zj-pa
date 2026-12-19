@@ -35,7 +35,7 @@ function inspectListingForBuyer({
   const scored = scoreCandidate(listing, {
     city: demandSummary.city || listing.city,
     summary: demandSummary,
-  }) || { score: 65, reasons: [], agentNote: "" };
+  }) || { score: 0, reasons: ["当前条件不符或资料待核实"], agentNote: "" };
 
   const facts = String(listing.facts || "");
   const profile = listing.profile && typeof listing.profile === "object" ? listing.profile : {};
@@ -266,7 +266,7 @@ function inspectBuyerForSeller({ demandSummary = {}, listing, question = "" }) {
   const scored = scoreCandidate(listing, {
     city: demandSummary.city || listing.city,
     summary: demandSummary,
-  }) || { score: 65, reasons: [], agentNote: "" };
+  }) || { score: 0, reasons: ["当前条件不符或资料待核实"], agentNote: "" };
 
   const budgetWan = parseWan(demandSummary.budget);
   let budgetFit = "买家暂未标注明确预算上限，建议直连后核实首付与贷款准备情况。";
@@ -290,7 +290,7 @@ function inspectBuyerForSeller({ demandSummary = {}, listing, question = "" }) {
 
   const replyTips = [
     "回复公开房况与可看房时段，勿在沟通中提前泄露底价或个人证件信息。",
-    "若确认对方条件合适，可点击同意并通过微信支付开通直聊，后续在直聊中约定线下看房。",
+    "若确认对方条件合适，可先接受意向，再分别确认个人方案，后续在直聊中约定线下看房。",
   ];
 
   return {
@@ -300,7 +300,7 @@ function inspectBuyerForSeller({ demandSummary = {}, listing, question = "" }) {
         ? "高匹配意向买家，建议同意直连并约定看房。"
         : scored.score >= 55
           ? "中度匹配买家，有一定预算或片区弹性，可沟通确认诚意。"
-          : "条件偏差较大，可根据近期看房热度决定是否婉拒。",
+          : "条件不符或资料待核实，请先核对。",
     matchPoints: scored.reasons,
     budgetFit,
     focusPoints,
@@ -309,54 +309,31 @@ function inspectBuyerForSeller({ demandSummary = {}, listing, question = "" }) {
   };
 }
 
-// Compute strict vs relaxed listing recommendations so buyers hitting 0 exact matches
-// get clear relaxation options (budget +15% or citywide district) and relevant listings.
 function classifyDirectListings(listings = [], demandSummary = {}) {
-  const exact = [];
-  const relaxed = [];
-  const budgetWan = parseWan(demandSummary.budget);
-  const wantArea = String(demandSummary.area || "")
-    .trim()
-    .replace(/区$/, "");
-
+  const exact = [],
+    relaxed = [];
   for (const item of listings) {
-    const scored = scoreCandidate(item, {
+    const match = scoreCandidate(item, {
       city: demandSummary.city || item.city,
       summary: demandSummary,
     });
-    if (!scored) continue;
-    const itemArea = String(item.area || "")
-      .trim()
-      .replace(/区$/, "");
-    const areaOk = !wantArea || itemArea.includes(wantArea) || wantArea.includes(itemArea);
-    const budgetOk = !budgetWan || Number(item.price) <= budgetWan;
-    const enriched = {
-      ...item,
-      score: scored.score,
-      reasons: scored.reasons,
-      relaxHints: [
-        !areaOk ? `扩大片区至${item.area || item.city}` : "",
-        !budgetOk && budgetWan ? `预算放宽至 ${item.price} 万（可谈价）` : "",
-      ].filter(Boolean),
-    };
-    if (areaOk && budgetOk) exact.push(enriched);
-    else relaxed.push(enriched);
+    if (!match) continue;
+    const group = match.changes.length ? relaxed : exact;
+    group.push({ ...item, score: match.score, reasons: match.reasons, relaxHints: match.changes });
   }
   exact.sort((a, b) => b.score - a.score);
   relaxed.sort((a, b) => b.score - a.score);
-
-  const relaxAdvice = [];
-  if (!exact.length && relaxed.length) {
-    if (budgetWan) {
-      relaxAdvice.push(
-        `预算适当放宽 10%–15%（如至 ${Math.round(budgetWan * 1.15)} 万）可覆盖更多可谈价房源`,
-      );
-    }
-    if (wantArea) {
-      relaxAdvice.push(`扩大至${demandSummary.city || "同城"}周边通勤可达板块`);
-    }
-  }
-  return { exact, relaxed, relaxAdvice };
+  return {
+    exact,
+    relaxed,
+    relaxAdvice: exact.length
+      ? []
+      : [
+          relaxed.length
+            ? "以下房源只有一项相近条件，请核对差异。"
+            : "暂未找到符合条件的房源，可以调整条件再找。",
+        ],
+  };
 }
 
 async function dispatch(
@@ -421,6 +398,39 @@ async function dispatch(
           ? "local_sandbox"
           : "unavailable";
       return data;
+    }
+    case "skipCandidate": {
+      // Never accept a browser-supplied match score, rank, or eligibility flag.
+      const data = await rpc(owner, op, { assistantId: arg.assistantId, action: "overview" });
+      const { exact } = classifyDirectListings(data.directListings, data.demandSummary);
+      const target = exact.find(
+        (x) => x.id === arg.listingId && x.revision === arg.listingRevision,
+      );
+      if (
+        data.role !== "buyer" ||
+        !target ||
+        !target.area ||
+        !target.rooms ||
+        !(target.price > 0) ||
+        !target.title ||
+        !target.facts?.trim() ||
+        data.demandId !== arg.demandId ||
+        data.demandRevision !== arg.demandRevision
+      )
+        throw new PublicError("这条推荐已更新或资料待核实，请重新查看。");
+      return rpc(
+        owner,
+        op,
+        {
+          assistantId: arg.assistantId,
+          action: "skipCandidate",
+          demandId: data.demandId,
+          demandRevision: data.demandRevision,
+          listingId: target.id,
+          listingRevision: target.revision,
+        },
+        requestId,
+      );
     }
     case "toggleSellerShare": {
       if (typeof arg.sellerVisible !== "boolean") throw new PublicError("请确认共享开关状态。");
@@ -525,6 +535,30 @@ async function dispatch(
         wxRequest,
         sandboxConfirm: arg.sandboxConfirm === true,
       });
+    }
+    case "viewingFeedback": {
+      if (
+        !uuid(arg.connectId) ||
+        !uuid(arg.meetupId) ||
+        !version(arg.revision) ||
+        !["discuss", "skip", "pause", "report", "finish", "resume"].includes(arg.choice) ||
+        (arg.choice === "finish" && arg.confirmed !== true)
+      )
+        throw new PublicError("请确认本次看房进展。");
+      return rpc(
+        owner,
+        op,
+        {
+          assistantId: arg.assistantId,
+          action: "viewingFeedback",
+          connectId: arg.connectId,
+          meetupId: arg.meetupId,
+          revision: arg.revision,
+          choice: arg.choice,
+          confirmed: arg.confirmed === true,
+        },
+        requestId,
+      );
     }
     case "chatState": {
       if (!uuid(arg.connectId)) throw new PublicError("直聊编号无效。");

@@ -34,6 +34,8 @@
 
 .composer-area{position:relative;padding:10px 16px max(20px,env(safe-area-inset-bottom));background:var(--sm-paper);}
 .composer-area.keyboard-active{padding-bottom:10px;}
+.contact-warning{padding:2px 2px 12px;font-size:14px;line-height:1.6;}
+.contact-warning .sm-actions{margin-top:8px;gap:6px;}
 .composer{padding:9px;display:flex;align-items:flex-end;gap:9px;border:1px solid var(--sm-line);box-shadow:0 8px 36px #1f285011;border-radius:32px;}
 .composer textarea{flex:1;min-width:0;min-height:36px;max-height:140px;padding:7px 0;border:0;background:transparent;font-size:14px;line-height:22px;color:var(--sm-ink);}
 

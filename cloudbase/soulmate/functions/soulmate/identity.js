@@ -13,4 +13,10 @@ function callerIdentity(platform) {
   if (typeof platform?.TCB_UUID === "string" && platform.TCB_UUID) return platform.TCB_UUID;
   throw new PublicError("请先登录。");
 }
-module.exports = { callerIdentity };
+function brokerCity(value) {
+  const city = value.trim().replace(/市$/, "");
+  if (!/^[一-龥]{2,12}$/.test(city) || ["不限", "全国", "待确认"].includes(city))
+    throw new PublicError("请填写一座服务城市。");
+  return city;
+}
+module.exports = { callerIdentity, brokerCity };

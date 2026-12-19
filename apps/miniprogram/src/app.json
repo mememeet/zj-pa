@@ -17,6 +17,7 @@
   },
   "darkmode": true,
   "themeLocation": "theme.json",
+  "subpackages": [{ "root": "pkg-net", "name": "net", "pages": ["index"] }],
   "lazyCodeLoading": "requiredComponents",
   "usingComponents": {
     "detail-sheet": "/components/detail-sheet/index",

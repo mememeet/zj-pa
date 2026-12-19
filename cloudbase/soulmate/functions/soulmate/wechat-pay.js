@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const { PublicError } = require("./business");
 
 const DEFAULT_FEE_CENTS = 990; // 历史单次兼容默认
-const DEFAULT_SUBSCRIPTION_FEE_CENTS = 9900; // 角色月度订阅默认 99.00 元 / 30 天（不退费）
+const TRIAL_SUBSCRIPTION_CENTS = 3000;
 
 function feeCents(env = process.env) {
   const raw = env.ANJIA_GROUP_FEE_CENTS;
@@ -13,13 +13,7 @@ function feeCents(env = process.env) {
 }
 
 function subscriptionFeeCents(env = process.env) {
-  const raw = env.ANJIA_SUBSCRIPTION_FEE_CENTS;
-  if (raw === undefined || raw === "") return DEFAULT_SUBSCRIPTION_FEE_CENTS;
-  const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 1000000) {
-    return DEFAULT_SUBSCRIPTION_FEE_CENTS;
-  }
-  return parsed;
+  return isSandboxEnabled(env) ? TRIAL_SUBSCRIPTION_CENTS : null;
 }
 
 // Reuses the exact WeChat Pay API v3 JSAPI convention from mewyo-avatar.
@@ -172,258 +166,39 @@ async function request(method, path, payload, c, fetchImpl = fetch) {
   return JSON.parse(raw);
 }
 
-function signMiniProgram(appId, prepayId, privateKey) {
-  const timeStamp = String(Math.floor(Date.now() / 1000));
-  const nonceStr = crypto.randomBytes(16).toString("hex");
-  const pkg = `prepay_id=${prepayId}`;
-  const paySign = crypto
-    .sign("RSA-SHA256", Buffer.from([appId, timeStamp, nonceStr, pkg, ""].join("\n")), privateKey)
-    .toString("base64");
-  return { timeStamp, nonceStr, package: pkg, signType: "RSA", paySign };
+// Historical per-contact orders can still be queried, settled and refunded.
+async function checkout() {
+  throw new PublicError("按次付费已停止新开，请查原订单或选择本次对接方案。");
 }
 
-async function checkoutTarget({
-  op,
-  idField,
-  targetId,
-  resultKey,
-  description,
-  owner,
-  assistantId,
-  orderId,
-  platform = {},
-  rpc,
-  env = process.env,
-  wxRequest = request,
-}) {
-  if (isLiveEnabled(env)) {
-    const c = config(env);
-    if (!platform.WX_OPENID || platform.WX_APPID !== c.APP_ID) {
-      throw new PublicError("请在微信小程序内完成微信支付。");
-    }
-    if (ownerFromOpenId(c.APP_ID, platform.WX_OPENID) !== owner) {
-      throw new PublicError("当前登录身份与微信支付账号不一致。");
-    }
-    const order = await rpc(owner, op, {
-      assistantId,
-      action: "payOrder",
-      [idField]: targetId,
-      ...(orderId ? { orderId } : {}),
-      provider: "wechat_jsapi",
-      merchant: c.MCH_ID,
-      appId: c.APP_ID,
-    });
-    if (order.paid) return { paid: true, orderId: order.orderId, [resultKey]: order[resultKey] };
-    const serial = order.orderId.replace(/-/g, "");
-    const prepay = await wxRequest(
-      "POST",
-      "/v3/pay/transactions/jsapi",
-      {
-        appid: c.APP_ID,
-        mchid: c.MCH_ID,
-        description,
-        out_trade_no: serial,
-        notify_url: c.NOTIFY_URL,
-        amount: { total: order.amountCents, currency: "CNY" },
-        payer: { openid: platform.WX_OPENID },
-      },
-      c,
-    );
-    if (typeof prepay?.prepay_id !== "string" || !prepay.prepay_id) {
-      throw new PublicError("微信支付未返回预支付单号，请重试。");
-    }
-    const latest = await rpc(owner, op, {
-      assistantId,
-      action: "payOrder",
-      [idField]: targetId,
-      orderId: order.orderId,
-      provider: "wechat_jsapi",
-      merchant: c.MCH_ID,
-      appId: c.APP_ID,
-    });
-    if (latest.paid) return { paid: true, orderId: latest.orderId, [resultKey]: latest[resultKey] };
-    return {
-      paid: false,
-      mode: "wechat_jsapi",
-      orderId: order.orderId,
-      amountCents: order.amountCents,
-      paymentParams: signMiniProgram(c.APP_ID, prepay.prepay_id, c.PRIVATE_KEY),
-    };
+async function checkoutTrial({ owner, assistantId, orderId, rpc, env = process.env }, input) {
+  if (!isSandboxEnabled(env)) {
+    throw new PublicError("仅隔离试用支持模拟支付，正式收费暂未开放。");
   }
-  if (isSandboxEnabled(env)) {
-    const order = await rpc(owner, op, {
-      assistantId,
-      action: "payOrder",
-      [idField]: targetId,
-      ...(orderId ? { orderId } : {}),
-      provider: "local_sandbox",
-      merchant: "local-sandbox",
-      appId: platform.WX_APPID || "local-sandbox",
-    });
-    if (order.paid) return { paid: true, orderId: order.orderId, [resultKey]: order[resultKey] };
-    return {
-      paid: false,
-      mode: "local_sandbox",
-      orderId: order.orderId,
-      amountCents: order.amountCents,
-    };
-  }
-  throw new PublicError("微信支付尚未在当前环境开通。");
-}
-
-function checkout(args) {
-  return checkoutTarget({
-    ...args,
-    op: "brokerMatch",
-    idField: "matchId",
-    targetId: args.matchId,
-    resultKey: "match",
-    description: "安家知己三方沟通服务费",
-  });
-}
-
-function checkoutDirect(args) {
-  return checkoutTarget({
-    ...args,
-    op: "directConnect",
-    idField: "connectId",
-    targetId: args.connectId,
-    resultKey: "connect",
-    description: "安家知己买卖直聊服务费",
-  });
-}
-
-async function checkoutBillingOrder({
-  orderAction,
-  orderParams,
-  description,
-  resultKey,
-  owner,
-  assistantId,
-  orderId,
-  platform = {},
-  rpc,
-  env = process.env,
-  wxRequest = request,
-}) {
-  if (isLiveEnabled(env)) {
-    const c = config(env);
-    if (!platform.WX_OPENID || platform.WX_APPID !== c.APP_ID) {
-      throw new PublicError("请在微信小程序内完成微信支付。");
-    }
-    if (ownerFromOpenId(c.APP_ID, platform.WX_OPENID) !== owner) {
-      throw new PublicError("当前登录身份与微信支付账号不一致。");
-    }
-    const order = await rpc(owner, "billing", {
-      assistantId,
-      action: orderAction,
-      ...orderParams,
-      ...(orderId ? { orderId } : {}),
-      provider: "wechat_jsapi",
-      merchant: c.MCH_ID,
-      appId: c.APP_ID,
-    });
-    if (order.paid) return { paid: true, orderId: order.orderId, [resultKey]: order[resultKey] };
-    const serial = order.orderId.replace(/-/g, "");
-    const prepay = await wxRequest(
-      "POST",
-      "/v3/pay/transactions/jsapi",
-      {
-        appid: c.APP_ID,
-        mchid: c.MCH_ID,
-        description,
-        out_trade_no: serial,
-        notify_url: c.NOTIFY_URL,
-        amount: { total: Number(order.amountCents), currency: "CNY" },
-        payer: { openid: platform.WX_OPENID },
-      },
-      c,
-    );
-    if (typeof prepay?.prepay_id !== "string" || !prepay.prepay_id) {
-      throw new PublicError("微信支付未返回预支付单号，请重试。");
-    }
-    return {
-      paid: false,
-      mode: "wechat_jsapi",
-      orderId: order.orderId,
-      amountCents: Number(order.amountCents),
-      paymentParams: signMiniProgram(c.APP_ID, prepay.prepay_id, c.PRIVATE_KEY),
-    };
-  }
-  if (isSandboxEnabled(env)) {
-    const order = await rpc(owner, "billing", {
-      assistantId,
-      action: orderAction,
-      ...orderParams,
-      ...(orderId ? { orderId } : {}),
-      provider: "local_sandbox",
-      merchant: "local-sandbox",
-      appId: platform.WX_APPID || "local-sandbox",
-    });
-    if (order.paid) return { paid: true, orderId: order.orderId, [resultKey]: order[resultKey] };
-    return {
-      paid: false,
-      mode: "local_sandbox",
-      orderId: order.orderId,
-      amountCents: Number(order.amountCents),
-    };
-  }
-  throw new PublicError("微信支付尚未在当前环境开通。");
-}
-
-function checkoutSubscription({
-  owner,
-  assistantId,
-  orderId,
-  targetKind,
-  targetId,
-  nonRefundableAck = false,
-  platform,
-  rpc,
-  env = process.env,
-  wxRequest = request,
-}) {
-  return checkoutBillingOrder({
-    orderAction: "subscribeOrder",
-    orderParams: {
-      amountCents: subscriptionFeeCents(env),
-      nonRefundableAck: nonRefundableAck === true,
-      ...(targetKind ? { targetKind, targetId } : {}),
-    },
-    description: "安家知己角色月度订阅（30天·不退费）",
-    resultKey: "subscription",
-    owner,
+  const order = await rpc(owner, "billing", {
+    ...input,
     assistantId,
     orderId,
-    platform,
-    rpc,
-    env,
-    wxRequest,
+    provider: "local_sandbox",
+    merchant: "local-sandbox",
+    appId: "local-sandbox",
+  });
+  return { ...order, mode: "local_sandbox" };
+}
+
+function checkoutSubscription(args) {
+  return checkoutTrial(args, {
+    action: "subscribeOrder",
+    amountCents: TRIAL_SUBSCRIPTION_CENTS,
+    nonRefundableAck: args.nonRefundableAck === true,
   });
 }
 
-function checkoutCommission({
-  owner,
-  assistantId,
-  dealId,
-  orderId,
-  platform,
-  rpc,
-  env = process.env,
-  wxRequest = request,
-}) {
-  return checkoutBillingOrder({
-    orderAction: "commissionOrder",
-    orderParams: { dealId },
-    description: "安家知己成交千分之一手续费",
-    resultKey: "deal",
-    owner,
-    assistantId,
-    orderId,
-    platform,
-    rpc,
-    env,
-    wxRequest,
+function checkoutCommission(args) {
+  return checkoutTrial(args, {
+    action: "commissionOrder",
+    dealId: args.dealId,
+    version: args.version,
   });
 }
 
@@ -520,11 +295,12 @@ async function verifyBillingOrder({
       cents: Number(existing.amountCents),
       provider: existing.provider,
       merchant: existing.merchantId,
+      appId: existing.appId,
       receipt: existing.receiptRef || `paid:${orderId}`,
     });
   }
   if (existing.provider === "local_sandbox") {
-    if (!isSandboxEnabled(env) || !sandboxConfirm) {
+    if (existing.status !== "pending" || !isSandboxEnabled(env) || !sandboxConfirm) {
       return { orderId, paid: false, status: existing.status };
     }
     return rpc(owner, "billing", {
@@ -533,7 +309,8 @@ async function verifyBillingOrder({
       cents: Number(existing.amountCents),
       provider: "local_sandbox",
       merchant: "local-sandbox",
-      receipt: `sandbox_${orderId.replace(/-/g, "").slice(0, 16)}`,
+      appId: existing.appId,
+      receipt: `sandbox_${orderId.replace(/-/g, "")}`,
     });
   }
   if (!isLiveEnabled(env)) throw new PublicError("微信支付核验尚未在当前环境开通。");
@@ -560,6 +337,7 @@ async function verifyBillingOrder({
       cents: settled.cents,
       provider: "wechat_jsapi",
       merchant: c.MCH_ID,
+      appId: c.APP_ID,
       receipt: settled.receipt,
     });
   }
@@ -643,6 +421,7 @@ async function handleWebhook(event, rpc, env = process.env) {
         action: "payRefund",
         orderId,
         refundId: refund.refund_id,
+        merchant: c.MCH_ID,
         refundCents: refund.amount?.refund,
       });
       return { statusCode: 204, body: "" };
@@ -655,6 +434,7 @@ async function handleWebhook(event, rpc, env = process.env) {
       cents: settled.cents,
       provider: "wechat_jsapi",
       merchant: c.MCH_ID,
+      appId: c.APP_ID,
       receipt: settled.receipt,
     });
     return { statusCode: 204, body: "" };
@@ -665,7 +445,7 @@ async function handleWebhook(event, rpc, env = process.env) {
 
 module.exports = {
   DEFAULT_FEE_CENTS,
-  DEFAULT_SUBSCRIPTION_FEE_CENTS,
+  TRIAL_SUBSCRIPTION_CENTS,
   feeCents,
   subscriptionFeeCents,
   config,
@@ -676,9 +456,8 @@ module.exports = {
   notification,
   trade,
   request,
-  signMiniProgram,
   checkout,
-  checkoutDirect,
+  checkoutDirect: checkout,
   checkoutSubscription,
   checkoutCommission,
   verifyOrder,

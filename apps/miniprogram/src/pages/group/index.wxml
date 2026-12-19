@@ -18,12 +18,12 @@
     <sm-icon name="chevron-right" size="14" tone="muted"/>
   </button>
 
-  <view wx:if="{{match && !keyboard && (meetups.length || hasCommissionPlan)}}" class="group-bar">
+  <view wx:if="{{match && !keyboard && (meetups.length || canReportDeal || dealView)}}" class="group-bar">
     <button class="group-bar-toggle" bindtap="toggleCards" hover-class="sm-pressed">
       <text class="group-bar-text">{{cardsSummary}}</text>
       <text class="group-bar-cta">{{cardsExpanded ? '收起' : '展开'}}</text>
     </button>
-    <button wx:if="{{hasCommissionPlan && (!dealView || dealView.isNoDeal)}}" class="sm-button sm-text-button sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记成交</button>
+    <button wx:if="{{canReportDeal && !dealView}}" class="sm-button sm-text-button sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记成交</button>
   </view>
 
   <sm-state wx:if="{{loading}}" class="sm-fill" label="{{mode === 'direct' ? '正在打开买卖直聊' : '正在打开三方群聊'}}"/>
@@ -70,6 +70,18 @@
           </view>
           <view class="sm-caption meetup-parties">{{item.participantsText}}</view>
           <view wx:if="{{item.note}}" class="sm-muted meetup-note">{{item.note}}</view>
+          <view wx:if="{{item.response}}" class="sm-muted">{{item.response}}</view>
+          <button wx:if="{{item.canResume}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-choice="resume" bindtap="viewingFeedback" disabled="{{busy}}">恢复找房</button>
+          <view wx:if="{{item.canFollowUp}}">
+            <view class="meetup-title">看完这套房，下一步呢？</view>
+            <view class="meetup-actions">
+              <button class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-choice="discuss" bindtap="viewingFeedback" disabled="{{busy}}">继续谈</button>
+              <button class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-choice="skip" bindtap="viewingFeedback" disabled="{{busy}}">不合适，继续找</button>
+              <button class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-choice="pause" bindtap="viewingFeedback" disabled="{{busy}}">暂时停找</button>
+              <button class="sm-button sm-outline sm-small" data-id="{{item.id}}" data-choice="report" bindtap="viewingFeedback" disabled="{{busy}}">反馈成交，去核价</button>
+              <button class="sm-button sm-text-button sm-small" data-id="{{item.id}}" data-choice="finish" bindtap="viewingFeedback" disabled="{{busy}}">更多 · 结束寻找</button>
+            </view>
+          </view>
           <view class="meetup-actions">
             <button wx:if="{{item.canConfirm}}" class="sm-button sm-button-primary sm-small" data-id="{{item.id}}" data-decision="confirm" bindtap="replyMeetup" disabled="{{busy}}">确认见面</button>
             <button wx:if="{{item.canReply}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" bindtap="openReschedule" disabled="{{busy}}">改期</button>
@@ -81,33 +93,27 @@
           </view>
         </view>
       </view>
-      <view wx:if="{{hasCommissionPlan && cardsExpanded}}" class="meetup-section">
-        <view class="meetup-section-head">
-          <text class="sm-caption">成交后 1‰ 平台手续费</text>
-          <button wx:if="{{!dealView || dealView.isNoDeal}}" class="sm-button sm-text-button sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记成交价</button>
-        </view>
-        <view wx:if="{{!dealView}}" class="meetup-card">
+      <view wx:if="{{dealView && cardsExpanded}}" class="meetup-section">
+        <view class="meetup-card">
           <view class="meetup-top">
-            <text class="meetup-tag">成交前 ¥0</text>
-            <text class="meetup-status">未成交不收费</text>
-          </view>
-          <view class="meetup-title">按次成交后付 1‰（0.1%）</view>
-          <view class="sm-muted meetup-note">双方真实成交前平台不收任何费用；达成成交后在此核对成交总价，仅选择「成交后付 1‰」的一方通过微信支付结算。</view>
-          <view class="meetup-actions">
-            <button class="sm-button sm-outline sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记真实成交价</button>
-          </view>
-        </view>
-        <view wx:else class="meetup-card {{dealView.isNoDeal ? 'is-ended' : ''}}">
-          <view class="meetup-top">
-            <text class="meetup-tag">成交价 {{dealView.dealPriceWan}} 万 · 1‰ = ¥{{dealView.feeText}}</text>
-            <text class="meetup-status {{dealView.isPaid ? 'is-confirmed' : dealView.isNoDeal ? 'is-ended' : ''}}">{{dealView.badgeText}}</text>
+            <text class="meetup-tag">申报 {{dealView.dealPriceWan}} 万元{{dealView.version ? ' · 第 ' + dealView.version + ' 版' : ''}}</text>
+            <text class="meetup-status">{{dealView.badgeText}}</text>
           </view>
           <view class="meetup-title">{{dealView.statusLabel}}</view>
+          <view wx:if="{{dealView.feeText}}" class="sm-muted meetup-note">本人服务费合计 ¥{{dealView.feeText}}（1‰）</view>
+          <view wx:if="{{dealView.dueText}}" class="sm-muted meetup-note">
+            <view>账单可查 {{dealView.availableText}}</view>
+            <view>7 个自然日内支付 · 截止 {{dealView.dueText}}</view>
+          </view>
+          <view wx:if="{{dealView.canPayCommission && !sandboxBilling}}" class="sm-muted meetup-note">正式收款未开放</view>
           <view class="meetup-actions">
-            <button wx:if="{{dealView.canConfirmDeal}}" class="sm-button sm-button-primary sm-small" data-decision="confirm" bindtap="replyDeal" disabled="{{busy}}">确认成交价</button>
-            <button wx:if="{{dealView.status === 'proposed'}}" class="sm-button sm-outline sm-small" data-decision="no_deal" bindtap="replyDeal" disabled="{{busy}}">暂未成交（¥0）</button>
-            <button wx:if="{{dealView.canPayCommission}}" class="sm-button sm-button-primary sm-small" bindtap="payDealCommission" disabled="{{busy}}">微信支付 1‰（¥{{dealView.feeText}}）</button>
-            <button wx:if="{{dealView.isNoDeal}}" class="sm-button sm-outline sm-small" bindtap="openDealSheet" disabled="{{busy}}">重新登记成交价</button>
+            <button wx:if="{{dealView.canConfirmDeal}}" class="sm-button sm-button-primary sm-small" data-decision="confirm" bindtap="replyDeal" disabled="{{busy}}">确认签约和总价</button>
+            <button wx:if="{{canReportDeal}}" class="sm-button sm-outline sm-small" bindtap="openDealSheet" disabled="{{busy}}">重新申报总价</button>
+            <button wx:if="{{dealView.canDeny}}" class="sm-button sm-outline sm-small" data-decision="no_deal" bindtap="replyDeal" disabled="{{busy}}">尚未成交</button>
+            <button wx:if="{{dealView.canPayCommission && sandboxBilling}}" class="sm-button sm-button-primary sm-small" bindtap="payDealCommission" disabled="{{busy}}">模拟支付</button>
+            <button wx:if="{{dealView.canCheckReceipt}}" class="sm-button sm-outline sm-small" bindtap="verifyDealReceipt" disabled="{{busy}}">核对原回执</button>
+            <button wx:if="{{dealView.canDispute}}" class="sm-button sm-text-button sm-small" data-decision="dispute" bindtap="replyDeal" disabled="{{busy}}">成交有异议</button>
+            <button wx:if="{{dealView.canDisputePayment}}" class="sm-button sm-text-button sm-small" data-decision="payment_dispute" bindtap="replyDeal" disabled="{{busy}}">核对本人账单</button>
           </view>
         </view>
       </view>
@@ -116,11 +122,19 @@
 
     <view class="composer-area {{keyboard ? 'keyboard-active' : ''}}">
       <view wx:if="{{notice}}" class="domain-notice {{noticeLeaving ? 'leaving' : ''}}" role="status">{{notice}}</view>
+      <view wx:if="{{contactBlockId}}" class="contact-warning" role="alert">
+        <view>疑似包含联系方式，消息未发送。</view>
+        <view class="sm-muted">反馈时只将脱敏片段交给运营核对。</view>
+        <view class="sm-actions">
+          <button class="sm-button sm-outline" disabled="{{busy}}" bindtap="editBlockedMessage">修改后发送</button>
+          <button class="sm-button sm-ghost" disabled="{{busy}}" bindtap="reportContactBlock">反馈误判</button>
+        </view>
+      </view>
       <view class="composer">
         <button class="sm-button sm-icon-button sm-secondary" bindtap="openCreateMeetup" disabled="{{busy}}" aria-label="发起见面确认" hover-class="sm-pressed">
           <sm-icon name="calendar-days" size="19"/>
         </button>
-        <textarea value="{{text}}" bindinput="inputText" bindkeyboardheightchange="keyboard" placeholder="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" aria-label="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" maxlength="1000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
+        <textarea value="{{text}}" focus="{{editDraft}}" bindblur="blurDraft" bindinput="inputText" bindkeyboardheightchange="keyboard" placeholder="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" aria-label="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" maxlength="1000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
         <button class="sm-button sm-button-primary sm-icon-button" bindtap="send" disabled="{{busy || !text}}" aria-label="发送消息" hover-class="sm-pressed">
           <sm-icon name="arrow-up" tone="inverse" size="20"/>
         </button>
@@ -157,7 +171,7 @@
           <view class="value">{{reasonsText}}</view>
         </view>
         <view wx:if="{{billingSummaryLine}}" class="sm-fact">
-          <view class="label">计费方案</view>
+          <view class="label">本人方案</view>
           <view class="value">{{billingSummaryLine}}</view>
         </view>
         <view class="sm-actions">
@@ -167,7 +181,7 @@
           <button wx:if="{{match.listing.videoCount}}" class="sm-button sm-outline" data-kind="video" bindtap="viewMedia" disabled="{{busy}}">
             <sm-icon name="file-text" size="16"/>看房视频（{{match.listing.videoCount}}）
           </button>
-          <button wx:if="{{hasCommissionPlan && (!dealView || dealView.isNoDeal)}}" class="sm-button sm-outline" bindtap="openDealSheet" disabled="{{busy}}">登记成交与 1‰ 结算</button>
+          <button wx:if="{{canReportDeal && !dealView}}" class="sm-button sm-outline" bindtap="openDealSheet" disabled="{{busy}}">登记签约成交</button>
           <button class="sm-button sm-button-primary" bindtap="openCreateMeetup" disabled="{{busy}}">
             <sm-icon name="calendar-days" tone="inverse" size="16"/>发起见面确认
           </button>
@@ -224,20 +238,22 @@
     </scroll-view>
   </sm-sheet>
 
-  <sm-sheet open="{{dealSheetOpen}}" title="登记真实成交价（1‰ 结算）" busy="{{busy}}" bindclose="closeDealSheet">
+  <sm-sheet open="{{dealSheetOpen}}" title="登记线下签约" busy="{{busy}}" bindclose="closeDealSheet">
     <scroll-view class="sheet-scroll" scroll-y>
       <view class="sheet-pad">
         <view class="sm-summary">
-          <view class="sm-caption">按次成交后付 1‰（0.1%）</view>
-          <view class="sm-title sm-numeric">{{dealPreviewFee ? '¥' + dealPreviewFee : '成交前 ¥0.00'}}</view>
-          <view class="sm-muted">仅在买卖双方确认真实成交价后，向选择「成交后付 1‰」的一方通过微信支付收取；使用月度订阅的一方应付 ¥0。</view>
+          <view class="sm-title">{{match.listing.title}}</view>
+          <view wx:if="{{reportVersion}}" class="sm-muted">第 {{reportVersion}} 版申报 {{dealView.dealPriceWan}} 万元。改价后须重新确认。</view>
+          <view wx:if="{{match.myBillingMode === 'subscription'}}" class="sm-muted">本笔由订阅覆盖，本人无需付款。</view>
+          <view wx:elif="{{match.myBillingMode === 'commission_1pm'}}" class="sm-muted">本人按双方确认总价付 1‰{{dealPreviewFee ? '，预计 ¥' + dealPreviewFee : ''}}。</view>
         </view>
         <view class="sm-field">
-          <label class="sm-field-label">真实成交总价（万元）</label>
-          <input class="sm-input" type="digit" value="{{dealPriceInput}}" bindinput="inputDealPrice" placeholder="例如：480" maxlength="10" disabled="{{busy}}"/>
+          <label class="sm-field-label">签约总价（万元）</label>
+          <input class="sm-input" type="digit" value="{{dealPriceInput}}" bindinput="inputDealPrice" placeholder="最多两位小数" maxlength="10" disabled="{{busy}}"/>
         </view>
-        <button class="sm-button sm-button-primary full-submit" bindtap="submitDealReport" disabled="{{busy || !dealPriceInput}}" hover-class="sm-pressed">
-          <sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>发起成交价确认
+        <view wx:if="{{dealError}}" class="sm-inline-error">{{dealError}}</view>
+        <button class="sm-button sm-button-primary full-submit" bindtap="submitDealReport" disabled="{{busy || !dealPriceInput || !canReportDeal}}" hover-class="sm-pressed">
+          <sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>我已签约，提交总价
         </button>
       </view>
     </scroll-view>

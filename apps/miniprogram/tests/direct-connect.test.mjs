@@ -17,26 +17,6 @@ async function loadModule(rel) {
   );
 }
 
-function mockWx(overrides = {}) {
-  const store = new Map();
-  const calls = [];
-  globalThis.wx = {
-    getStorageSync: (k) => store.get(k),
-    setStorageSync: (k, v) => store.set(k, v),
-    removeStorageSync: (k) => store.delete(k),
-    requestPayment: ({ success, ...rest }) => {
-      calls.push(["requestPayment", rest]);
-      success?.({});
-    },
-    showModal: async (arg) => {
-      calls.push(["showModal", arg]);
-      return { confirm: true };
-    },
-    ...overrides,
-  };
-  return { store, calls };
-}
-
 function makeCard(patch = {}) {
   return {
     id: "dc-1",
@@ -68,6 +48,8 @@ function makeCard(patch = {}) {
     sellerPayment: "unpaid",
     myRole: "buyer",
     myPayment: "unpaid",
+    myIntentAccepted: true,
+    peerIntentAccepted: false,
     myOrderId: null,
     myDecision: "requested",
     peerDecision: "pending",
@@ -83,17 +65,22 @@ test("directStatusLabel covers pending, peer-paid, seller-declined, refund_revie
   assert.match(mod.directStatusLabel(makeCard()), /已免费发出直连.*等待卖家回应/);
   assert.match(
     mod.directStatusLabel(
-      makeCard({ myRole: "seller", myDecision: "pending", peerDecision: "requested" }),
+      makeCard({
+        myRole: "seller",
+        myIntentAccepted: false,
+        myDecision: "pending",
+        peerDecision: "requested",
+      }),
     ),
-    /买家发起了直连.*¥99\/月订阅.*1‰/,
+    /接受意向免费.*双方接受/,
   );
   assert.match(
     mod.directStatusLabel(makeCard({ myBillingMode: "subscription", myDecision: "agreed" })),
-    /已用月度订阅确认.*等待卖家同意/,
+    /主账号订阅.*开通前可改/,
   );
   assert.match(
     mod.directStatusLabel(makeCard({ myBillingMode: "commission_1pm", myDecision: "agreed" })),
-    /成交后付 1‰.*成交前 ¥0/,
+    /成交后付 1‰.*开通前可改/,
   );
   assert.match(
     mod.directStatusLabel(
@@ -104,15 +91,15 @@ test("directStatusLabel covers pending, peer-paid, seller-declined, refund_revie
         myDecision: "agreed",
       }),
     ),
-    /月度订阅仍有效.*订阅费不退/,
+    /未产生费用/,
   );
   assert.match(
     mod.directStatusLabel(makeCard({ myPayment: "paid", myDecision: "agreed" })),
     /你已支付 ¥9\.90.*等待卖家/,
   );
-  assert.match(
+  assert.doesNotMatch(
     mod.directStatusLabel(makeCard({ peerPayment: "paid", peerDecision: "agreed" })),
-    /卖家已同意并付款.*9\.90/,
+    /付款|9\.90/,
   );
   assert.match(
     mod.directStatusLabel(
@@ -158,62 +145,14 @@ test("directStatusLabel covers pending, peer-paid, seller-declined, refund_revie
   );
 });
 
-test("payForDirectConnect executes WeChat Pay v3 JSAPI checkout + requestPayment + payVerify and handles sandbox & cancel", async () => {
-  const mod = await loadModule("lib/direct-connect.ts");
-  const { store, calls } = mockWx();
-  const rpcCalls = [];
-  const callFn = async (op, input) => {
-    rpcCalls.push([op, input]);
-    if (input.action === "payCheckout") {
-      return {
-        paid: false,
-        mode: "wechat_jsapi",
-        orderId: "ord-direct-1",
-        amountCents: 990,
-        paymentParams: {
-          timeStamp: "1700000000",
-          nonceStr: "nonce123",
-          package: "prepay_id=wx_direct_1",
-          signType: "RSA",
-          paySign: "sig123",
-        },
-      };
-    }
-    return { orderId: "ord-direct-1", paid: true, status: "paid", opened: true, caseId: "case-1" };
-  };
-
-  const res = await mod.payForDirectConnect(callFn, "bot-1", "dc-1", 990);
-  assert.equal(res.paid, true);
-  assert.equal(res.opened, true);
-  assert.equal(calls[0][0], "requestPayment");
-  assert.equal(rpcCalls[0][0], "directConnect");
-  assert.equal(rpcCalls[1][1].action, "payVerify");
-  assert.equal(store.size, 0, "order storage key cleaned up after settled");
-
-  // Local sandbox confirm path
-  mockWx();
-  const sbCalls = [];
-  const sbRes = await mod.payForDirectConnect(
-    async (op, input) => {
-      sbCalls.push([op, input]);
-      if (input.action === "payCheckout") {
-        return { paid: false, mode: "local_sandbox", orderId: "ord-sb-1", amountCents: 990 };
-      }
-      return { orderId: "ord-sb-1", paid: true, status: "paid", opened: false };
-    },
-    "bot-1",
-    "dc-2",
-    990,
-  );
-  assert.equal(sbRes.paid, true);
-  assert.equal(sbCalls[1][1].sandboxConfirm, true);
-
-  // User cancels payment
-  mockWx({
-    requestPayment: ({ fail }) => fail?.({ errMsg: "requestPayment:fail cancel" }),
-  });
-  await assert.rejects(
-    () => mod.payForDirectConnect(callFn, "bot-1", "dc-3", 990),
-    /已取消微信支付/,
-  );
+test("only the recipient accepts a direct intent before both sides choose", async () => {
+  const { planActions } = await loadModule("lib/billing.ts");
+  const card = makeCard({ myIntentAccepted: true, peerIntentAccepted: false });
+  assert.equal(planActions(card).canAccept, false);
+  assert.equal(planActions(card).canChoose, false);
+  assert.equal(planActions({ ...card, myRole: "seller", myIntentAccepted: false }).canAccept, true);
+  assert.equal(planActions({ ...card, peerIntentAccepted: true }).canChoose, true);
+  const legacy = planActions({ ...card, myOrderId: "original", myPayment: "pending" });
+  assert.equal(legacy.canVerifyOrder, true);
+  assert.equal(legacy.canChoose, false);
 });

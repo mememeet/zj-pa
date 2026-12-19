@@ -21,6 +21,20 @@ export async function invoke(data: {
   requestId: string;
 }) {
   try {
+    // The review bundle can replay a sanitized, read-only snapshot from the
+    // isolated SQL suite. This transport is excluded from release builds.
+    const action = String(data.input?.action || "");
+    if (
+      ["list", "overview", "status", "chatState", "groupState"].includes(action) ||
+      ["creditProfile", "systemMessages", "state", "bootstrap"].includes(data.op)
+    ) {
+      const snapshot = wx.getStorageSync("soulmate:review:readback");
+      const key = data.op + "/" + action;
+      if (snapshot && Object.keys(snapshot).includes(key))
+        return { result: { data: snapshot[key] } };
+    }
+    if (data.op === "newHome" && action === "list")
+      return { result: { data: { offers: [], cases: [], assigned: false } } };
     const result = await current().call(data.op, data.input, data.requestId);
     wx.setStorageSync("soulmate:review:ledger", current().ledger);
     return { result: { data: result } };

@@ -53,7 +53,8 @@
       <view wx:if="{{errors.phone}}" class="sm-field-error">{{errors.phone}}</view>
     </view>
     <view class="sm-field">
-      <label class="sm-field-label">服务城市</label>
+      <label class="sm-field-label">服务城市（限一座）</label>
+      <view wx:if="{{previousCity}}" class="sm-caption">当前服务城市为{{previousCity}}。提交换城后原委托停止，需重新审核和授权。</view>
       <input class="sm-input {{errors.city?'sm-input-error':''}}" value="{{form.city}}" data-key="city" bindinput="onInput" placeholder="例如：上海" maxlength="30"/>
       <view wx:if="{{errors.city}}" class="sm-field-error">{{errors.city}}</view>
     </view>
@@ -221,8 +222,8 @@
 
       <view class="kyc-upload-row {{returnMap.employment_proof?'kyc-card-return':''}} {{errors.employment_proof?'kyc-card-error':''}}">
         <view class="grow">
-          <view class="kyc-upload-label">门店在职 / 挂靠证明或工牌 <text class="kyc-req">必填</text></view>
-          <view class="sm-caption">{{materials.employment_proof ? '已上传归属证明' : '确认您与所属机构/门店的在职或挂靠关系'}}</view>
+          <view class="kyc-upload-label">机构接单授权书 <text class="kyc-req">必填</text></view>
+          <view class="sm-caption">{{materials.employment_proof ? '已上传授权书' : '需注明接单人、服务城市及授权范围'}}</view>
         </view>
         <button class="sm-button sm-outline kyc-mini-btn" data-slot="employment_proof" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
           {{uploadingSlot==='employment_proof'?'上传中…':(materials.employment_proof?'重新上传':'上传证明')}}
@@ -272,14 +273,14 @@
 
     <view wx:if="{{fullCheck}}" class="kyc-check-card">
       <view class="kyc-check-head">
-        <text>前台自动初审报告</text>
+        <text>{{fullCheck.provider==='sandbox'?'隔离联调 · 模拟结果':'材料预检 · 待人工审核'}}</text>
         <text class="kyc-status-pill kyc-st-{{fullCheck.overall_status}}">{{fullCheck.passed?(fullCheck.overall_status==='warning'?'初审通过（含提示）':'初审通过'):'存在拦截项'}}</text>
       </view>
       <view class="kyc-check-row">
         <text class="kyc-dot kyc-dot-{{fullCheck.identity.status}}"/>
         <view class="grow">
           <view class="kyc-check-label">身份与实名核验</view>
-          <view class="sm-caption">{{fullCheck.identity.id_masked}} · {{fullCheck.identity.status==='passed'?'核验通过':fullCheck.identity.status==='warning'?'待人工复核':'存在问题'}}</view>
+          <view class="sm-caption">{{fullCheck.identity.id_masked}} · {{fullCheck.identity.status==='passed'?'预检通过':fullCheck.identity.status==='warning'?'待人工复核':'存在问题'}}</view>
         </view>
       </view>
       <view class="kyc-check-row">
@@ -308,7 +309,7 @@
     <checkbox-group bindchange="onAgree">
       <label class="sm-consent">
         <checkbox value="yes" checked="{{agreed}}" color="#263a76" disabled="{{submitting}}"/>
-        <text>我已阅读并同意《房产经纪人执业与合规服务约定》，承诺提交的身份证、行业资格证及机构材料真实有效，授权平台进行机审核验及运营人工复审。</text>
+        <text><text wx:if="{{previousCity}}">我确认换城后原委托停止，需重新审核和授权。</text>我已阅读并同意《房产经纪人执业与合规服务约定》，承诺提交的身份证、行业资格证及机构材料真实有效，授权平台进行机审核验及运营人工复审。</text>
       </label>
     </checkbox-group>
   </view>

@@ -84,9 +84,10 @@ test("native selection is private, conditional and submits only document handles
   assert.equal(fields.area.value, "宝山");
   assert.equal(fields.kind.value, "personal");
   assert.equal(fields.license.when.value, "organization");
+  assert.equal(fields.authorization.when.value, "organization");
   assert.equal(fields.verificationRef, undefined);
   const values = { name: "示例", city: "上海", area: "宝山", kind: "personal" };
-  for (const key of ["idFront", "idBack", "qualification", "license"]) {
+  for (const key of ["idFront", "idBack", "qualification", "license", "authorization"]) {
     assert.equal(fields[key].type, "brokerDocument");
     assert.ok(fields[key].sensitive);
     values[key] = await chooseBrokerDocument();
@@ -165,11 +166,11 @@ test("organization retry reuses successful uploads, and state refresh never resu
     city: "上海",
     area: "静安",
   };
-  for (const key of ["idFront", "idBack", "qualification", "license"])
+  for (const key of ["idFront", "idBack", "qualification", "license", "authorization"])
     values[key] = await chooseBrokerDocument();
   await assert.rejects(action.run(values), /network/);
   await action.run(values);
-  assert.equal(puts.length, 4);
+  assert.equal(puts.length, 5);
   assert.equal(calls.filter((x) => x.arg.action === "submit").length, 1);
   assert.equal(calls.find((x) => x.arg.action === "submit").arg.documents.license, "doc-license");
   for (const status of ["pending", "suspended", "approved"]) {

@@ -29,6 +29,7 @@ export interface Connection {
   assistant_ids: string[];
 }
 export interface Bootstrap {
+  system_messages?: import("@rakazo/contracts/soulmate-client").SystemMessageSummary;
   review?: { seat: Role | "ops"; isolated: boolean };
   ops?: { allowed: boolean; mode: "production" | "isolated" };
   credit?: CreditSummary;
@@ -66,6 +67,8 @@ export interface Listing {
   facts: string;
   revision: number;
   status?: string;
+  brokerVisible?: boolean;
+  consentVersion?: number;
 }
 export interface Journey {
   id: string;
@@ -94,6 +97,7 @@ export interface AgentJob {
   lease_until?: string;
 }
 export interface Thread {
+  system_messages?: import("@rakazo/contracts/soulmate-client").SystemMessageSummary;
   credit?: CreditSummary;
   proposals?: Proposal[];
   jobs?: AgentJob[];

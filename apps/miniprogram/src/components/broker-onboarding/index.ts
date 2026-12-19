@@ -77,6 +77,7 @@ Component({
     fullCheck: null as BrokerStepVerifyResult | null,
     errorBanner: "",
     isResubmit: false,
+    previousCity: "",
   },
   lifetimes: {
     attached() {
@@ -114,7 +115,8 @@ Component({
         certTypeIndex: certIdx,
         certTypeLabel: CERT_TYPE_OPTIONS[certIdx].label,
         isResubmit: !!broker,
-        returnNotice: broker?.review_note || "",
+        previousCity: broker?.status === "approved" ? broker.city : "",
+        returnNotice: broker?.status === "returned" ? broker.review_note || "" : "",
         returnTags: returnFieldLabels(returnFields),
         returnMap,
         stepIndex: 0,
@@ -254,7 +256,7 @@ Component({
         this.setData(patch);
         if (result.passed) {
           feedback(
-            step === "all" ? "前台机审预检通过，可提交运营审核" : "本项机审核验通过",
+            result.provider === "sandbox" ? "仅供隔离联调" : "预检完成，待人工审核",
             "success",
           );
         } else if (result.blockers?.[0]) {
@@ -299,6 +301,12 @@ Component({
       if (this.data.verifying || this.data.submitting) return;
       const current = this.data.step;
       const errors = validateStepLocally(current, this.data.form, this.data.materials);
+      if (
+        current === "role" &&
+        this.data.previousCity &&
+        this.data.form.city.trim().replace(/市$/, "") === this.data.previousCity.replace(/市$/, "")
+      )
+        errors.city = "请填写希望变更到的城市。";
       if (Object.keys(errors).length) {
         this.setData({ errors, errorBanner: Object.values(errors)[0] });
         return;
@@ -351,7 +359,11 @@ Component({
           channel: "business",
           action: "applyBroker",
           input: payload,
-          label: this.data.isResubmit ? "补正并重新提交经纪人入驻资料" : "提交经纪人实名入驻资料",
+          label: this.data.previousCity
+            ? "提交服务城市变更审核"
+            : this.data.isResubmit
+              ? "补正并重新提交经纪人入驻资料"
+              : "提交经纪人实名入驻资料",
         });
         this.setData({ "form.idNumber": "" });
         feedback("已提交，等待运营审核", "success");

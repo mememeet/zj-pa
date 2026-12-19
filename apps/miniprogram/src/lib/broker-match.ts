@@ -1,4 +1,5 @@
-import type { BillingMode, DealCommission, RoleSubscription } from "./billing";
+import type { BillingMode, DealCommission, PlanCard, RoleSubscription } from "./billing";
+import { formatYuan, planStatus } from "./billing";
 import { allowed, available } from "./connectors";
 import { beijingTime } from "./detail-values";
 
@@ -39,7 +40,7 @@ export interface MatchSuggestion {
   agentNote: string;
 }
 
-export interface MatchCard {
+export interface MatchCard extends PlanCard {
   id: string;
   status: "invited" | "open" | "declined" | "closed";
   city: string;
@@ -61,12 +62,9 @@ export interface MatchCard {
   buyerBillingMode?: BillingMode | null;
   sellerBillingMode?: BillingMode | null;
   myRole: MatchRole;
-  myPayment: string;
-  myBillingMode?: BillingMode | null;
   peerBillingMode?: BillingMode | null;
   myReady?: boolean;
   peerReady?: boolean;
-  myOrderId?: string | null;
   myDecision: string;
   peerDecision?: string | null;
   peerPayment?: string | null;
@@ -81,7 +79,7 @@ export interface MatchOverview {
   suggestions?: MatchSuggestion[];
   matches: MatchCard[];
   subscription?: RoleSubscription | null;
-  subscriptionFeeCents?: number;
+  subscriptionFeeCents?: number | null;
   commissionRateBps?: number;
   feeCents: number;
   payMode: "wechat_jsapi" | "local_sandbox" | "unavailable";
@@ -96,6 +94,8 @@ export interface GroupMessage {
 }
 
 export interface MeetupItem {
+  followup?: "discuss" | "skip" | "pause" | "report" | "finish";
+  resumedAt?: string;
   id: string;
   revision: number;
   combination: MeetupCombination;
@@ -119,35 +119,6 @@ export interface GroupState {
   match: MatchCard;
   messages: GroupMessage[];
   meetups: MeetupItem[];
-}
-
-export interface PayCheckoutResult {
-  paid: boolean;
-  mode?: "wechat_jsapi" | "local_sandbox";
-  orderId: string;
-  amountCents?: number;
-  paymentParams?: {
-    timeStamp: string;
-    nonceStr: string;
-    package: string;
-    signType: "RSA";
-    paySign: string;
-  };
-  match?: MatchCard;
-}
-
-export interface PayVerifyResult {
-  orderId: string;
-  paid: boolean;
-  status: string;
-  opened?: boolean;
-  caseId?: string | null;
-  match?: MatchCard;
-}
-
-export function formatYuan(cents = 990): string {
-  const safe = Number.isFinite(cents) && cents > 0 ? cents : 990;
-  return (safe / 100).toFixed(2);
 }
 
 export function demandText(summary: Record<string, string> = {}): string {
@@ -228,48 +199,20 @@ export function matchStatusLabel(m: MatchCard): string {
   if (m.status === "declined") {
     const bothDeclined = m.buyerDecision === "declined" && m.sellerDecision === "declined";
     if (bothDeclined) return "买卖双方均已婉拒，本次撮合已结束";
-    const buyerRefund = m.buyerPayment === "refund_review" || m.buyerPayment === "refunded";
-    const sellerRefund = m.sellerPayment === "refund_review" || m.sellerPayment === "refunded";
     const decliner = m.buyerDecision === "declined" ? "买家" : "卖家";
-    if (m.myRole === "broker") {
-      if (buyerRefund) return `${decliner}已婉拒 · 买家已付 ¥${fee} 进入退费核查`;
-      if (sellerRefund) return `${decliner}已婉拒 · 卖家已付 ¥${fee} 进入退费核查`;
-      return `${decliner}已婉拒，本次撮合已结束`;
-    }
-    const iDeclined = m.myDecision === "declined";
-    if (iDeclined) {
-      if (buyerRefund || sellerRefund) return "你已婉拒本次撮合 · 对方已付费用将退回";
-      return "你已婉拒本次撮合，未产生费用";
-    }
-    if (m.myPayment === "refund_review" || m.myPayment === "refunded") {
+    if (m.myPayment === "refund_review")
       return `${decliner}已婉拒 · 你已付的 ¥${fee} 已进入退费核查`;
-    }
-    if (m.myBillingMode === "subscription") {
-      return `${decliner}已婉拒 · 你的月度订阅仍有效（订阅费不退，可用于其他对接）`;
-    }
-    if (m.myBillingMode === "commission_1pm") {
-      return `${decliner}已婉拒，本次未产生费用`;
-    }
+    if (m.myPayment === "refunded") return `${decliner}已婉拒 · 你已付的 ¥${fee} 已原路退回`;
+    if (m.myDecision === "declined") return "你已婉拒本次撮合，未产生费用";
     return `${decliner}已婉拒，本次撮合已结束`;
   }
-  const bReady = m.buyerPayment === "paid" || !!m.buyerBillingMode;
-  const sReady = m.sellerPayment === "paid" || !!m.sellerBillingMode;
+  if (m.status === "closed") return "本次撮合已结束";
+  if (m.identityReview) return planStatus(m, "对方");
   if (m.myRole === "broker") {
-    return `等待双方确认方案（买家${bReady ? "已确认" : "待确认"} · 卖家${sReady ? "已确认" : "待确认"}）`;
+    return `买家${m.buyerDecision === "agreed" ? "已同意" : "待确认"} · 卖家${m.sellerDecision === "agreed" ? "已同意" : "待确认"}`;
   }
-  if (m.myBillingMode === "subscription") {
-    return "已用月度订阅确认 · 等待对方同意后开通三方群";
-  }
-  if (m.myBillingMode === "commission_1pm") {
-    return "已确认成交后付 1‰（成交前 ¥0）· 等待对方同意";
-  }
-  if (m.myPayment === "paid") {
-    return `已支付 ¥${fee} · 等待对方同意并付款`;
-  }
-  if (m.peerBillingMode) {
-    return "对方已确认 · 可选 ¥99/月订阅 或 成交后付 1‰ 立即入群";
-  }
-  return "免费查看资料 · 同意入群可选 ¥99/月订阅 或 成交后付 1‰";
+  if (m.myPayment === "paid" && !m.myBillingMode) return `你已支付 ¥${fee} · 等待对方回应`;
+  return planStatus(m, "对方");
 }
 
 export function canReplyMeetup(item: MeetupItem, role: MatchRole): boolean {
@@ -326,75 +269,6 @@ function invokeWx<T = unknown>(method: string, options: Record<string, unknown> 
     }
     fn({ ...options, success: resolve, fail: reject });
   });
-}
-
-export function payOrderStorageKey(assistantId: string, matchId: string): string {
-  return `soulmate:wxpay:${assistantId}:${matchId}`;
-}
-
-export async function payForMatch(
-  callFn: <T>(op: string, input?: Record<string, unknown>) => Promise<T>,
-  assistantId: string,
-  matchId: string,
-  feeCents = 990,
-): Promise<PayVerifyResult> {
-  const key = payOrderStorageKey(assistantId, matchId);
-  const cachedOrderId = wx.getStorageSync?.(key) || undefined;
-  const checkout = await callFn<PayCheckoutResult>("brokerMatch", {
-    assistantId,
-    action: "payCheckout",
-    matchId,
-    ...(cachedOrderId ? { orderId: cachedOrderId } : {}),
-  });
-  if (checkout.orderId) wx.setStorageSync?.(key, checkout.orderId);
-  if (checkout.paid) {
-    wx.removeStorageSync?.(key);
-    return {
-      orderId: checkout.orderId,
-      paid: true,
-      status: "paid",
-      opened: checkout.match?.status === "open",
-      caseId: checkout.match?.caseId,
-      match: checkout.match,
-    };
-  }
-  if (checkout.mode === "wechat_jsapi" && checkout.paymentParams) {
-    if (typeof wx.requestPayment !== "function") {
-      throw Error("当前微信版本不支持微信支付，请升级微信后重试。");
-    }
-    try {
-      await invokeWx("requestPayment", checkout.paymentParams);
-    } catch (err) {
-      const msg = String((err as { errMsg?: string })?.errMsg || "");
-      if (/cancel|取消/i.test(msg)) throw Error("已取消微信支付，可稍后继续完成入群。");
-      throw Error("微信支付未完成，请核对订单状态或重试。");
-    }
-    const verified = await callFn<PayVerifyResult>("brokerMatch", {
-      assistantId,
-      action: "payVerify",
-      orderId: checkout.orderId,
-    });
-    if (verified.paid || verified.status === "closed") wx.removeStorageSync?.(key);
-    return verified;
-  }
-  if (checkout.mode === "local_sandbox") {
-    const answer = await wx.showModal({
-      title: "本地联调微信支付",
-      content: `测试环境模拟支付 ¥${formatYuan(checkout.amountCents || feeCents)}，确认后将核销本单并推进三方建群。`,
-      confirmText: "模拟支付",
-      cancelText: "取消",
-    });
-    if (!answer.confirm) throw Error("已取消支付。");
-    const verified = await callFn<PayVerifyResult>("brokerMatch", {
-      assistantId,
-      action: "payVerify",
-      orderId: checkout.orderId,
-      sandboxConfirm: true,
-    });
-    if (verified.paid || verified.status === "closed") wx.removeStorageSync?.(key);
-    return verified;
-  }
-  throw Error("微信支付尚未在当前环境开通。");
 }
 
 export async function openPublicListingMedia(

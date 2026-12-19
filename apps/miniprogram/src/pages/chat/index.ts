@@ -6,46 +6,26 @@ import {
   bootstrap,
   call,
   observe,
-  openAsset,
   reset,
   toast,
-  upload,
 } from "../../lib/api";
 import { confirmedSummary, roleName } from "../../lib/assistant-summary";
 import type {
   BillingMode,
   BillingTargetKind,
-  ConsentPlanResult,
-  RoleSubscription,
-} from "../../lib/billing";
-import {
-  DEFAULT_SUBSCRIPTION_FEE_CENTS,
-  formatSubscriptionExpiry,
-  payForSubscription,
-  roleTitle,
+  planActions,
+  subscriptionView,
 } from "../../lib/billing";
 import type { MatchCard, MatchOverview, MatchSuggestion } from "../../lib/broker-match";
-import {
-  demandText,
-  formatYuan,
-  listingText,
-  matchStatusLabel,
-  openPublicListingMedia,
-} from "../../lib/broker-match";
 import type { UploadFile } from "../../lib/chat-files";
-import { pickFiles } from "../../lib/chat-files";
-import { allowed, available } from "../../lib/connectors";
 import type {
   BuyerListingReport,
   DirectBuyerLead,
   DirectConnectCard,
   DirectListingItem,
-  DirectOverview,
   SellerBuyerEvaluation,
 } from "../../lib/direct-connect";
-import { directStatusLabel } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
-import { feedback } from "../../lib/feedback";
 import { intakeCard } from "../../lib/intake";
 import { greetings, intakeForm, prepareIntake } from "../../lib/intake-form";
 import { motion } from "../../lib/motion";
@@ -55,6 +35,10 @@ import type { Choice } from "../../lib/property-choice";
 import { choiceAction } from "../../lib/property-choice";
 import { sellerCard } from "../../lib/seller-home";
 import { shellStyle } from "../../lib/theme";
+import { billingActions } from "./billing";
+import { matchActions } from "./broker-match";
+import { directActions } from "./direct-connect";
+import { messageActions } from "./message-actions";
 
 const threads = new Map<string, Thread>();
 observe(() => {
@@ -73,154 +57,141 @@ const tools: Record<string, string> = {
   search_authorized_candidates: "查看授权候选",
 };
 
-Page({
-  data: {
-    appearance: "system",
-    switching: false,
-    entering: false,
-    shellStyle: "",
-    id: "",
-    thread: null,
-    messages: [],
-    proposals: [],
-    jobs: [],
-    activity: "",
-    text: "",
-    attachments: [],
-    busy: false,
-    operation: "",
-    loading: true,
-    error: "",
-    sheet: "",
-    sheetId: "",
-    returning: false,
-    summary: "",
-    confirmed: "",
-    progressSummary: "",
-    roleLabel: "",
-    scrollInto: "",
-    scrollTop: 0,
-    keyboard: 0,
-    voiceOpen: false,
-    focusInput: false,
-    notice: "",
-    noticeLeaving: false,
-    sidebar: false,
-    selectedProposal: null,
-    proposalConsent: false,
-    proposalError: "",
-    cards: [],
-    uploadingName: "",
-    uploadCount: "",
-    uploadError: "",
-    openingAsset: "",
-    sendingText: "",
-    partialReply: "",
-    handoffError: "",
-    systemUnread: 0,
-    systemBannerTitle: "",
-    systemBannerSeverity: "",
-    intake: null,
-    intakeOpen: false,
-    propertyTypes: ["不限", "新房", "二手房"],
-    extraFields: false,
-    brokerSeed: {},
-    chosen: null,
-    viewingNote: "",
-    matchLeads: null as {
-      listings: NonNullable<MatchOverview["listings"]>;
-      demands: NonNullable<MatchOverview["demands"]>;
-      summary: string;
-    } | null,
-    matchSuggestions: [] as (MatchSuggestion & {
+const initialData = {
+  appearance: "system",
+  switching: false,
+  entering: false,
+  shellStyle: "",
+  id: "",
+  thread: null as Thread | null,
+  messages: [],
+  proposals: [] as NonNullable<Thread["proposals"]>,
+  jobs: [],
+  activity: "",
+  text: "",
+  attachments: [] as Asset[],
+  busy: false,
+  operation: "",
+  loading: true,
+  error: "",
+  sheet: "",
+  sheetId: "",
+  returning: false,
+  summary: "",
+  confirmed: "",
+  progressSummary: "",
+  roleLabel: "",
+  scrollInto: "",
+  scrollTop: 0,
+  keyboard: 0,
+  voiceOpen: false,
+  focusInput: false,
+  notice: "",
+  noticeLeaving: false,
+  sidebar: false,
+  selectedProposal: null as NonNullable<Thread["proposals"]>[number] | null,
+  proposalConsent: false,
+  proposalError: "",
+  cards: [],
+  uploadingName: "",
+  uploadCount: "",
+  uploadError: "",
+  openingAsset: "",
+  sendingText: "",
+  partialReply: "",
+  handoffError: "",
+  systemUnread: 0,
+  systemBannerTitle: "",
+  systemBannerSeverity: "",
+  intake: null,
+  intakeOpen: false,
+  propertyTypes: ["不限", "新房", "二手房"],
+  extraFields: false,
+  brokerSeed: {},
+  chosen: null,
+  viewingNote: "",
+  matchLeads: null as {
+    listings: NonNullable<MatchOverview["listings"]>;
+    demands: NonNullable<MatchOverview["demands"]>;
+    summary: string;
+  } | null,
+  matchSuggestions: [] as (MatchSuggestion & {
+    listingLine: string;
+    demandLine: string;
+    reasonsText: string;
+  })[],
+  matchCards: [] as (MatchCard &
+    ReturnType<typeof planActions> & {
       listingLine: string;
       demandLine: string;
       reasonsText: string;
-      feeText: string;
-    })[],
-    matchCards: [] as (MatchCard & {
-      listingLine: string;
-      demandLine: string;
-      reasonsText: string;
-      feeText: string;
       statusLabel: string;
-      canAgree: boolean;
+      canDecline: boolean;
       waitingPeer: boolean;
       canOpenGroup: boolean;
       canViewMedia: boolean;
       isEnded: boolean;
     })[],
-    selectedSuggestion: null as
-      | (MatchSuggestion & {
-          listingLine: string;
-          demandLine: string;
-          reasonsText: string;
-          feeText: string;
-        })
-      | null,
-    inviteNote: "",
-    roleSubscription: null as {
-      role: "buyer" | "seller";
-      roleLabel: string;
-      active: boolean;
-      expiresText: string;
-      daysLeft: number;
-      feeCents: number;
-      feeText: string;
-    } | null,
-    billingSheet: null as {
-      kind: BillingTargetKind | "subscribe_only";
-      targetId: string;
-      title: string;
-      listingTitle: string;
+  selectedSuggestion: null as
+    | (MatchSuggestion & {
+        listingLine: string;
+        demandLine: string;
+        reasonsText: string;
+      })
+    | null,
+  inviteNote: "",
+  accountPlan: null as ReturnType<typeof subscriptionView> | null,
+  billingSheet: null as {
+    kind: BillingTargetKind | "subscribe_only";
+    targetId: string;
+    title: string;
+    listingTitle?: string;
+    listingLine?: string;
+    brokerLine?: string;
+    roleLabel?: string;
+    estimate?: string;
+    currentPlan?: string;
+    reusedPlan?: boolean;
+  } | null,
+  billingPlan: "" as BillingMode | "",
+  billingPurchase: false,
+  billingConsent: false,
+  billingError: "",
+  directRole: "" as "" | "buyer" | "seller",
+  directHasDemand: false,
+  directPaused: false,
+  directDemandId: "",
+  directDemandRevision: 0,
+  directSellerVisible: false,
+  directExact: [] as (DirectListingItem & {
+    listingLine: string;
+    reasonsText: string;
+    relaxHintsText: string;
+  })[],
+  directRelaxed: [] as (DirectListingItem & {
+    listingLine: string;
+    reasonsText: string;
+    relaxHintsText: string;
+  })[],
+  directRelaxAdvice: [] as string[],
+  directShowRelaxed: false,
+  directSellerPrimary: null as {
+    id: string;
+    revision: number;
+    title: string;
+    brokerVisible: boolean;
+    listingLine: string;
+  } | null,
+  directBuyerLeads: [] as (DirectBuyerLead & {
+    demandLine: string;
+    scoreText: string;
+    budgetFit: string;
+  })[],
+  directCards: [] as (DirectConnectCard &
+    ReturnType<typeof planActions> & {
       listingLine: string;
       demandLine: string;
-      brokerLine: string;
-      role: "buyer" | "seller";
-      roleLabel: string;
-      subActive: boolean;
-      subExpiresText: string;
-      subDaysLeft: number;
-      feeCents: number;
-      feeText: string;
-    } | null,
-    billingPlan: "subscription" as BillingMode,
-    billingConsent: false,
-    billingError: "",
-    directRole: "" as "" | "buyer" | "seller",
-    directFeeText: "9.90",
-    directHasDemand: false,
-    directSellerVisible: false,
-    directExact: [] as (DirectListingItem & {
-      listingLine: string;
-      reasonsText: string;
-      relaxHintsText: string;
-    })[],
-    directRelaxed: [] as (DirectListingItem & {
-      listingLine: string;
-      reasonsText: string;
-      relaxHintsText: string;
-    })[],
-    directRelaxAdvice: [] as string[],
-    directShowRelaxed: false,
-    directSellerPrimary: null as {
-      id: string;
-      revision: number;
-      title: string;
-      brokerVisible: boolean;
-      listingLine: string;
-    } | null,
-    directBuyerLeads: [] as (DirectBuyerLead & {
-      demandLine: string;
-      scoreText: string;
-      budgetFit: string;
-    })[],
-    directCards: [] as (DirectConnectCard & {
-      listingLine: string;
-      demandLine: string;
-      feeText: string;
       statusLabel: string;
-      canPay: boolean;
       canDecline: boolean;
       waitingPeer: boolean;
       canOpenGroup: boolean;
@@ -228,25 +199,45 @@ Page({
       isEnded: boolean;
       evalScoreText: string;
     })[],
-    inspectSheet: null as {
-      listing: DirectListingItem | DirectConnectCard["listing"];
-      listingLine: string;
-      report: BuyerListingReport;
-      canRequest: boolean;
-    } | null,
-    directQuestion: "",
-    buyerEvalSheet: null as {
-      title: string;
-      demandLine: string;
-      question: string;
-      evaluation: SellerBuyerEvaluation;
-    } | null,
-    pitchSheet: null as {
-      lead: DirectBuyerLead & { demandLine: string };
-      listing: { id: string; revision: number; title: string; listingLine: string };
-    } | null,
-    pitchText: "",
-  },
+  inspectSheet: null as {
+    listing: DirectListingItem | DirectConnectCard["listing"];
+    listingLine: string;
+    report: BuyerListingReport;
+    canRequest: boolean;
+  } | null,
+  directQuestion: "",
+  buyerEvalSheet: null as {
+    title: string;
+    demandLine: string;
+    question: string;
+    evaluation: SellerBuyerEvaluation;
+  } | null,
+  pitchSheet: null as {
+    lead: DirectBuyerLead & { demandLine: string };
+    listing: { id: string; revision: number; title: string; listingLine: string };
+  } | null,
+  pitchText: "",
+};
+
+export interface ChatPage {
+  data: typeof initialData;
+  _alive: boolean;
+  _generation: number;
+  _uploadFiles?: UploadFile[];
+  setData(patch: Partial<Record<keyof typeof initialData, unknown>>): void;
+  update(thread: Thread): void;
+  close(): void;
+  editIntake(): void;
+  attach(photosOnly?: boolean | WechatMiniprogram.BaseEvent): Promise<void>;
+  uploadFiles(): Promise<void>;
+  billingTarget(kind: BillingTargetKind, id: string): MatchCard | DirectConnectCard | undefined;
+  loadMatches(assistantId?: string, generation?: number): Promise<void>;
+  loadBillingStatus(assistantId?: string, generation?: number): Promise<void>;
+  loadDirectConnect(assistantId?: string, generation?: number): Promise<void>;
+}
+
+Page({
+  data: initialData,
   onResize() {
     this.setData({ shellStyle: shellStyle() });
   },
@@ -771,174 +762,7 @@ Page({
         });
     }
   },
-  proposal(e: WechatMiniprogram.BaseEvent) {
-    if (this.data.busy) return;
-    const proposal = this.data.proposals.find(
-      (p: { id: string; status: string }) =>
-        p.id === e.currentTarget.dataset.id && p.status === "pending",
-    );
-    if (proposal)
-      this.setData({
-        selectedProposal: proposal,
-        proposalConsent: false,
-        proposalError: "",
-      });
-  },
-  proposalConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
-    this.setData({ proposalConsent: e.detail.value.includes("yes") });
-  },
-  closeProposal() {
-    if (!this.data.busy)
-      this.setData({
-        selectedProposal: null,
-        proposalConsent: false,
-        proposalError: "",
-      });
-  },
-  async decideProposal(e: WechatMiniprogram.BaseEvent) {
-    if (this.data.busy || !this.data.selectedProposal) return;
-    const accept =
-      e.currentTarget.dataset.accept === true || e.currentTarget.dataset.accept === "true";
-    if (accept && !this.data.proposalConsent) {
-      this.setData({ proposalError: "请先核对并确认本次操作。" });
-      return;
-    }
-    this.setData({ busy: true, operation: "proposal", proposalError: "" });
-    try {
-      await call(accept ? "approveProposal" : "rejectProposal", {
-        assistantId: this.data.id,
-        id: this.data.selectedProposal.id,
-        agreed: accept,
-      });
-      await bootstrap();
-      const thread = await call("state", { assistantId: this.data.id });
-      if (!this._alive) return;
-      this.update(thread);
-      this.setData({ selectedProposal: null, proposalConsent: false });
-      feedback(accept ? "操作成功" : "已取消这条建议", "success");
-    } catch (e) {
-      if (this._alive)
-        this.setData({
-          proposalError: e instanceof Error ? e.message : "暂时无法完成，请重试。",
-        });
-    } finally {
-      if (this._alive) this.setData({ busy: false, operation: "" });
-    }
-  },
-  async runAction(e: WechatMiniprogram.BaseEvent) {
-    if (this.data.busy) return;
-    this.setData({ busy: true, operation: "run" });
-    try {
-      const thread = await call(e.currentTarget.dataset.action, {
-        assistantId: this.data.id,
-        ...(e.currentTarget.dataset.action === "retryJob"
-          ? { jobId: e.currentTarget.dataset.id }
-          : { runId: e.currentTarget.dataset.id }),
-      });
-      if (this._alive) this.update(thread);
-    } catch (e) {
-      toast(e);
-    } finally {
-      if (this._alive) this.setData({ busy: false, operation: "" });
-    }
-  },
-  async sellerPhotos() {
-    if (
-      this.data.busy ||
-      this.data.thread?.assistant.role !== "seller" ||
-      this.data.sheet !== "seller"
-    )
-      return;
-    this.close();
-    await this.attach(true);
-  },
-  async attach(photosOnly?: boolean | WechatMiniprogram.BaseEvent) {
-    const target = this.data.id;
-    if (this.data.busy) return;
-    if (this.data.attachments.length >= 8) return toast(Error("每条消息最多添加8份素材。"));
-    let files: UploadFile[];
-    try {
-      const choices = [];
-      if (available("chooseMedia")) {
-        if (allowed("album", target)) choices.push({ name: "相册", source: "album" as const });
-        choices.push({
-          name:
-            this.data.thread?.assistant.role === "seller" && photosOnly !== true
-              ? "拍照或录像"
-              : "拍照",
-          source: "camera" as const,
-        });
-      }
-      if (photosOnly !== true && available("chooseMessageFile") && allowed("wechat", target))
-        choices.push({ name: "微信文件", source: "wechat" as const });
-      if (!choices.length) return toast(Error("当前没有可用的素材来源，请检查连接器设置。"));
-      const choice = await wx.showActionSheet({
-        itemList: choices.map((c) => c.name),
-      });
-      const source = choices[choice.tapIndex]?.source;
-      if (!source || !this._alive || target !== this.data.id) return;
-      files = await pickFiles(
-        source,
-        Math.min(8 - this.data.attachments.length, 3),
-        this.data.thread?.assistant.role === "seller" && photosOnly !== true,
-      );
-    } catch (e) {
-      if (!String((e as { errMsg?: string })?.errMsg || "").includes("cancel"))
-        toast(Error("暂时无法选择素材，请检查授权后重试。"));
-      return;
-    }
-    if (!this._alive || target !== this.data.id || !files.length) return;
-    this._uploadFiles = files;
-    await this.uploadFiles();
-  },
-  cancelUpload() {
-    this._uploadFiles = [];
-    this.setData({ uploadError: "" });
-  },
-  async uploadFiles() {
-    if (this.data.busy) return;
-    this.setData({ busy: true, operation: "upload", uploadError: "" });
-    const files = this._uploadFiles || [];
-    try {
-      while (files.length) {
-        const file = files[0];
-        if (file.size > 10485760) throw Error("单份素材需要在10MB以内。");
-        this.setData({
-          uploadingName: file.name,
-          uploadCount: `${this.data.attachments.length + 1} / ${this.data.attachments.length + files.length}`,
-        });
-        const asset = await upload(this.data.id, file);
-        files.shift();
-        if (!this._alive) return;
-        this.setData({ attachments: [...this.data.attachments, asset] });
-      }
-      if (this._alive) this.update(await call("state", { assistantId: this.data.id }));
-    } catch (e) {
-      if (this._alive)
-        this.setData({
-          uploadError: e instanceof Error ? e.message : "素材上传中断，请重试。",
-        });
-    } finally {
-      if (this._alive) this.setData({ busy: false, operation: "", uploadingName: "" });
-    }
-  },
-  removeAttachment(e: WechatMiniprogram.BaseEvent) {
-    this.setData({
-      attachments: this.data.attachments.filter((a: Asset) => a.id !== e.currentTarget.dataset.id),
-    });
-  },
-  async asset(e: WechatMiniprogram.BaseEvent) {
-    const asset = this.data.thread?.assets.find((a: Asset) => a.id === e.currentTarget.dataset.id);
-    if (!asset || this.data.openingAsset) return;
-    this.setData({ openingAsset: asset.id });
-    try {
-      await openAsset(this.data.id, asset);
-    } catch (e) {
-      toast(e);
-    } finally {
-      if (this._alive) this.setData({ openingAsset: "" });
-    }
-  },
+  ...messageActions,
   previewPhoto(e: WechatMiniprogram.BaseEvent) {
     const { id, url, key } = e.currentTarget.dataset;
     type Photo = { url: string; original?: string };
@@ -1149,673 +973,9 @@ Page({
     wx.removeStorageSync("soulmate:entered");
     wx.reLaunch({ url: "/pages/home/index" });
   },
-  async loadMatches(assistantId = this.data.id, generation = this._generation) {
-    if (!assistantId) return;
-    try {
-      const overview = await call<MatchOverview>("brokerMatch", {
-        assistantId,
-        action: "overview",
-      });
-      if (!this._alive || this.data.id !== assistantId || generation !== this._generation) return;
-      const subFeeCents = overview.subscriptionFeeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
-      const feeText = formatYuan(subFeeCents);
-      const roleSub = this.formatRoleSub(overview.subscription, subFeeCents);
-      const listings = overview.listings || [];
-      const demands = overview.demands || [];
-      const matchLeads =
-        overview.approved && (listings.length || demands.length)
-          ? {
-              listings,
-              demands,
-              summary: `同城卖家房源 ${listings.length} 套 · 同城买家需求 ${demands.length} 条`,
-            }
-          : null;
-      const matchSuggestions = (overview.suggestions || []).map((item) => ({
-        ...item,
-        listingLine: listingText(item.listing),
-        demandLine: demandText(item.demand.summary),
-        reasonsText: item.reasons.join(" · "),
-        feeText,
-      }));
-      const matchCards = (overview.matches || [])
-        .filter((m) => m.status !== "closed")
-        .slice()
-        .reverse()
-        .map((m) => {
-          const isParty = m.myRole === "buyer" || m.myRole === "seller";
-          const ready = !!m.myReady || m.myPayment === "paid" || !!m.myBillingMode;
-          const canAgree = isParty && m.status === "invited" && !ready;
-          const waitingPeer = isParty && m.status === "invited" && ready;
-          const canOpenGroup = m.status === "open";
-          const isEnded = m.status === "declined" || m.status === "closed";
-          const statusLabel = matchStatusLabel(m);
-          return {
-            ...m,
-            listingLine: listingText(m.listing),
-            demandLine: demandText(m.demand?.summary),
-            reasonsText: (m.reasons || []).join(" · "),
-            feeText: formatYuan(subFeeCents),
-            statusLabel,
-            canAgree,
-            waitingPeer,
-            canOpenGroup,
-            isEnded,
-            canViewMedia: m.myRole !== "seller" && !!(m.listing.photoCount || m.listing.videoCount),
-          };
-        });
-      this.setData({
-        matchLeads,
-        matchSuggestions,
-        matchCards,
-        ...(roleSub ? { roleSubscription: roleSub } : {}),
-      });
-    } catch {
-      // Optional matching deck must never interrupt the primary chat thread.
-    }
-  },
-  formatRoleSub(sub?: RoleSubscription | null, feeCents = DEFAULT_SUBSCRIPTION_FEE_CENTS) {
-    if (!sub || (sub.role !== "buyer" && sub.role !== "seller")) return null;
-    return {
-      role: sub.role,
-      roleLabel: roleTitle(sub.role),
-      active: !!sub.active,
-      expiresText: formatSubscriptionExpiry(sub.expiresAt),
-      daysLeft: sub.daysLeft || 0,
-      feeCents,
-      feeText: formatYuan(feeCents),
-    };
-  },
-  openInviteSheet(e: WechatMiniprogram.CustomEvent) {
-    const key = e.currentTarget.dataset.key as string;
-    const target = (this.data.matchSuggestions as { key: string }[]).find((x) => x.key === key);
-    if (!target) return;
-    this.setData({ selectedSuggestion: target, inviteNote: "" });
-  },
-  closeInviteSheet() {
-    this.setData({ selectedSuggestion: null, inviteNote: "" });
-  },
-  inputInviteNote(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
-    this.setData({ inviteNote: e.detail.value });
-  },
-  async confirmInvite() {
-    const item = this.data.selectedSuggestion;
-    if (!item || this.data.busy) return;
-    this.setData({ busy: true });
-    try {
-      await call("brokerMatch", {
-        assistantId: this.data.id,
-        action: "invite",
-        listingId: item.listing.id,
-        listingRevision: item.listing.revision,
-        demandId: item.demand.demandId,
-        demandRevision: item.demand.revision,
-        brokerNote: (this.data.inviteNote || "").trim(),
-      });
-      if (!this._alive) return;
-      this.setData({ selectedSuggestion: null, inviteNote: "" });
-      feedback("已向买卖双方发送撮合邀请", "success");
-      await this.loadMatches();
-    } catch (e) {
-      toast(e);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  openSubscribeSheet() {
-    const sub = this.data.roleSubscription;
-    const role = (sub?.role ||
-      (this.data.thread?.assistant?.role === "seller" ? "seller" : "buyer")) as "buyer" | "seller";
-    const feeCents = sub?.feeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
-    this.setData({
-      billingSheet: {
-        kind: "subscribe_only",
-        targetId: "",
-        title: sub?.active ? `续费${roleTitle(role)}月度订阅` : `开通${roleTitle(role)}月度订阅`,
-        listingTitle: "",
-        listingLine: "",
-        demandLine: "",
-        brokerLine: "",
-        role,
-        roleLabel: roleTitle(role),
-        subActive: !!sub?.active,
-        subExpiresText: sub?.expiresText || "",
-        subDaysLeft: sub?.daysLeft || 0,
-        feeCents,
-        feeText: formatYuan(feeCents),
-      },
-      billingPlan: "subscription",
-      billingConsent: false,
-      billingError: "",
-    });
-  },
-  openPaySheet(e: WechatMiniprogram.CustomEvent) {
-    const id = e.currentTarget.dataset.id as string;
-    const target = (
-      this.data.matchCards as (MatchCard & { listingLine: string; demandLine: string })[]
-    ).find((m) => m.id === id);
-    if (!target) return;
-    const sub = this.data.roleSubscription;
-    const role = (target.myRole === "seller" ? "seller" : "buyer") as "buyer" | "seller";
-    const feeCents = sub?.feeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
-    this.setData({
-      billingSheet: {
-        kind: "broker_match",
-        targetId: target.id,
-        title: sub?.active ? "使用有效订阅加入三方群" : "选择方案并加入三方群",
-        listingTitle: target.listing.title,
-        listingLine: target.listingLine,
-        demandLine: target.demandLine,
-        brokerLine: target.broker.organization
-          ? `${target.broker.name} · ${target.broker.organization}`
-          : target.broker.name,
-        role,
-        roleLabel: roleTitle(role),
-        subActive: !!sub?.active,
-        subExpiresText: sub?.expiresText || "",
-        subDaysLeft: sub?.daysLeft || 0,
-        feeCents,
-        feeText: formatYuan(feeCents),
-      },
-      billingPlan: "subscription",
-      billingConsent: false,
-      billingError: "",
-    });
-  },
-  closeBillingSheet() {
-    if (this.data.busy) return;
-    this.setData({ billingSheet: null, billingConsent: false, billingError: "" });
-  },
-  selectBillingPlan(e: WechatMiniprogram.CustomEvent) {
-    const plan = e.currentTarget.dataset.plan as BillingMode;
-    if (plan !== "subscription" && plan !== "commission_1pm") return;
-    this.setData({ billingPlan: plan, billingConsent: false, billingError: "" });
-  },
-  toggleBillingConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
-    this.setData({ billingConsent: e.detail.value.includes("yes"), billingError: "" });
-  },
-  async confirmBillingAction() {
-    const sheet = this.data.billingSheet;
-    if (!sheet || !this.data.billingConsent || this.data.busy) return;
-    this.setData({ busy: true, billingError: "" });
-    try {
-      const needsSubPayment =
-        sheet.kind === "subscribe_only" ||
-        (!sheet.subActive && this.data.billingPlan === "subscription");
-      if (needsSubPayment) {
-        const res = await payForSubscription(call, this.data.id, {
-          ...(sheet.kind !== "subscribe_only"
-            ? { targetKind: sheet.kind, targetId: sheet.targetId }
-            : {}),
-          feeCents: sheet.feeCents,
-          role: sheet.role,
-        });
-        if (!this._alive) return;
-        this.setData({ billingSheet: null, billingConsent: false, billingError: "" });
-        await Promise.all([this.loadMatches(), this.loadDirectConnect()]);
-        if (sheet.kind === "subscribe_only") {
-          feedback(`${sheet.roleLabel}月度订阅已开通（30天有效）`, "success");
-        } else if (res.opened) {
-          feedback("订阅已开通且双方已同意，沟通窗口已开启", "success");
-          wx.navigateTo({
-            url:
-              sheet.kind === "direct_connect"
-                ? `/pages/group/index?mode=direct&assistantId=${this.data.id}&connectId=${sheet.targetId}`
-                : `/pages/group/index?assistantId=${this.data.id}&matchId=${sheet.targetId}`,
-          });
-        } else if (res.paid) {
-          feedback("月度订阅已开通并确认本次对接，等待对方同意", "success");
-        } else {
-          feedback("支付结果待核对，请稍后刷新查看", "info");
-        }
-        return;
-      }
-
-      const mode: BillingMode = sheet.subActive ? "subscription" : this.data.billingPlan;
-      const res = await call<ConsentPlanResult>("billing", {
-        assistantId: this.data.id,
-        action: "consentWithPlan",
-        targetKind: sheet.kind,
-        targetId: sheet.targetId,
-        mode,
-        agreed: true,
-      });
-      if (!this._alive) return;
-      this.setData({ billingSheet: null, billingConsent: false, billingError: "" });
-      await Promise.all([this.loadMatches(), this.loadDirectConnect()]);
-      if (res.opened) {
-        feedback(
-          sheet.kind === "direct_connect"
-            ? "双方已同意，买卖直聊已开通"
-            : "双方已同意，三方群聊已开通",
-          "success",
-        );
-        wx.navigateTo({
-          url:
-            sheet.kind === "direct_connect"
-              ? `/pages/group/index?mode=direct&assistantId=${this.data.id}&connectId=${sheet.targetId}`
-              : `/pages/group/index?assistantId=${this.data.id}&matchId=${sheet.targetId}`,
-        });
-      } else {
-        feedback(
-          mode === "commission_1pm"
-            ? "已确认（成交前 ¥0，成交后付 1‰），等待对方同意"
-            : "已使用有效订阅确认，等待对方同意",
-          "success",
-        );
-      }
-    } catch (err) {
-      if (this._alive)
-        this.setData({
-          billingError: err instanceof Error ? err.message : "操作未完成，请重试。",
-        });
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  async declineMatch(e: WechatMiniprogram.CustomEvent) {
-    if (this.data.busy) return;
-    const id = e.currentTarget.dataset.id as string;
-    const modal = await wx.showModal({
-      title: "婉拒本次撮合",
-      content: "婉拒后不会加入本次三方群聊，对方如已付款将自动进入退费核查。",
-      confirmText: "确认婉拒",
-    });
-    if (!modal.confirm) return;
-    this.setData({ busy: true });
-    try {
-      await call("brokerMatch", { assistantId: this.data.id, action: "decline", matchId: id });
-      if (!this._alive) return;
-      feedback("已婉拒本次撮合", "info");
-      await this.loadMatches();
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  async checkMatchStatus() {
-    if (this.data.busy) return;
-    this.setData({ busy: true });
-    try {
-      await this.loadMatches();
-      feedback("已更新撮合状态", "info");
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  openGroupChat(e: WechatMiniprogram.CustomEvent) {
-    const id = e.currentTarget.dataset.id as string;
-    if (!id) return;
-    wx.navigateTo({ url: `/pages/group/index?assistantId=${this.data.id}&matchId=${id}` });
-  },
-  async openMatchMedia(e: WechatMiniprogram.CustomEvent) {
-    if (this.data.busy) return;
-    const id = e.currentTarget.dataset.id as string;
-    const kind = e.currentTarget.dataset.kind as "photo" | "video";
-    const card = (this.data.matchCards as MatchCard[]).find((m) => m.id === id);
-    const suggestion = !card
-      ? (this.data.matchSuggestions as MatchSuggestion[]).find((s) => s.key === id)
-      : undefined;
-    const listing = card?.listing || suggestion?.listing;
-    if (!listing) return;
-    this.setData({ busy: true });
-    try {
-      const count = kind === "video" ? listing.videoCount || 0 : listing.photoCount || 0;
-      await openPublicListingMedia(call, this.data.id, listing.id, listing.revision, kind, count);
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  async loadDirectConnect(assistantId = this.data.id, generation = this._generation) {
-    if (!assistantId) return;
-    const role = this.data.thread?.assistant?.role;
-    if (role && role !== "buyer" && role !== "seller") {
-      this.setData({
-        directRole: "",
-        directExact: [],
-        directRelaxed: [],
-        directRelaxAdvice: [],
-        directSellerPrimary: null,
-        directBuyerLeads: [],
-        directCards: [],
-      });
-      return;
-    }
-    try {
-      const overview = await call<DirectOverview>("directConnect", {
-        assistantId,
-        action: "overview",
-      });
-      if (!this._alive || this.data.id !== assistantId || generation !== this._generation) return;
-      const formatListing = (item: DirectListingItem) => ({
-        ...item,
-        listingLine: listingText(item),
-        reasonsText: (item.reasons || []).join(" · "),
-        relaxHintsText: (item.relaxHints || []).join(" · "),
-      });
-      const directExact = (overview.exactListings || []).map(formatListing);
-      const directRelaxed = (overview.relaxedListings || []).map(formatListing);
-      const primary = (overview.myListings || [])[0];
-      const directSellerPrimary = primary
-        ? {
-            id: primary.id,
-            revision: primary.revision,
-            title: primary.title,
-            brokerVisible: !!primary.brokerVisible,
-            listingLine: listingText(primary),
-          }
-        : null;
-      const directBuyerLeads = (overview.buyerLeads || []).map((lead) => ({
-        ...lead,
-        demandLine: demandText(lead.summary),
-        scoreText: lead.evaluation ? `匹配度 ${lead.evaluation.score}%` : "",
-        budgetFit: lead.evaluation?.budgetFit || "",
-      }));
-      const subFeeCents = overview.subscriptionFeeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
-      const roleSub = this.formatRoleSub(overview.subscription, subFeeCents);
-      const directCards = (overview.connects || [])
-        .filter((c) => c.status !== "closed")
-        .slice()
-        .reverse()
-        .map((c) => {
-          const ready = !!c.myReady || c.myPayment === "paid" || !!c.myBillingMode;
-          const canPay = c.status === "pending" && !ready;
-          const canDecline = c.status === "pending" && !ready && c.myDecision !== "declined";
-          const waitingPeer = c.status === "pending" && ready;
-          const canOpenGroup = c.status === "open";
-          const isEnded = c.status === "declined" || c.status === "closed";
-          return {
-            ...c,
-            listingLine: listingText(c.listing),
-            demandLine: demandText(c.demand?.summary),
-            feeText: formatYuan(subFeeCents),
-            statusLabel: directStatusLabel(c),
-            canPay,
-            canDecline,
-            waitingPeer,
-            canOpenGroup,
-            isEnded,
-            canViewMedia: c.myRole === "buyer" && !!(c.listing.photoCount || c.listing.videoCount),
-            evalScoreText: c.buyerEvaluation ? `小安评估 ${c.buyerEvaluation.score}%` : "",
-          };
-        });
-      this.setData({
-        directRole: overview.role,
-        directFeeText: formatYuan(subFeeCents),
-        directHasDemand: !!overview.demandId,
-        directSellerVisible: !!overview.sellerVisible,
-        directExact,
-        directRelaxed,
-        directRelaxAdvice: overview.relaxAdvice || [],
-        directSellerPrimary,
-        directBuyerLeads,
-        directCards,
-        ...(roleSub ? { roleSubscription: roleSub } : {}),
-      });
-    } catch {
-      // Optional direct-connect deck must never interrupt primary chat.
-    }
-  },
-  toggleDirectRelaxed() {
-    this.setData({ directShowRelaxed: !this.data.directShowRelaxed });
-  },
-  async toggleDirectSellerShare(e: WechatMiniprogram.CustomEvent<{ value: boolean }>) {
-    if (this.data.busy) return;
-    const next = !!e.detail.value;
-    this.setData({ busy: true });
-    try {
-      const res = await call<{ sellerVisible: boolean }>("directConnect", {
-        assistantId: this.data.id,
-        action: "toggleSellerShare",
-        sellerVisible: next,
-      });
-      if (!this._alive) return;
-      this.setData({ directSellerVisible: !!res.sellerVisible });
-      feedback(
-        res.sellerVisible
-          ? "已允许同城在售卖家查看你的公开需求摘要"
-          : "已关闭对同城卖家的公开需求展示",
-        "success",
-      );
-    } catch (err) {
-      if (this._alive) this.setData({ directSellerVisible: !next });
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  async openInspectListing(e: WechatMiniprogram.CustomEvent) {
-    if (this.data.busy) return;
-    const listingId = e.currentTarget.dataset.id as string;
-    const canRequest = e.currentTarget.dataset.request !== "0";
-    if (!listingId) return;
-    this.setData({ busy: true });
-    try {
-      const res = await call<{ listing: DirectListingItem; report: BuyerListingReport }>(
-        "directConnect",
-        {
-          assistantId: this.data.id,
-          action: "inspectListing",
-          listingId,
-        },
-      );
-      if (!this._alive) return;
-      this.setData({
-        inspectSheet: {
-          listing: res.listing,
-          listingLine: listingText(res.listing),
-          report: res.report,
-          canRequest,
-        },
-        directQuestion: res.report.suggestedQuestion || "",
-      });
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  closeInspectSheet() {
-    if (this.data.busy) return;
-    this.setData({ inspectSheet: null, directQuestion: "" });
-  },
-  inputDirectQuestion(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
-    this.setData({ directQuestion: e.detail.value });
-  },
-  async submitDirectRequest() {
-    const sheet = this.data.inspectSheet;
-    if (!sheet || this.data.busy) return;
-    const question = (this.data.directQuestion || "").trim();
-    if (!question) return toast(Error("请填写想向卖家核实的问题或直连说明。"));
-    this.setData({ busy: true });
-    try {
-      await call("directConnect", {
-        assistantId: this.data.id,
-        action: "requestFromBuyer",
-        listingId: sheet.listing.id,
-        listingRevision: sheet.listing.revision,
-        question,
-      });
-      if (!this._alive) return;
-      this.setData({ inspectSheet: null, directQuestion: "" });
-      feedback("已免费向卖家发出直连请求", "success");
-      await this.loadDirectConnect();
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  openBuyerEvalSheet(e: WechatMiniprogram.CustomEvent) {
-    const kind = e.currentTarget.dataset.kind as "lead" | "connect";
-    const id = e.currentTarget.dataset.id as string;
-    if (kind === "lead") {
-      const lead = (
-        this.data.directBuyerLeads as (DirectBuyerLead & { demandLine: string })[]
-      ).find((x) => x.demandId === id);
-      if (!lead?.evaluation) return;
-      this.setData({
-        buyerEvalSheet: {
-          title: "小安核查同城买家",
-          demandLine: lead.demandLine,
-          question: "",
-          evaluation: lead.evaluation,
-        },
-      });
-      return;
-    }
-    const card = (this.data.directCards as (DirectConnectCard & { demandLine: string })[]).find(
-      (x) => x.id === id,
-    );
-    if (!card?.buyerEvaluation) return;
-    this.setData({
-      buyerEvalSheet: {
-        title: "小安核查直连买家",
-        demandLine: card.demandLine,
-        question: card.question || "",
-        evaluation: card.buyerEvaluation,
-      },
-    });
-  },
-  closeBuyerEvalSheet() {
-    this.setData({ buyerEvalSheet: null });
-  },
-  openPitchSheet(e: WechatMiniprogram.CustomEvent) {
-    const demandId = e.currentTarget.dataset.id as string;
-    const lead = (this.data.directBuyerLeads as (DirectBuyerLead & { demandLine: string })[]).find(
-      (x) => x.demandId === demandId,
-    );
-    const listing = this.data.directSellerPrimary;
-    if (!lead || !listing) return;
-    this.setData({
-      pitchSheet: { lead, listing },
-      pitchText: `你好，我是「${listing.title}」的房东，房源已通过平台核验并公开实拍，与你的找房条件较匹配，欢迎进一步了解或约看。`,
-    });
-  },
-  closePitchSheet() {
-    if (this.data.busy) return;
-    this.setData({ pitchSheet: null, pitchText: "" });
-  },
-  inputPitchText(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
-    this.setData({ pitchText: e.detail.value });
-  },
-  async confirmPitchToBuyer() {
-    const sheet = this.data.pitchSheet;
-    if (!sheet || this.data.busy) return;
-    const pitch = (this.data.pitchText || "").trim();
-    if (!pitch) return toast(Error("请填写给买家的简短房源介绍。"));
-    this.setData({ busy: true });
-    try {
-      await call("directConnect", {
-        assistantId: this.data.id,
-        action: "pitchFromSeller",
-        listingId: sheet.listing.id,
-        listingRevision: sheet.listing.revision,
-        demandId: sheet.lead.demandId,
-        demandRevision: sheet.lead.revision,
-        pitch,
-      });
-      if (!this._alive) return;
-      this.setData({ pitchSheet: null, pitchText: "" });
-      feedback("已免费向该买家投递房源", "success");
-      await this.loadDirectConnect();
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  openDirectPaySheet(e: WechatMiniprogram.CustomEvent) {
-    const id = e.currentTarget.dataset.id as string;
-    const target = (
-      this.data.directCards as (DirectConnectCard & { listingLine: string; demandLine: string })[]
-    ).find((c) => c.id === id);
-    if (!target) return;
-    const sub = this.data.roleSubscription;
-    const role = target.myRole;
-    const feeCents = sub?.feeCents || DEFAULT_SUBSCRIPTION_FEE_CENTS;
-    this.setData({
-      billingSheet: {
-        kind: "direct_connect",
-        targetId: target.id,
-        title: sub?.active ? "使用有效订阅开通直聊" : "选择方案并开通买卖直聊",
-        listingTitle: target.listing.title,
-        listingLine: target.listingLine,
-        demandLine: target.demandLine,
-        brokerLine: "",
-        role,
-        roleLabel: roleTitle(role),
-        subActive: !!sub?.active,
-        subExpiresText: sub?.expiresText || "",
-        subDaysLeft: sub?.daysLeft || 0,
-        feeCents,
-        feeText: formatYuan(feeCents),
-      },
-      billingPlan: "subscription",
-      billingConsent: false,
-      billingError: "",
-    });
-  },
-  async declineDirectConnect(e: WechatMiniprogram.CustomEvent) {
-    if (this.data.busy) return;
-    const id = e.currentTarget.dataset.id as string;
-    const modal = await wx.showModal({
-      title: "婉拒本次直连",
-      content:
-        "婉拒后对方将收到明确提醒；对方若使用月度订阅则仍可用于其他对接，若选成交后 1‰ 则未产生费用。",
-      confirmText: "确认婉拒",
-    });
-    if (!modal.confirm) return;
-    this.setData({ busy: true });
-    try {
-      await call("directConnect", { assistantId: this.data.id, action: "decline", connectId: id });
-      if (!this._alive) return;
-      feedback("已婉拒本次直连", "info");
-      await this.loadDirectConnect();
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  async checkDirectStatus() {
-    if (this.data.busy) return;
-    this.setData({ busy: true });
-    try {
-      await this.loadDirectConnect();
-      feedback("已更新直连状态", "info");
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
-  openDirectChat(e: WechatMiniprogram.CustomEvent) {
-    const id = e.currentTarget.dataset.id as string;
-    if (!id) return;
-    wx.navigateTo({
-      url: `/pages/group/index?mode=direct&assistantId=${this.data.id}&connectId=${id}`,
-    });
-  },
-  async openDirectMedia(e: WechatMiniprogram.CustomEvent) {
-    if (this.data.busy) return;
-    const id = e.currentTarget.dataset.id as string;
-    const kind = e.currentTarget.dataset.kind as "photo" | "video";
-    const listing =
-      (this.data.directExact as DirectListingItem[]).find((x) => x.id === id) ||
-      (this.data.directRelaxed as DirectListingItem[]).find((x) => x.id === id) ||
-      (this.data.directCards as DirectConnectCard[]).find((x) => x.listing.id === id)?.listing;
-    if (!listing) return;
-    this.setData({ busy: true });
-    try {
-      const count = kind === "video" ? listing.videoCount || 0 : listing.photoCount || 0;
-      await openPublicListingMedia(call, this.data.id, listing.id, listing.revision, kind, count);
-    } catch (err) {
-      toast(err);
-    } finally {
-      if (this._alive) this.setData({ busy: false });
-    }
-  },
+  ...matchActions,
+  ...billingActions,
+  ...directActions,
   onShareAppMessage() {
     return { title: "知己 · 和小安一起安家", path: "/pages/home/index" };
   },

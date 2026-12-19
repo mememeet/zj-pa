@@ -62,6 +62,7 @@ export function SavedForm({
             ) : f.type === "textarea" ? (
               <Textarea
                 id={`sm-field-${f.key}`}
+                disabled={busy && !!form.submitLabel}
                 value={values[f.key] || ""}
                 required={f.required}
                 maxLength={1000}
@@ -101,7 +102,7 @@ export function SavedForm({
         ) : form.key === "applyBroker" ? (
           t`提交审核`
         ) : (
-          t`确认并保存`
+          form.submitLabel || t`确认并保存`
         )}
       </Button>
     </form>

@@ -1,3 +1,5 @@
+import { loadCloud } from "./load-cloud";
+
 interface Recognition {
   onRecognize: (result: { result?: string }) => void;
   onStop: (result: { result?: string }) => void;
@@ -13,7 +15,7 @@ export function recognition(): Recognition | undefined {
     __SPEECH_FUNCTION__ &&
     typeof wx.getRecorderManager === "function"
   ) {
-    return nativeRecognition(async (audio) => (await import("./cloud-http")).transcribe(audio));
+    return nativeRecognition(async (audio) => (await loadCloud()).transcribe(audio));
   }
   try {
     const plugin = requirePlugin("WechatSI") as { getRecordRecognitionManager(): Recognition };

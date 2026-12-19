@@ -127,6 +127,7 @@ test("real database search changes after empty turns, numbered choices, paging a
  INSERT INTO anjia_catalog.item(key,project_key,kind,title,city,district,bedrooms,area_min_sqm,area_max_sqm,price_min_wan,price_max_wan,status,source_key,batch_key)
  SELECT code,'p',kind,code,'上海',area,n,100,100,cost,cost,'reference','s','b' FROM
  (VALUES ('a','宝山',2,580,'new_home_product'),('b','宝山',3,560,'new_home_product'),('c','宝山',4,700,'new_home_product'),('d','浦东',3,500,'new_home_product'),('e','宝山',3,550,'resale_listing'),('f','虹口',3,570,'new_home_product'),('g','宝山',3,400,'new_home_product')) v(code,area,n,cost,kind);
+ UPDATE anjia_catalog.item SET attributes='{"metro_distance_m":450}';
  INSERT INTO anjia.account(app_id,open_id) VALUES('fixture','seller');
  INSERT INTO anjia.listing(seller_id,city,area,title,rooms,price_wan,publication_consent_at,status)
  SELECT a.id,'上海','宝山',rooms,rooms,560,now(),'published' FROM anjia.account a CROSS JOIN
@@ -153,7 +154,10 @@ test("real database search changes after empty turns, numbered choices, paging a
   const rows = async (...args) => (await grouped(...args)).list;
   const wide = await send("其他条件不变，看看宝山、普陀和虹口，预算500-600万");
   assert.deepEqual((await rows(wide)).map((r) => r.key).sort(), ["a", "b", "e", "f"]);
-  assert.deepEqual((await rows(wide, "listings")).map((r) => r.rooms).sort(), ["三房", "两房"]);
+  assert.deepEqual((await grouped(wide, "listings")).pending.map((r) => r.rooms).sort(), [
+    "三房",
+    "两房",
+  ]);
   const smaller = await send("上海宝山区的新房，100平左右，500-600万");
   assert.equal(reads.at(-1).bedrooms, undefined);
   assert.deepEqual((await rows(smaller)).map((r) => r.key).sort(), ["a", "b"]);
@@ -183,6 +187,7 @@ test("real database search changes after empty turns, numbered choices, paging a
   await db.exec(`INSERT INTO anjia_catalog.item(key,project_key,kind,title,city,district,bedrooms,area_min_sqm,area_max_sqm,price_min_wan,price_max_wan,status,source_key,batch_key)
     SELECT code,'p','new_home_product',code,'上海','宝山',n,sz,sz,cost,cost,'reference','s','b' FROM
     (VALUES ('close',3,100,612),('small',3,86,530),('both',3,85,615),('unrelated',3,60,540),('sold',3,100,540),('gone',3,100,590),('layouts',null,100,520)) v(code,n,sz,cost);
+    UPDATE anjia_catalog.item SET attributes='{"metro_distance_m":450}';
     UPDATE anjia_catalog.item SET status='withdrawn' WHERE key='gone';
     INSERT INTO soulmate_web.project_guide(name,item_key,aliases,facts,citation,units) VALUES
      ('示例甲','sold','{}','{"供应":"售完"}','fixture','[]'),
@@ -201,25 +206,29 @@ test("real database search changes after empty turns, numbered choices, paging a
   );
   assert.deepEqual(
     groups.similar.map((x) => x.key),
-    ["close", "small", "layouts"],
+    ["small", "layouts"],
   );
   assert.deepEqual(
     groups.similar.map((x) => x.fit.reason),
-    ["起价超预算12万", "比目标小14㎡", "比目标大18㎡"],
+    ["比目标小14㎡", "比目标大18㎡"],
   );
-  assert.deepEqual(layers.propertyCards.items[0].fit.basis, ["3房面积接近目标", "起价在预算内"]);
+  assert.deepEqual(layers.propertyCards.items[0].fit.basis, [
+    "3房面积接近目标",
+    "起价在预算内",
+    "地铁距离450米",
+  ]);
   assert.deepEqual(groups.list[0].fit.basis, layers.propertyCards.items[0].fit.basis);
-  assert.deepEqual(groups.similar[0].fit.basis, ["3房面积接近目标"]);
-  assert.deepEqual(groups.list[0].fit.checks, ["地铁距离", "学区"]);
+  assert.deepEqual(groups.similar[0].fit.basis, ["有3房", "起价在预算内", "地铁距离450米"]);
+  assert.deepEqual(groups.list[0].fit.checks, ["学区"]);
   assert.deepEqual(
     layers.propertyCards.items.map((x) => [x.key, x.fit.tier]),
     [
       ["b", "match"],
       ["g", "pending"],
-      ["close", "similar"],
+      ["small", "similar"],
     ],
   );
-  assert.match(layers.messages.at(-1).body, /起价超预算12万/);
+  assert.doesNotMatch(layers.messages.at(-1).body, /起价超预算12万/);
   assert.deepEqual((await grouped(layers, "catalogSearch", 1)).similar, []);
   assert.equal((await grouped(layers, "listings")).similar.length, 0);
   const edited = await grouped(layers, "catalogSearch", 0, {
@@ -234,30 +243,31 @@ test("real database search changes after empty turns, numbered choices, paging a
   const justSimilar = await send("只看相近的房源");
   assert.deepEqual(
     justSimilar.propertyCards.items.map((x) => x.key),
-    ["close", "small", "layouts"],
+    ["small", "layouts"],
   );
   assert.equal((await grouped(justSimilar)).total, 0);
   assert.equal((await send("查看全部结果")).propertyCards.items[0].key, "b");
   assert.equal((await grouped(await send("只看完全匹配"))).similar.length, 0);
-  assert.equal((await grouped(await send("不用那么严格"))).similar.length, 3);
+  assert.equal((await grouped(await send("不用那么严格"))).similar.length, 2);
   const capped = await send("上海宝山的新房，三房，最多600万，100平左右");
   assert.ok(!(await grouped(capped)).similar.some((x) => x.key === "close"));
   const strict = await send("上海宝山的新房，必须三房，500-600万，100平左右");
   assert.deepEqual(
     (await grouped(strict)).similar.map((x) => x.fit.rooms),
-    [3, 3, 3],
+    [3, 3],
   );
   const alternatives = await send("上海宝山的新房，三房，500-540万，100平左右");
   const alt = await grouped(alternatives);
   assert.equal(alt.total, 0);
-  assert.ok(alt.similar.some((x) => x.key === "b"));
+  assert.ok(!alt.similar.some((x) => x.key === "b"));
   assert.doesNotMatch(alternatives.messages.at(-1).body, /没有匹配的房源/);
   const listings = await grouped(await send("上海宝山的二手房，三房，500-550万"), "listings");
   assert.equal(listings.list.length, 0);
   assert.deepEqual(
     listings.similar.map((x) => x.fit.reason),
-    ["超预算10万"],
+    [],
   );
+  await send("上海宝山的二手房，三房，500-560万");
   const reopened = await rpc(owner, "state", { assistantId });
   assert.equal(reopened.business.demand.revision, saved.revision);
   assert.equal(reopened.lastSearch.hasPublished, true);

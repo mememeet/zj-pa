@@ -433,22 +433,29 @@ export function fixtureState(scenario = "buyer") {
     source: { url: "https://example.com/source" },
   }));
   if (scenario.startsWith("tiers")) {
+    buyer.messages[5].body = "483万左右，不考虑通勤";
+    if (buyer.business.demand?.fields) buyer.business.demand.fields.budget = "483万左右";
     buyer.messages[6].body =
-      "基础条件匹配1条参考资料。有1条户型待核实。另有1条相近推荐，起价超预算12万。";
+      "1 套符合条件，1 套户型待核实。还有 1 套比目标高 12 万，已单列为相近房源。";
     for (const item of catalog) {
-      item.kind = "new_home_product";
+      item.kind = "resale_listing";
+      item.price_min_wan = 483;
       item.area_max_sqm = item.area_min_sqm;
     }
-    catalog[0].fit = { tier: "match", basis: ["3房面积接近目标", "起价在预算内"] };
+    catalog[0].fit = { tier: "match", basis: ["3房面积接近目标", "挂牌价符合目标"] };
     catalog[1].title = "公园里 · 高层";
     delete catalog[1].bedrooms;
     catalog[1].fit = {
       tier: "pending",
-      basis: ["面积接近目标", "起价在预算内"],
+      basis: ["面积接近目标", "挂牌价符合目标"],
       missing: ["户型"],
     };
     catalog[2].price_min_wan = 495;
-    catalog[2].fit = { tier: "similar", basis: ["3房面积接近目标"], reason: "起价超预算12万" };
+    catalog[2].fit = {
+      tier: "similar",
+      basis: ["3房面积接近目标"],
+      reason: "挂牌价比目标高 12 万",
+    };
   }
   if (intake) {
     buyer.propertyCards = {
@@ -668,6 +675,23 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
         grant.revoked = true;
       }
       result = overview();
+    } else if (op === "creditProfile") {
+      result = {
+        summary: {
+          score: 80,
+          score_text: "80",
+          tier: "good",
+          tier_label: "良好",
+          status: "active",
+          fulfillment_count: 0,
+          charter_accepted: false,
+          regret_used: false,
+          regret_remaining: 1,
+          next_fee_multiplier: 1,
+        },
+        ledger: [],
+        quiz_eligible: false,
+      };
     } else if (op === "bootstrap") result = state.boot;
     else if (op === "state") {
       if (!thread) throw Error("暂时无法打开这位知己。");

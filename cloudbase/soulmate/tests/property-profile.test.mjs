@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { createService } = require("../functions/soulmate/service.js");
 const { secretBox } = require("../functions/soulmate/provider.js");
 
-test("property profile persists sanitized fields on submit, exposes completeness/gaps, and defaults humanAnswer sync with opt-out", async (t) => {
+test("property profile persists sanitized fields on submit, exposes completeness/gaps, and keeps seller answers private unless separately published", async (t) => {
   const { db, rpc } = await database();
   t.after(() => db.close());
 
@@ -209,7 +209,7 @@ test("property profile persists sanitized fields on submit, exposes completeness
   ).rows[0].context;
   assert.equal(taskCtx.source.profile.floorplan.rooms.kitchen.hasWindow, true);
 
-  // 4. Seller answers via humanAnswer -> DEFAULT sync enriches listing.profile without bumping revision
+  // 4. Answering a consultation never updates the public listing, even with a legacy field path.
   const sellerAfterOpen = await rpc(seller, "state", { assistantId: sellerBot });
   const sellerCase = sellerAfterOpen.journeys.cases.find((c) => c.id === caseId);
   await service.dispatch(seller, {
@@ -237,16 +237,13 @@ test("property profile persists sanitized fields on submit, exposes completeness
     ])
   ).rows[0];
   assert.equal(afterSync.revision, listingRow.revision);
-  assert.equal(afterSync.profile.floorplan.rooms.kitchen.layoutType, "u_shaped");
+  assert.equal(afterSync.profile.floorplan.rooms.kitchen.layoutType, undefined);
   assert.equal(afterSync.profile.floorplan.rooms.kitchen.hasWindow, true);
-  assert.equal(afterSync.profile.transaction.verifiedQaHistory.length, 1);
-  assert.equal(afterSync.profile.transaction.verifiedQaHistory[0].question, "请问厨房是什么布局？");
-  assert.equal(
-    afterSync.field_meta["floorplan.rooms.kitchen.layoutType"].verification,
-    "seller_confirmed_in_consult",
-  );
+  assert.equal(afterSync.profile.transaction.verifiedQaHistory, undefined);
+  assert.equal(afterSync.field_meta["floorplan.rooms.kitchen.layoutType"], undefined);
+  assert.equal((await db.query("SELECT * FROM soulmate_web.private_answer")).rows.length, 0);
 
-  // 5. Second humanAnswer with explicit opt-out (sync_to_profile: false) does NOT modify listing.profile
+  // 5. An explicit private copy is versioned and visible only to the seller.
   const sellerCase2 = (await rpc(seller, "state", { assistantId: sellerBot })).journeys.cases.find(
     (c) => c.id === caseId,
   );
@@ -263,7 +260,8 @@ test("property profile persists sanitized fields on submit, exposes completeness
         data: {
           text: "这周六下午两点方便看房。",
           field_path: "transaction.transactionTermsAndShowing.showingAvailability",
-          sync_to_profile: false,
+          archive: "private",
+          profile_patch: { transaction: { leaked: true } },
         },
       },
     },
@@ -272,7 +270,20 @@ test("property profile persists sanitized fields on submit, exposes completeness
   const afterOptOut = (
     await db.query("SELECT profile FROM anjia.listing WHERE id=$1", [listingRow.id])
   ).rows[0];
-  assert.equal(afterOptOut.profile.transaction.verifiedQaHistory.length, 1);
+  assert.deepEqual(afterOptOut.profile, afterSync.profile);
+  const saved = (await rpc(seller, "state", { assistantId: sellerBot })).journeys.cases[0].data
+    .private_answers;
+  assert.deepEqual(saved, [
+    {
+      question: "请问厨房是什么布局？",
+      answer: "这周六下午两点方便看房。",
+      revision: listingRow.revision,
+    },
+  ]);
+  assert.equal(
+    (await rpc(buyer, "state", { assistantId: buyerBot })).journeys.cases[0].data.private_answers,
+    undefined,
+  );
   assert.equal(
     afterOptOut.profile.transaction.transactionTermsAndShowing?.showingAvailability,
     undefined,

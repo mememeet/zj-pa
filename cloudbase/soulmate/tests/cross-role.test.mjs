@@ -140,6 +140,21 @@ test("buyer, seller and broker complete the isolated transaction through the sam
       city: "上海",
       audience: "approved_city_brokers",
     });
+    const recommendations = async (enabled, recommendationVersion) =>
+      service.dispatch(users.buyer, {
+        op: "mandates",
+        requestId: randomUUID(),
+        input: {
+          action: "recommendations",
+          assistantId: bots.buyer,
+          source: demand.demand,
+          revision: 1,
+          recommendationVersion,
+          enabled,
+          agreed: true,
+        },
+      });
+    const { recommendationVersion } = await recommendations(true, 1);
     await rpc(users.buyer, "saveMemory", { assistantId: bots.buyer, text: "PRIVATE-DO-NOT-SHARE" });
     await business("buyer", "journey", "demandAssist", { demand: demand.demand });
     await executeTasks("buyer");
@@ -162,6 +177,14 @@ test("buyer, seller and broker complete the isolated transaction through the sam
     assert.ok(
       authorized.job.authorizedContext.candidates.some((item) => item.summary),
       "seller delegation retains scoped buyer handoffs",
+    );
+    assert.equal(JSON.stringify(authorized).includes("PRIVATE-DO-NOT-SHARE"), false);
+    await recommendations(false, recommendationVersion);
+    const withdrawn = await rpc(users.broker, "jobContext", oldScope);
+    assert.deepEqual(
+      withdrawn.job.authorizedContext.candidates,
+      [],
+      "the same task loses its cached buyer handoff when the buyer stops recommendations",
     );
     await act("seller", "delegate", { broker: brokerId, consent: true });
     await assert.rejects(

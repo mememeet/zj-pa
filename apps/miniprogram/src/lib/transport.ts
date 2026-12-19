@@ -1,3 +1,5 @@
+import { loadCloud } from "./load-cloud";
+
 export function initialize() {
   if (!__SOULMATE_HTTP_AUTH__) wx.cloud.init({ env: __SOULMATE_ENV__, traceUser: false });
 }
@@ -9,11 +11,11 @@ export async function invoke(
   },
   onPreview?: (text: string) => void,
 ) {
-  if (__SOULMATE_HTTP_AUTH__) return (await import("./cloud-http")).invoke(data, onPreview);
+  if (__SOULMATE_HTTP_AUTH__) return (await loadCloud()).invoke(data, onPreview);
   return wx.cloud.callFunction({ name: __SOULMATE_FUNCTION__, data });
 }
 export async function uploadObject(cloudPath: string, file: { path: string; mime: string }) {
-  if (__SOULMATE_HTTP_AUTH__) return (await import("./cloud-http")).uploadObject(cloudPath, file);
+  if (__SOULMATE_HTTP_AUTH__) return (await loadCloud()).uploadObject(cloudPath, file);
   throw Error("云端上传授权暂不可用。");
 }
 export async function uploadBytes(url: string, file: { path: string; mime: string }) {

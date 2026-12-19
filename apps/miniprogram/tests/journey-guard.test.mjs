@@ -116,7 +116,26 @@ test("broker can only suggest, principals can decline or counter and see the che
     });
     assert.equal(confirmed.check(), true);
     assert.equal(!!confirmed.action("调整预约"), side !== "broker");
-    assert.equal(!!confirmed.action("记录看房反馈"), side !== "broker");
+    assert.equal(!!confirmed.action("记录接待反馈"), side === "seller");
+    for (const label of [
+      "继续谈",
+      "不合适，继续找",
+      "暂时停找",
+      "反馈成交，去核价",
+      "更多 · 结束寻找",
+    ])
+      assert.equal(!!confirmed.action(label), side === "buyer");
+    if (side === "buyer") {
+      await confirmed.action("不合适，继续找").run({});
+      assert.equal(confirmed.writes[0].input.data.followup, "skip");
+      assert.equal(confirmed.writes[0].input.data.appointment_revision, 3);
+      assert.equal(
+        panel(side, { ...proposed, status: "confirmed" }, { visit_buyer: "已看房" }).action(
+          "继续谈",
+        ),
+        undefined,
+      );
+    }
     const stale = panel(side, { ...proposed, status: "confirmed" }, { conditions_changed: true });
     assert.equal(stale.check(), false);
     assert.equal(stale.action("调整预约"), undefined);

@@ -26,7 +26,9 @@ import { CreditPanel } from "./CreditPanel";
 import { Connections, Mortgage } from "./DetailForms";
 import type { ActionForm, CatalogItem, Field, Panel } from "./DetailPages";
 import { Facts } from "./Facts";
+import { checkMandateListing, useMandateSection } from "./MandatePanel";
 import { PropertyProfileSections, WEB_SELLER_DETAIL_FIELDS } from "./PropertyProfileSections";
+import { SystemMessages } from "./SystemMessages";
 import type { Bootstrap, Demand, Listing, Role, Thread } from "./types";
 import type { CloudClient } from "./use-cloud-action";
 
@@ -68,6 +70,7 @@ interface Props {
   read: <T>(channel: string, action: string, input?: Record<string, unknown>) => Promise<T>;
   open: (value: Panel) => void;
   updateBoot: (boot: Bootstrap) => void;
+  updateThread: (thread: Thread) => void;
   renderCase: () => ReactNode;
   close: () => void;
 }
@@ -103,17 +106,24 @@ export function DetailContent(props: Props) {
     label,
   } = props;
 
+  const mandates = useMandateSection(props);
   if (!current) return null;
   if (current.kind === "my")
     return (
       <>
         <p className="sm-profile-mark">Soulmate</p>
         {row(
+          t`系统消息`,
+          () => open({ kind: "systemMessages" }),
+          boot.system_messages?.unread_count || undefined,
+          <Bell />,
+        )}
+        {row(
           t`我的信用分`,
           () => open({ kind: "credit" }),
           boot.credit
-            ? `${boot.credit.score_text} · ${boot.credit.tier_label}`
-            : t`80分 · 信用良好`,
+            ? `${boot.credit.score_text} 分（${boot.credit.tier_label}）`
+            : t`80 分（信用良好）`,
           <ShieldCheck />,
         )}
         {row(t`我的记忆`, () => open({ kind: "memories" }), undefined, <Brain />)}
@@ -134,8 +144,11 @@ export function DetailContent(props: Props) {
         </Button>
       </>
     );
+  if (current.kind === "systemMessages") return <SystemMessages {...props} />;
   if (current.kind === "credit")
-    return <CreditPanel boot={boot} busy={busy} run={run} updateBoot={updateBoot} />;
+    return (
+      <CreditPanel boot={boot} busy={busy} run={run} updateBoot={updateBoot} caseId={current.id} />
+    );
   if (current.kind === "appearance")
     return (
       <fieldset className="sm-radio-list">
@@ -377,6 +390,7 @@ export function DetailContent(props: Props) {
               },
             }),
           )}
+        {mandates.section}
         {demand?.offers.map((b) =>
           row(t`选择 ${b.name} 跟进`, () =>
             setForm({
@@ -434,14 +448,14 @@ export function DetailContent(props: Props) {
         {demand && row(t`查看或修改购房需求`, () => open({ kind: "demand" }))}
         <details open={!profile.fields.city}>
           <summary>
-            {[profile.location, profile.criteria, t`筛选`].filter(Boolean).join(" · ")}
+            <Facts values={[profile.location, profile.criteria, t`筛选`].filter(Boolean)} />
           </summary>
           <form
             className="sm-search"
             onSubmit={(event) => {
               event.preventDefault();
               const data = new FormData(event.currentTarget);
-              void run(async (client) => {
+              void run(async () => {
                 const city = String(data.get("city") || "");
                 const [found, published] = await Promise.all([
                   read<{ list: CatalogItem[]; notice?: string; total?: number }>(
@@ -567,9 +581,12 @@ export function DetailContent(props: Props) {
       </>
     );
   if (current.kind === "listing") {
-    const published = current.id?.startsWith("published:")
-      ? listings.find((l) => l.id === current.id!.slice(10))
-      : undefined;
+    if (current.fromMandate && !mandates.reply) return mandates.section;
+    const published = current.fromMandate
+      ? mandates.reply
+      : current.id?.startsWith("published:")
+        ? listings.find((l) => l.id === current.id!.slice(10))
+        : undefined;
     if (published) {
       const canonical = canonicalFromListing(published);
       const gaps = demand
@@ -603,12 +620,18 @@ export function DetailContent(props: Props) {
                   ],
                   consent: t`我同意为本次咨询共享当前找房条件摘要，不含私人对话。`,
                   submit: async (values, client) => {
+                    if (
+                      current.fromMandate &&
+                      !(await checkMandateListing(client, thread, published))
+                    )
+                      throw Error(t`房源回应已变化，请重新查看。`);
                     const value = await business(
                       client,
                       "journey",
                       "open",
                       {
                         listing: published.id,
+                        ...(current.fromMandate ? { listing_revision: published.revision } : {}),
                         demand: demand.id,
                         demand_revision: demand.revision,
                         data: { consult_consent: true, question: values.question },
@@ -789,6 +812,7 @@ export function DetailContent(props: Props) {
               <Facts values={[`${l.price_wan} ${t`万元`}`, status(l.status || "")]} />
             </p>
             <p>{l.facts}</p>
+            {mandates.forListing?.(l)}
             {l.status !== "withdrawn" && (
               <Button
                 variant="text"
@@ -820,6 +844,7 @@ export function DetailContent(props: Props) {
             )}
           </div>
         ))}
+        {mandates.section}
         {thread.business.questions?.map((q) => (
           <div className="sm-memory" key={q.id}>
             <h2>{q.title}</h2>
@@ -875,7 +900,7 @@ export function DetailContent(props: Props) {
           <p>
             {[profile.serviceLocation, profile.service.name, profile.service.organization]
               .filter(Boolean)
-              .join(" · ")}
+              .join("，")}
           </p>
         )}
         {thread.business.broker?.review_note && <p>{thread.business.broker.review_note}</p>}
@@ -901,7 +926,7 @@ export function DetailContent(props: Props) {
                     required: true,
                   },
                 ],
-                consent: t`我同意服务约定与《安家社区公约》，确认提交真实资料（一次发布虚假将清出平台）并等待审核。`,
+                consent: t`我同意服务约定与《知己社区公约》，确认所提交的资料真实有效。`,
                 submit: async (values, client) => {
                   await business(
                     client,
@@ -918,9 +943,7 @@ export function DetailContent(props: Props) {
             {thread.business.broker ? t`补正并重新提交` : t`提交服务资料`}
           </Button>
         )}
-        {thread.business.broker?.status === "approved" && !board.length && (
-          <p>{t`暂时没有可跟进的授权需求。`}</p>
-        )}
+        {mandates.section}
         {thread.business.broker?.status === "approved" &&
           board.map((item) => (
             <div className="sm-memory" key={item.id}>

@@ -3,7 +3,18 @@ const { PublicError } = require("./business");
 const uuid = (value) =>
   typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 const version = (value) => Number.isInteger(value) && value > 0 && value <= 2147483647;
+const exclusive = { id: uuid, exclusiveVersion: version };
 const actions = {
+  accept: exclusive,
+  confirmExclusive: exclusive,
+  releaseExclusive: exclusive,
+  renewExclusive: exclusive,
+  resign: exclusive,
+  recommendations: {
+    source: uuid,
+    recommendationVersion: version,
+    enabled: (value) => typeof value === "boolean",
+  },
   list: {},
   grant: {
     source: uuid,

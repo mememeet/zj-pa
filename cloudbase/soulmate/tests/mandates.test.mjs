@@ -277,6 +277,8 @@ test("a seller reply leads into a normal buyer consultation without delegating i
   const ref = { id, revision: 1 };
   await write(broker, "prepare", { ...ref, focus: "budget" });
   await write(broker, "post", ref);
+  await write(buyer, "confirmExclusive", { ...ref, exclusiveVersion: 1 });
+  await write(broker, "accept", { ...ref, exclusiveVersion: 1 });
   const [request] = (await call(seller, "mandates", { action: "list" })).requests;
   assert.equal(request.id, id);
   const [choice] = request.choices;
@@ -354,4 +356,385 @@ test("legacy free text buyer creation keeps an explicit city for the same-city m
   assert.equal(fields("北京市朝阳区两居").area, "朝阳");
   assert.equal(fields("不考虑上海宝山三房").city, undefined);
   assert.equal(fields("上海，杭州").city, undefined);
+});
+
+async function recommendationFixture(t, group = null) {
+  const f = await setup(t, group);
+  const { db, rpc, buyer, seller, addBroker, grant, listing } = f;
+  const peer = await addBroker("second-broker");
+  const business = (p, action, input = {}) =>
+    rpc(p.owner, action === "board" ? "businessRead" : "business", {
+      assistantId: p.bot,
+      channel: "business",
+      action,
+      input: { ...input, _fingerprint: action },
+      label: "测试授权",
+    });
+  const shared = await business(buyer, "confirm", {
+    demand: grant.source,
+    revision: 1,
+    city: "上海",
+    audience: "approved_city_brokers",
+  });
+  const handoff = shared.state.business.demand.handoff.id;
+  const visibility = (brokerVisible, consentVersion) =>
+    rpc(seller.owner, "sellerMarket", {
+      assistantId: seller.bot,
+      action: "visibility",
+      listing,
+      revision: 1,
+      brokerVisible,
+      consentVersion,
+    });
+  const opt = (p, enabled, recommendationVersion = 1) =>
+    p.call("recommendations", {
+      source: p === seller ? listing : grant.source,
+      revision: 1,
+      enabled,
+      recommendationVersion,
+    });
+  const matches = (p, arg = { action: "overview" }) =>
+    rpc(p.owner, "brokerMatch", { assistantId: p.bot, ...arg });
+  const invite = {
+    action: "invite",
+    listingId: listing,
+    listingRevision: 1,
+    demandId: grant.source,
+    demandRevision: 1,
+    consentVersion: 1,
+    handoffId: handoff,
+  };
+  const direct = () =>
+    rpc(buyer.owner, "directConnect", { action: "overview", assistantId: buyer.bot });
+  const board = async (p) => (await business(p, "board")).result;
+  const offer = (p) => business(p, "offer", { handoff });
+  const assign = async (p) => {
+    const data = p === buyer ? grant : { ...grant, source: listing, consentVersion: 1 };
+    const { id } = await p.call("grant", data);
+    return { id, revision: 1, exclusiveVersion: 1 };
+  };
+  const atBoundary = async (offset) => {
+    // One simple query uses the same statement_timestamp for the clock shift and permission check.
+    const results = await db.exec(`
+      UPDATE soulmate_web.mandate_exclusive SET
+        accepted_at=statement_timestamp()-interval '72 hours'+interval '${offset} seconds',
+        confirmed_at=statement_timestamp()-interval '72 hours'+interval '${offset} seconds',
+        started_at=statement_timestamp()-interval '72 hours'+interval '${offset} seconds',
+        expires_at=statement_timestamp()+interval '${offset} seconds'
+      WHERE ended_at IS NULL;
+      SELECT extract(epoch FROM e.expires_at-statement_timestamp())::numeric AS seconds,
+        soulmate_web.mandate_contact_allowed(m.room,m.kind,m.source_id,b.actor) AS allowed
+      FROM soulmate_web.mandate m JOIN soulmate_web.mandate_exclusive e ON e.mandate_id=m.id
+      JOIN soulmate_web.mandate_broker b ON b.room=m.room AND b.actor<>m.broker_id;
+    `);
+    const [row] = results[1].rows;
+    assert.equal(Number(row.seconds), offset);
+    return row.allowed;
+  };
+  return { ...f, peer, opt, visibility, matches, invite, board, offer, assign, atBoundary, direct };
+}
+
+test("two signatures on one version, idempotent requests, broker-first and principal-first renewal", async (t) => {
+  const { buyer, broker, addBroker, grant, db } = await setup(t);
+  const peer = await addBroker("another");
+  const {
+    rows: [acl],
+  } = await db.query(`
+    SELECT has_function_privilege('service_role','soulmate_web.mandate_call_032(text,jsonb,uuid)','EXECUTE') AS old,
+      has_table_privilege('authenticated','soulmate_web.mandate_exclusive','SELECT') AS inspect,
+      has_table_privilege('service_role','soulmate_web.mandate_recommendation','UPDATE') AS override
+  `);
+  assert.deepEqual(acl, { old: false, inspect: false, override: false });
+  if (
+    (
+      await db.query(
+        "SELECT to_regprocedure('soulmate_web.identity_requirement(text,text,jsonb)') IS NOT NULL AS installed",
+      )
+    ).rows[0].installed
+  ) {
+    const { rows } = await db.query(
+      `SELECT soulmate_web.identity_requirement($1,'mandates',
+      jsonb_build_object('action',action)) AS needed FROM unnest(ARRAY['confirmExclusive','renewExclusive','releaseExclusive']) action`,
+      [buyer.owner],
+    );
+    assert.deepEqual(
+      rows.map((r) => r.needed),
+      ["real_name", "real_name", null],
+    );
+  }
+  const { id } = await buyer.call("grant", grant);
+  const ref = { id, revision: 1, exclusiveVersion: 1 };
+  const state = async () => (await buyer.call()).sources[0].assignment.exclusive;
+  assert.equal((await state()).status, "none");
+  for (const [p, act, delta] of [
+    [buyer, "accept", {}],
+    [broker, "confirmExclusive", {}],
+    [peer, "accept", {}],
+    [broker, "accept", { revision: 2 }],
+    [buyer, "confirmExclusive", { exclusiveVersion: 2 }],
+    [buyer, "confirmExclusive", { agreed: false }],
+    [broker, "accept", { exclusiveVersion: undefined }],
+    [buyer, "confirmExclusive", { expiresAt: "2099-01-01" }],
+  ])
+    await assert.rejects(p.call(act, { ...ref, ...delta }));
+  const attempts = await Promise.allSettled([broker.call("accept", ref), peer.call("accept", ref)]);
+  assert.deepEqual(
+    attempts.map((a) => a.status),
+    ["fulfilled", "rejected"],
+  );
+  assert.equal((await state()).status, "awaitingPrincipal");
+  assert.equal((await state()).startedAt, null);
+  const key = randomUUID();
+  const result = await buyer.call("confirmExclusive", ref, key);
+  assert.equal(result.exclusive.status, "active");
+  assert.equal(result.exclusive.startedAt, result.exclusive.confirmedAt);
+  assert.equal(
+    Date.parse(result.exclusive.expiresAt) - Date.parse(result.exclusive.startedAt),
+    72 * 3600000,
+  );
+  assert.deepEqual((await broker.call()).work[0].exclusive, result.exclusive);
+  assert.deepEqual(await buyer.call("confirmExclusive", ref, key), result);
+  assert.deepEqual(await broker.call("accept", ref), result);
+  await assert.rejects(buyer.call("renewExclusive", ref));
+  await assert.rejects(buyer.call("releaseExclusive", ref, key));
+  await buyer.call("releaseExclusive", ref);
+  assert.equal((await state()).status, "released");
+  await assert.rejects(buyer.call("confirmExclusive", ref));
+  await buyer.call("renewExclusive", ref);
+  assert.equal((await state()).status, "awaitingBroker");
+  assert.equal((await state()).expiresAt, null);
+  await assert.rejects(broker.call("accept", ref));
+  const next = { ...ref, exclusiveVersion: 2 };
+  await broker.call("accept", next);
+  assert.equal((await state()).startedAt, (await state()).acceptedAt);
+  await assert.rejects(buyer.call("releaseExclusive", ref));
+  await broker.call("resign", next);
+  assert.deepEqual((await broker.call()).work, []);
+  assert.equal((await buyer.call()).history[0].exclusive.endReason, "resigned");
+  assert.deepEqual(
+    (
+      await db.query(
+        "SELECT version,end_reason FROM soulmate_web.mandate_exclusive ORDER BY version",
+      )
+    ).rows,
+    [
+      { version: 1, end_reason: "released" },
+      { version: 2, end_reason: "resigned" },
+    ],
+  );
+});
+
+test("buyer exclusivity blocks second broker from board, old offers, new and cached invitations, never direct", async (t) => {
+  const f = await recommendationFixture(t);
+  const {
+    db,
+    buyer,
+    broker,
+    peer,
+    seller,
+    board,
+    offer,
+    matches,
+    invite,
+    opt,
+    visibility,
+    direct,
+    assign,
+    atBoundary,
+  } = f;
+  await visibility(true, 0);
+  assert.equal((await peer.call()).market.length, 1);
+  assert.deepEqual((await matches(peer)).listings, []);
+  await assert.rejects(matches(peer, invite));
+  await opt(buyer, true);
+  await opt(seller, true);
+  await assert.rejects(opt(buyer, false));
+  assert.equal((await board(peer)).length, 1);
+  assert.doesNotMatch(JSON.stringify(await board(peer)), /PRIVATE|13900000000/);
+  assert.doesNotMatch(JSON.stringify(await matches(peer)), /PRIVATE|13900000000/);
+  const original = await matches(peer, invite);
+  const ref = await assign(buyer);
+  await buyer.call("confirmExclusive", ref);
+  assert.equal((await matches(peer)).demands.length, 1);
+  const before = await direct();
+  await broker.call("accept", ref);
+  assert.equal((await matches(broker)).demands.length, 1);
+  const restricted = await matches(peer);
+  assert.deepEqual(restricted.demands, []);
+  assert.equal(restricted.matches[0].id, original.match.id);
+  assert.equal(restricted.matches[0].contactAllowed, false);
+  assert.deepEqual(restricted.matches[0].demand.summary, {});
+  assert.deepEqual(await board(peer), []);
+  await assert.rejects(offer(peer), /授权/);
+  await assert.rejects(matches(peer, invite), /专属/);
+  await assert.rejects(
+    db.query("UPDATE soulmate_web.broker_match SET status='open' WHERE id=$1", [original.match.id]),
+    /专属/,
+  );
+  assert.deepEqual(await direct(), before);
+  assert.equal((await matches(broker, invite)).match.status, "invited");
+  assert.equal(await atBoundary(1), false);
+  assert.equal(await atBoundary(0), true);
+  assert.equal((await buyer.call()).sources[0].assignment.exclusive.status, "expired");
+  assert.equal((await matches(peer)).demands.length, 1);
+  assert.equal((await board(peer)).length, 1);
+  await offer(peer);
+  await assert.rejects(broker.call("accept", ref));
+  await buyer.call("renewExclusive", ref);
+  await broker.call("accept", { ...ref, exclusiveVersion: 2 });
+  await opt(buyer, false, 2);
+  await buyer.call("revoke", { id: ref.id, revision: 1 });
+  assert.deepEqual(await board(peer), []);
+  assert.deepEqual((await matches(broker)).demands, []);
+  await assert.rejects(matches(peer, invite));
+});
+
+test("seller protection covers old listing links, changes never extend the term and withdrawal never republishes", async (t) => {
+  const { db, seller, broker, buyer, peer, listing, assign, matches, visibility, opt, invite } =
+    await recommendationFixture(t, "review-room");
+  await opt(seller, true);
+  await opt(buyer, true);
+  assert.deepEqual((await matches(peer)).listings, []);
+  assert.deepEqual((await peer.call()).market, []);
+  await visibility(true, 0);
+  const ref = await assign(seller);
+  await broker.call("accept", ref);
+  assert.equal((await matches(peer)).listings.length, 1);
+  const { exclusive } = await seller.call("confirmExclusive", ref);
+  assert.deepEqual((await matches(peer)).listings, []);
+  assert.deepEqual((await peer.call()).market, []);
+  await assert.rejects(matches(peer, invite));
+  assert.equal((await matches(broker)).listings.length, 1);
+  await db.query("UPDATE anjia_workbench.listing SET price_wan=488,revision=2 WHERE id=$1", [
+    listing,
+  ]);
+  assert.equal((await seller.call()).history[0].exclusive.expiresAt, exclusive.expiresAt);
+  assert.deepEqual((await broker.call()).work, []);
+  await db.query("UPDATE anjia_workbench.listing SET status='withdrawn' WHERE id=$1", [listing]);
+  assert.equal((await seller.call()).history[0].exclusive.endReason, "withdrawn");
+  assert.deepEqual((await matches(peer)).listings, []);
+  assert.deepEqual((await seller.call()).sources, []);
+  await assert.rejects(seller.call("renewExclusive", ref));
+});
+
+test("suspension and revoked visibility never revive private grants after restoration", async (t) => {
+  const { db, seller, broker, buyer, peer, assign, visibility, matches } =
+    await recommendationFixture(t, "suspension");
+  const ref = await assign(buyer);
+  await broker.call("accept", ref);
+  await buyer.call("confirmExclusive", ref);
+  await db.query("UPDATE anjia_workbench.broker SET status='suspended' WHERE account_id=$1", [
+    broker.actor,
+  ]);
+  assert.equal((await buyer.call()).history[0].exclusive.endReason, "suspended");
+  await db.query("UPDATE anjia_workbench.broker SET status='approved' WHERE account_id=$1", [
+    broker.actor,
+  ]);
+  assert.deepEqual((await broker.call()).work, []);
+  assert.deepEqual((await matches(peer)).demands, []);
+  await visibility(true, 0);
+  const sellerRef = await assign(seller);
+  await broker.call("accept", sellerRef);
+  await seller.call("confirmExclusive", sellerRef);
+  await visibility(false, 1);
+  await visibility(true, 2);
+  assert.equal((await seller.call()).history[0].exclusive.endReason, "visibility");
+  assert.deepEqual((await broker.call()).work, []);
+  await assert.rejects(broker.call("accept", sellerRef));
+});
+
+test("old invite dispatch cannot replace missing authorization with a client-provided score", async () => {
+  const { dispatch } = await import("../functions/soulmate/broker-match.js");
+  const arg = {
+    assistantId: randomUUID(),
+    action: "invite",
+    listingId: randomUUID(),
+    listingRevision: 1,
+    demandId: randomUUID(),
+    demandRevision: 1,
+    score: 100,
+    reasons: ["forged"],
+  };
+  const calls = [];
+  await assert.rejects(
+    dispatch("owner", "brokerMatch", arg, randomUUID(), async (_owner, _op, data) => {
+      calls.push(data.action);
+      return { approved: true, listings: [], demands: [] };
+    }),
+    /授权/,
+  );
+  assert.deepEqual(calls, ["overview"]);
+});
+
+test("the old case delegation cannot bypass exclusivity and a completed sale never reopens the mandate", async (t) => {
+  const { db, rpc, buyer, seller, broker, peer, listing, grant, assign, matches, opt, visibility } =
+    await recommendationFixture(t);
+  await visibility(true, 0);
+  await opt(buyer, true);
+  await opt(seller, true);
+  const ref = await assign(buyer);
+  await buyer.call("confirmExclusive", ref);
+  await broker.call("accept", ref);
+  const {
+    rows: [c],
+  } = await db.query(
+    `INSERT INTO anjia.journey(listing_id,demand_id,buyer_id,seller_id,demand_revision,listing_revision)
+     VALUES($1,$2,$3,$4,1,1) RETURNING id`,
+    [listing, grant.source, buyer.actor, seller.actor],
+  );
+  await assert.rejects(
+    rpc(buyer.owner, "business", {
+      assistantId: buyer.bot,
+      channel: "journey",
+      action: "delegate",
+      label: "委托经纪人",
+      input: {
+        case: c.id,
+        revision: 1,
+        data: { broker: peer.actor, consent: true },
+        _fingerprint: "delegate",
+      },
+    }),
+    /专属/,
+  );
+  await db.query("UPDATE anjia.journey SET status='completed',updated_at=now() WHERE id=$1", [
+    c.id,
+  ]);
+  assert.equal((await buyer.call()).history[0].exclusive.endReason, "completed");
+  assert.deepEqual((await matches(peer)).demands, []);
+  assert.deepEqual((await matches(peer)).listings, []);
+  assert.deepEqual((await peer.call()).market, []);
+  await assert.rejects(buyer.call("grant", grant));
+  await assert.rejects(opt(buyer, true, 3));
+});
+
+test("an old broker link preserves an existing appointment but cannot start another contact", async (t) => {
+  const { db, buyer, seller, peer, broker, opt, visibility, matches, invite, assign } =
+    await recommendationFixture(t);
+  await visibility(true, 0);
+  await opt(buyer, true);
+  await opt(seller, true);
+  const { match } = await matches(peer, invite);
+  const {
+    rows: [prior],
+  } = await db.query(
+    `WITH opened AS (
+       UPDATE soulmate_web.broker_match SET status='open',case_id=gen_random_uuid()
+        WHERE id=$1 RETURNING id,room,case_id
+     )
+     INSERT INTO soulmate_web.group_meetup(match_id,case_id,room,combination,title,scheduled_at,place,proposed_by,status)
+     SELECT id,case_id,room,'all_three','已约看',now()+interval '1 day','现场','buyer','confirmed'
+       FROM opened RETURNING id`,
+    [match.id],
+  );
+  const ref = await assign(seller);
+  await seller.call("confirmExclusive", ref);
+  await broker.call("accept", ref);
+  const group = await matches(peer, { action: "groupState", matchId: match.id });
+  assert.equal(group.meetups[0].id, prior.id);
+  assert.equal(group.meetups[0].status, "confirmed");
+  assert.equal(group.match.contactAllowed, false);
+  for (const action of ["createMeetup", "sendMessage"]) {
+    await assert.rejects(matches(peer, { action, matchId: match.id }), /不能新增联系/);
+  }
 });
