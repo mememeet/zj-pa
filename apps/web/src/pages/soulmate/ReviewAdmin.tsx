@@ -138,16 +138,18 @@ export function ReviewAdmin() {
       <header className="ops-topbar">
         <div className="ops-brand">
           <h1>{t`安家运营审核工作台`}</h1>
-          <span className={`ops-mode-pill ${opsMode === "isolated" ? "isolated" : ""}`}>
-            {opsMode === "isolated" ? (
-              <>
-                {t`隔离联调模式`}
-                <span className="ml-2">{t`无真实支付`}</span>
-              </>
-            ) : (
-              t`正式运营模式`
-            )}
-          </span>
+          {allowed && (
+            <span className={`ops-mode-pill ${opsMode === "isolated" ? "isolated" : ""}`}>
+              {opsMode === "isolated" ? (
+                <>
+                  {t`隔离联调模式`}
+                  <span className="ml-2">{t`无真实支付`}</span>
+                </>
+              ) : (
+                t`正式运营模式`
+              )}
+            </span>
+          )}
         </div>
 
         {allowed && (
@@ -254,8 +256,24 @@ export function ReviewAdmin() {
           <p className="sm-muted">
             {allowed === null
               ? t`请稍候，正在校验正式运营或隔离联调运营身份。`
-              : t`当前账号未登记为正式运营人员（anjia.operator）或隔离联调运营账号。`}
+              : t`请使用已获得审核权限的运营账号登录。`}
           </p>
+          {allowed === false && (
+            <Button
+              variant="outline"
+              disabled={action.pending}
+              onClick={() =>
+                action.run(async (client) => {
+                  await client.logout();
+                  setAllowed(null);
+                  setSession(false);
+                  setError("");
+                })
+              }
+            >
+              {t`切换账号`}
+            </Button>
+          )}
         </div>
       ) : (
         <main className="ops-main">

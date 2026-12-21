@@ -122,7 +122,7 @@ export function DetailContent(props: Props) {
           t`我的信用分`,
           () => open({ kind: "credit" }),
           boot.credit
-            ? `${boot.credit.score_text} 分（${boot.credit.tier_label}）`
+            ? `${boot.credit.score_text}（${boot.credit.tier_label}）`
             : t`80 分（信用良好）`,
           <ShieldCheck />,
         )}
