@@ -641,11 +641,19 @@ Component({
     input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
       const key = e.currentTarget.dataset.key,
         values = { ...this.data.values, [key]: e.detail.value };
-      if (this.data.contactBlockId) this.setData({ contactBlockId: "", error: "" });
-      this.setData({
+      const nextFieldErrors = { ...this.data.fieldErrors, [key]: "" };
+      const hasRemainingFieldError = Object.values(nextFieldErrors).some(Boolean);
+      const patch: Record<string, unknown> = {
         values,
-        fieldErrors: { ...this.data.fieldErrors, [key]: "" },
-      });
+        fieldErrors: nextFieldErrors,
+      };
+      if (this.data.contactBlockId) {
+        patch.contactBlockId = "";
+        patch.error = "";
+      } else if (!hasRemainingFieldError && this.data.error === "请核对标出的内容。") {
+        patch.error = "";
+      }
+      this.setData(patch);
       const safe = Object.fromEntries(
         Object.entries(values).filter(
           ([key]) => !(this._action.fields || []).some((f: Field) => f.key === key && f.sensitive),

@@ -40,6 +40,7 @@ for (const dir of dirs) {
     }
   }
 }
+const repoRoot = new URL("../../../", import.meta.url);
 await build({
   entryPoints: [fileURLToPath(new URL("runtime-entry.ts", root))],
   outfile: fileURLToPath(new URL("agent-runtime.mjs", out)),
@@ -49,6 +50,17 @@ await build({
   target: "node22",
   minify: true,
   logLevel: "warning",
+  alias: {
+    "@rakazo/adapters/cloud-runtime": fileURLToPath(
+      new URL("packages/adapters/src/runtime/cloudbase/pi-cloud-runtime.ts", repoRoot),
+    ),
+    "@rakazo/adapters/cloud-tools": fileURLToPath(
+      new URL("packages/adapters/src/runtime/cloudbase/anjia.tool-definition.ts", repoRoot),
+    ),
+    "@rakazo/contracts/soulmate-property": fileURLToPath(
+      new URL("packages/contracts/src/soulmate/property-schema.ts", repoRoot),
+    ),
+  },
   banner: {
     js: 'import {createRequire as makeRequire} from "node:module";const require=makeRequire(import.meta.url);',
   },

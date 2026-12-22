@@ -52,7 +52,16 @@ function button(view: Details, item: MandateCommand): Button {
       ? "仅限当前隔离联调组，组外不可见。" + item.consent
       : item.consent,
   );
-  view.actions.get(key)!.formId = item.key;
+  const action = view.actions.get(key)!;
+  action.formId = item.key;
+  action.submitLabel =
+    item.action === "accept"
+      ? "确认接单"
+      : item.action === "grant"
+        ? "确认委托"
+        : item.action === "recommendations"
+          ? "确认设置"
+          : `确认${item.label}`;
   return { key, label: item.label, destructive: item.destructive };
 }
 

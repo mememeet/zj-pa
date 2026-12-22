@@ -15,6 +15,19 @@ import "./soulmate.css";
 import "./detail-panels.css";
 
 const i18n = setupI18n({ locale: "zh-CN", messages: { "zh-CN": messages as Messages } });
+// Compile fallback source messages with {0}/{name} placeholders when a zh-CN entry is absent.
+i18n.setMessagesCompiler((message) => {
+  const tokens: Array<string | [string]> = [];
+  let last = 0;
+  for (const match of message.matchAll(/\{(\w+)\}/g)) {
+    const start = match.index ?? 0;
+    if (start > last) tokens.push(message.slice(last, start));
+    tokens.push([match[1]]);
+    last = start + match[0].length;
+  }
+  if (last < message.length) tokens.push(message.slice(last));
+  return tokens;
+});
 const queryClient = new QueryClient();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

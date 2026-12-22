@@ -108,14 +108,8 @@ export function sellerPreview(action: Action | undefined, values: Record<string,
   const videos = action.fields
     ?.filter((f) => f.key.startsWith("video-") && values[f.key] === "public")
     .map((f) => f.label.replace(/^视频 · /, ""));
-  const modeLine =
-    values.sellMode === "broker_designated"
-      ? "出售方式：挂牌审核通过后指定经纪人代卖（支持委托同城已审核经纪人）"
-      : values.sellMode === "broker_open"
-        ? "出售方式：审核通过后公开，并可向同城已审核经纪人开放查看"
-        : "审核通过后买家和同城卖家可见，经纪人不可见";
   return [
-    modeLine,
+    "审核通过后面向同城买家公开，默认经纪人不可见（上架后可随时开启经纪人可见或定向委托）",
     values.title,
     [values.city, values.area, values.rooms].filter(Boolean).join(" · "),
     values.price && `挂牌价 ${values.price} 万元`,
@@ -348,17 +342,6 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         required: true,
         sensitive: true,
       });
-    form.push({
-      key: "sellMode",
-      label: "出售方式",
-      value: "direct",
-      required: false,
-      options: [
-        { value: "direct", label: "自主直接挂牌（面向同城买家直售）" },
-        { value: "broker_open", label: "挂牌并开放给同城已审核经纪人" },
-        { value: "broker_designated", label: "挂牌并指定经纪人代卖" },
-      ],
-    });
     const key = view.button(
       "准备挂牌",
       async (values) => {
@@ -372,10 +355,7 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         if (approvedVideos.length > 3) throw Error("最多公开 3 段房屋视频。");
         const review = Object.fromEntries(
           form
-            .filter(
-              (f) =>
-                !f.key.startsWith("photo-") && !f.key.startsWith("video-") && f.key !== "sellMode",
-            )
+            .filter((f) => !f.key.startsWith("photo-") && !f.key.startsWith("video-"))
             .map((f) => [f.key, values[f.key]]),
         );
         await view.business(
@@ -386,9 +366,7 @@ export function renderPrivateHomes(view: Details, t: Thread) {
             ...(approvedPhotos.length ? { approvedPhotos } : {}),
             ...(approvedVideos.length ? { approvedVideos } : {}),
           },
-          values.sellMode === "broker_designated"
-            ? "已提交房屋核验（审核通过后即可指定经纪人代卖）"
-            : "已提交房屋审核",
+          "已提交房屋审核",
         );
       },
       form,

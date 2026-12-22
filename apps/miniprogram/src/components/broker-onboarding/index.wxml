@@ -65,7 +65,7 @@
 
     <view class="sm-field">
       <label class="sm-field-label">身份证有效期</label>
-      <input class="sm-input" value="{{form.idCardValidUntil}}" data-key="idCardValidUntil" bindinput="onInput" placeholder="上传国徽面自动识别（如 2020.05.01-2030.05.01 或 长期）" maxlength="40"/>
+      <input class="sm-input" value="{{form.idCardValidUntil}}" data-key="idCardValidUntil" bindinput="onInput" placeholder="上传国徽面自动识别，可核对修改" maxlength="40"/>
     </view>
 
     <checkbox-group bindchange="onKycAgree">
@@ -144,7 +144,7 @@
       </button>
     </view>
     <view wx:if="{{previews.qualification_cert}}" class="kyc-cert-preview" data-slot="qualification_cert" bindtap="previewSlot">
-      <image class="kyc-thumb" src="{{previews.qualification_cert}}" mode="aspectFill"/>
+      <image class="kyc-thumb kyc-cert-thumb" src="{{previews.qualification_cert}}" mode="aspectFit"/>
     </view>
     <view wx:if="{{errors.qualification_cert}}" class="sm-field-error">{{errors.qualification_cert}}</view>
 

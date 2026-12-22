@@ -955,3 +955,22 @@ test("seller attachment rows preview only files from this thread and leave busin
   await sheet.open("assets");
   assert.equal(sheet.data.rows[0].label, "在对话中添加图片、视频、PDF 或文本素材。");
 });
+
+test("hasContact allows budget and area ranges like 800-1000万 while blocking phone numbers and IDs", async () => {
+  const { hasContact, prepareIntake } = await load("lib/intake-form.ts");
+  assert.equal(hasContact("800-1000万"), false);
+  assert.equal(hasContact("1000-1500万"), false);
+  assert.equal(hasContact("120-150平"), false);
+  assert.equal(hasContact("13800138000"), true);
+  assert.equal(hasContact("021-88886666"), true);
+  const res = prepareIntake("buyer", {
+    city: "上海",
+    area: "浦东新区",
+    budget: "800-1000万",
+    size: "120-150平",
+    rooms: "三房",
+    kind: "二手房",
+  });
+  assert.equal(res.error, "");
+  assert.match(res.text, /800-1000万/);
+});

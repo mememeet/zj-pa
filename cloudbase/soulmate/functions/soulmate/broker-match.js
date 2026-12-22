@@ -12,7 +12,7 @@ const cleanCity = (v) =>
 const cleanArea = (v) =>
   String(v || "")
     .trim()
-    .replace(/区$/, "");
+    .replace(/(?<!新)区$/, "");
 
 function parseBedrooms(text) {
   const s = String(text || "");

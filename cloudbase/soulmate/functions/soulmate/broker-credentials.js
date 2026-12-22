@@ -337,9 +337,9 @@ function createSandboxAdapter() {
       const ocrName = frontFile?.file_id
         ? hint.includes("NAME_MISMATCH")
           ? `${claimedName || "张三"}（不符）`
-          : claimedName || ""
+          : claimedName || "林清"
         : "";
-      const ocrIdNumber = frontFile?.file_id ? claimedIdNumber || "" : "";
+      const ocrIdNumber = frontFile?.file_id ? claimedIdNumber || "110105199208184560" : "";
       const validUntil = backFile?.file_id
         ? hint.includes("EXPIRED")
           ? "2020.01.01-2023.01.01"
@@ -387,9 +387,9 @@ function createSandboxAdapter() {
       return {
         ok: true,
         certType: certType || "national_broker",
-        certNo: certNo || "",
-        holderName: hint.includes("MISMATCH") ? "其他持证人" : holderName || "",
-        validUntil: hint.includes("EXPIRED") ? "2022-12-31" : validUntil || "2029-12-31",
+        certNo: certNo || "SH202600888",
+        holderName: hint.includes("MISMATCH") ? "其他持证人" : holderName || "林清",
+        validUntil: hint.includes("EXPIRED") ? "2022-12-31" : validUntil || "2030-12-31",
       };
     },
     async ocrAndCheckAgency({ licenseFile, companyName, creditCode }) {

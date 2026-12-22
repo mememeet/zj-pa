@@ -135,6 +135,9 @@ function createService({
   defaultConnection,
 }) {
   const verifier = brokerVerifier || createBrokerVerifier({ readFileBuffer: readStorageBuffer });
+  const isolatedSandboxVerifier = brokerVerifier
+    ? null
+    : createBrokerVerifier({ env: { BROKER_VERIFY_PROVIDER: "sandbox" } });
   async function verificationFor(owner, { allowAnyIsolatedSeat = false } = {}) {
     if (verifier.provider === "sandbox") {
       const seat = await rpc(owner, "reviewInfo", {});
@@ -142,6 +145,13 @@ function createService({
         seat?.isolated && (allowAnyIsolatedSeat || seat.seat === "broker"),
         "模拟核验仅限隔离联调账号。",
       );
+      return verifier;
+    }
+    if (isolatedSandboxVerifier && process.env.BROKER_VERIFY_ISOLATED_SANDBOX !== "0") {
+      const seat = await rpc(owner, "reviewInfo", {});
+      if (seat?.isolated && (allowAnyIsolatedSeat || seat.seat === "broker")) {
+        return isolatedSandboxVerifier;
+      }
     }
     return verifier;
   }

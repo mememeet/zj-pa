@@ -66,9 +66,14 @@ const notes = {
 };
 
 export function hasContact(value: string) {
-  const withoutDates = value.replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, " ");
+  const sanitized = value
+    .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, " ")
+    .replace(
+      /\d+(?:\.\d+)?\s*[-–—~至到]\s*\d+(?:\.\d+)?\s*(?:万元?|平(?:方米|米)?|㎡|元|米|分钟)/g,
+      " ",
+    );
   return /[@＠]|https?:\/\/|(?:微信号?|wx|v信|qq)\s*[:：]?\s*[a-z0-9_-]+|身份证号|(?:[0-9０-９][ \t()（）-]*){7}/i.test(
-    withoutDates,
+    sanitized,
   );
 }
 

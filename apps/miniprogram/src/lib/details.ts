@@ -879,16 +879,14 @@ export class Details {
             .join(" · "),
         );
       if (info.editable || broker?.status === "approved") {
+        const isApproved = broker?.status === "approved";
         const applyKey = this.button(
-          broker?.status === "approved"
-            ? "变更服务城市"
-            : broker
-              ? "补正并重新提交"
-              : "开始实名入驻认证",
+          isApproved ? "变更服务城市" : broker ? "补正并重新提交" : "开始实名入驻认证",
           async () => {},
           [],
           undefined,
-          "shield-check",
+          isApproved ? undefined : "shield-check",
+          isApproved ? "outline" : "primary",
         );
         const action = this.actions.get(applyKey);
         if (action) {

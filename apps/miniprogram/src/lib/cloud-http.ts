@@ -11,8 +11,13 @@ const app = cloudbase.init({
 });
 const ensureSession = wechatSession(app.auth);
 let resetSession: (() => void) | undefined;
+let sessionReady = false;
 app.auth.onAuthStateChange((event) => {
-  if (event === "SIGNED_OUT") resetSession?.();
+  if (event === "SIGNED_IN") sessionReady = true;
+  else if (event === "SIGNED_OUT" && sessionReady) {
+    sessionReady = false;
+    resetSession?.();
+  }
 });
 
 // Distinct channel names keep a late teardown from closing a new page's stream.
@@ -55,8 +60,9 @@ export async function invoke(
 ) {
   const { guard, onSignOut, ...data } = request;
   guard?.();
-  if (onSignOut) resetSession = onSignOut;
   await ensureSession();
+  sessionReady = true;
+  if (onSignOut) resetSession = onSignOut;
   guard?.();
   const name = __SOULMATE_FUNCTION__;
   let timeout = replyTimeout;

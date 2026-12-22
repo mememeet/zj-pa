@@ -61,4 +61,5 @@
 .kyc-loading-note{padding:24px 0;text-align:center;color:var(--sm-muted);font-size:13px;}
 .kyc-verified-card{border:1px solid var(--sm-line);border-radius:16px;padding:12px 14px;margin-bottom:18px;background:var(--sm-secondary);}
 .kyc-verified-head{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:650;color:var(--sm-ink);margin-bottom:6px;}
-.kyc-cert-preview{margin:-4px 0 12px;}
+.kyc-cert-preview{margin:-4px 0 12px;padding:8px;border:1rpx solid var(--line);border-radius:14px;background:var(--surface-soft);}
+.kyc-cert-thumb{width:100%;height:180px;border-radius:10px;}
