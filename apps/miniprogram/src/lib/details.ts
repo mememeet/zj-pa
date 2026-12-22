@@ -840,12 +840,14 @@ export class Details {
         if (broker.broker_type === "agency" && broker.license_credit_code)
           facts["机构信用代码"] = broker.license_credit_code;
         if (broker.verification?.overall_status) {
+          const autoApproved =
+            (broker.verification as { auto_approved?: boolean })?.auto_approved === true;
           const checkMap: Record<string, string> = {
-            passed: "机审初核通过",
-            warning: "机审初核通过（需人工重点复核）",
+            passed: autoApproved ? "实名与执业自动核验通过" : "机审初核通过",
+            warning: autoApproved ? "实名与执业核验通过" : "机审初核通过（需人工重点复核）",
             failed: "机审初核存在拦截项",
           };
-          facts["前台机审"] =
+          facts["核验状态"] =
             checkMap[broker.verification.overall_status] || broker.verification.overall_status;
         }
         if (broker.submission_count && broker.submission_count > 1)

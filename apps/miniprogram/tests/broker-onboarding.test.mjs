@@ -21,9 +21,10 @@ async function load(file) {
   return mod.exports;
 }
 
-test("miniprogram broker onboarding enforces mandatory qualification cert for both agency and individual roles", async () => {
+test("miniprogram simplified personal broker onboarding uses 2-step KYC + qualification flow without selfie or agency fields", async () => {
   const mod = await load("lib/broker-onboarding.ts");
   const {
+    ONBOARDING_STEPS,
     initialBrokerForm,
     validateStepLocally,
     buildVerifyPayload,
@@ -31,46 +32,38 @@ test("miniprogram broker onboarding enforces mandatory qualification cert for bo
     returnFieldLabels,
   } = mod;
 
-  const agencyForm = initialBrokerForm(undefined, {
+  assert.deepEqual([...ONBOARDING_STEPS.map((s) => s.key)], ["identity", "qualification"]);
+
+  const form = initialBrokerForm(undefined, {
     name: "张明",
     city: "上海",
     area: "浦东",
-    organization: "上海安居房地产经纪有限公司",
   });
-  assert.equal(agencyForm.brokerType, "agency");
-  assert.equal(agencyForm.name, "张明");
-  assert.equal(agencyForm.serviceArea, "浦东");
+  assert.equal(form.brokerType, "individual");
+  assert.equal(form.organization, "个人独立经纪人");
+  assert.equal(form.name, "张明");
+  assert.equal(form.serviceArea, "浦东");
 
-  // Step 1 requires phone
-  assert.ok(validateStepLocally("role", agencyForm, {}).phone);
-  agencyForm.phone = "13800138000";
-  assert.equal(Object.keys(validateStepLocally("role", agencyForm, {})).length, 0);
-
-  // Step 2 requires valid 18-digit ID format and front/back images
-  const idErrors = validateStepLocally("identity", agencyForm, {});
+  // Step 1 (identity): requires front/back ID photos, name, valid 18-digit ID (no selfie)
+  const idErrors = validateStepLocally("identity", form, {});
   assert.ok(idErrors.idNumber);
   assert.ok(idErrors.id_card_front);
   assert.ok(idErrors.id_card_back);
+  assert.equal(idErrors.face_snapshot, undefined);
 
-  // Step 3: agency requires qualification cert + business license + credit code + employment proof
-  const agencyQualErrors = validateStepLocally("qualification", agencyForm, {});
-  assert.ok(agencyQualErrors.certNo);
-  assert.ok(agencyQualErrors.qualification_cert);
-  assert.ok(agencyQualErrors.licenseCreditCode);
-  assert.ok(agencyQualErrors.business_license);
-  assert.ok(agencyQualErrors.employment_proof);
+  // Step 2 (qualification): requires city, phone, qualification cert & certNo; no agency fields
+  const qualErrors = validateStepLocally("qualification", form, {});
+  assert.ok(qualErrors.phone);
+  assert.ok(qualErrors.certNo);
+  assert.ok(qualErrors.qualification_cert);
+  assert.equal(qualErrors.organization, undefined);
+  assert.equal(qualErrors.licenseCreditCode, undefined);
+  assert.equal(qualErrors.business_license, undefined);
+  assert.equal(qualErrors.employment_proof, undefined);
 
-  // Switch to individual role: qualification cert stays mandatory, agency fields are not required
-  const indivForm = { ...agencyForm, brokerType: "individual" };
-  const indivQualErrors = validateStepLocally("qualification", indivForm, {});
-  assert.ok(indivQualErrors.certNo);
-  assert.ok(indivQualErrors.qualification_cert);
-  assert.equal(indivQualErrors.licenseCreditCode, undefined);
-  assert.equal(indivQualErrors.business_license, undefined);
-  assert.equal(indivQualErrors.employment_proof, undefined);
-
-  indivForm.certNo = "BJ202600888";
-  indivForm.idNumber = "11010519920818456X";
+  form.phone = "13800138000";
+  form.certNo = "BJ202600888";
+  form.idNumber = "11010519920818456X";
   const materials = {
     id_card_front: {
       id: "m1",
@@ -97,26 +90,26 @@ test("miniprogram broker onboarding enforces mandatory qualification cert for bo
       size_bytes: 10,
     },
   };
-  assert.equal(Object.keys(validateStepLocally("qualification", indivForm, materials)).length, 0);
+  assert.equal(Object.keys(validateStepLocally("identity", form, materials)).length, 0);
+  assert.equal(Object.keys(validateStepLocally("qualification", form, materials)).length, 0);
 
-  const verifyPayload = buildVerifyPayload("all", indivForm, materials);
+  // Reusing account KYC omits plaintext idNumber and only sends qualification_cert
+  const verifyPayload = buildVerifyPayload("all", form, materials, { useAccountKyc: true });
   assert.equal(verifyPayload.brokerType, "individual");
-  assert.equal(verifyPayload.licenseCreditCode, "");
-  assert.deepEqual(
-    { ...verifyPayload.materialIds },
-    {
-      id_card_front: "m1",
-      id_card_back: "m2",
-      qualification_cert: "m3",
-    },
-  );
+  assert.equal(verifyPayload.useAccountKyc, true);
+  assert.equal("idNumber" in verifyPayload, false);
+  assert.deepEqual({ ...verifyPayload.materialIds }, { qualification_cert: "m3" });
 
-  const applyPayload = buildApplyBrokerPayload(indivForm, materials);
+  const applyPayload = buildApplyBrokerPayload(form, materials, { useAccountKyc: true });
   assert.equal(applyPayload.agreed, true);
+  assert.equal(applyPayload.brokerType, "individual");
+  assert.equal(applyPayload.useAccountKyc, true);
+  assert.equal("idNumber" in applyPayload, false);
   assert.equal(applyPayload.organization, "个人独立经纪人");
+  assert.deepEqual({ ...applyPayload.materialIds }, { qualification_cert: "m3" });
 
   assert.deepEqual(
-    [...returnFieldLabels(["qualification_cert", "business_license"])],
-    ["行业资格证", "机构营业执照"],
+    [...returnFieldLabels(["qualification_cert", "id_card_front"])],
+    ["执业资格证", "身份证人像面"],
   );
 });

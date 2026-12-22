@@ -392,9 +392,12 @@ export interface IdentityInfo {
   authorized?: boolean;
   isolated?: boolean;
   channel?: string;
+  verifiedName?: string;
   maskedName?: string;
   maskedId?: string;
   maskedPhone?: string;
+  idCardValidUntil?: string;
+  hasIdMaterials?: boolean;
 }
 
 export interface DirectInfo {
@@ -460,6 +463,8 @@ export function renderIdentity(view: Details) {
     revoked: "当前实名状态已撤销，请重新完成核验。",
   };
   const channelLabel: Record<string, string> = {
+    tencent_idcard_ocr: "身份证OCR与实名核验",
+    broker_kyc: "身份证OCR与实名核验",
     tencent_phone_3elem: "运营商三要素自动实名核验",
     manual_review: "实名核验专员复核",
     isolated_sample: "隔离联调样例核验",
@@ -473,48 +478,32 @@ export function renderIdentity(view: Details) {
     value: descMap[info.realName] || "请刷新查看最新实名核验状态。",
   });
   view.row("fact", "当前状态", statusLabel);
-  if (info.maskedName) view.row("fact", "实名姓名", info.maskedName);
+  if (info.verifiedName || info.maskedName)
+    view.row("fact", "实名姓名", info.verifiedName || info.maskedName || "");
   if (info.maskedId) view.row("fact", "证件号码", info.maskedId);
+  if (info.idCardValidUntil) view.row("fact", "证件有效期", info.idCardValidUntil);
   if (info.maskedPhone) view.row("fact", "实名手机号", info.maskedPhone);
   view.row(
     "fact",
     "核验方式",
     (info.channel && channelLabel[info.channel]) ||
-      (info.isolated ? "隔离联调样例核验" : "三要素实名核验 / 人工复核"),
+      (info.isolated ? "隔离联调样例核验" : "身份证OCR实名核验"),
   );
-  view.text("证件信息仅用于当次实名核验，采用加密与单向脱敏处理，平台不保存身份证号明文。");
+  view.text("证件信息仅用于实名核验，采用加密与单向脱敏处理，平台不保存身份证号明文。");
   if (info.realName !== "verified") {
-    view.button(
-      info.realName === "unverified"
-        ? "去实名认证"
-        : info.realName === "pending"
-          ? "提交三要素实名核验"
-          : "重新实名认证",
-      async (values) => {
-        const name = (values.name || "").trim();
-        const idNumber = (values.idNumber || "").trim().toUpperCase();
-        const phone = (values.phone || "").trim();
-        if (name.length < 2 || name.length > 30) throw new Error("请填写本人真实姓名。");
-        if (!/^\d{17}[\dX]$/.test(idNumber))
-          throw new Error("请输入有效的 18 位中国大陆身份证号。");
-        if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error("请输入有效的 11 位实名手机号。");
-        view.identityInfo = await view.client.call<IdentityInfo>("submitKyc", {
-          name,
-          idNumber,
-          phone,
-          agreed: true,
-        });
-        view.render();
-      },
-      [
-        { key: "name", label: "真实姓名", required: true },
-        { key: "idNumber", label: "身份证号（18位）", required: true, sensitive: true },
-        { key: "phone", label: "本人实名手机号", type: "phone", required: true },
-      ],
-      "我确认以上为本人真实身份信息，同意授权知己平台进行实名核验（仅用于身份真实性核验，不保存明文证件号）。",
+    const kycKey = view.button(
+      info.realName === "unverified" ? "去实名认证" : "重新实名认证",
+      async () => {},
+      [],
+      undefined,
       "user-round",
       "primary",
     );
+    const action = view.actions.get(kycKey);
+    if (action) {
+      action.formId = "kyc-verify";
+      action.submitLabel = "确认并核验";
+    }
   }
   if (info.realName === "pending") {
     view.button(

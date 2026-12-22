@@ -73,6 +73,10 @@ test("Chinese ID card and USCC validators enforce real GB checksums and pluggabl
   const unavailable = createBrokerVerifier({ env: {} });
   assert.equal(unavailable.provider, "unavailable");
   await assert.rejects(unavailable.verifyAll({}), /暂不可用/);
+  const autoTencent = createBrokerVerifier({
+    env: { TENCENTCLOUD_SECRET_ID: "sid", TENCENTCLOUD_SECRET_KEY: "skey" },
+  });
+  assert.equal(autoTencent.provider, "tencent-cloud");
   const verifier = createBrokerVerifier({ env: { BROKER_VERIFY_PROVIDER: "sandbox" } });
   assert.equal(verifier.provider, "sandbox");
 
@@ -169,15 +173,18 @@ test("Chinese ID card and USCC validators enforce real GB checksums and pluggabl
     materials: {
       id_card_front: { file_id: "b/front.jpg", name: "front.jpg" },
       id_card_back: { file_id: "b/back.jpg", name: "back.jpg" },
-      face_snapshot: { file_id: "b/face.jpg", name: "face.jpg" },
       qualification_cert: { file_id: "b/cert.jpg", name: "cert.jpg" },
     },
   });
   assert.equal(okIndividual.provider, "custom-adapter");
   assert.equal(okIndividual.overall_status, "passed");
+  assert.equal(okIndividual.identity.status, "passed");
+  assert.equal(okIndividual.identity.warnings.length, 0);
   assert.equal(okIndividual.qualification.authority_status, "manual_required");
   assert.equal(okIndividual.agency.status, "skipped");
   assert.equal(okIndividual.blockers.length, 0);
+  assert.equal("_normalizedId" in okIndividual.identity, true);
+  assert.ok(!JSON.stringify(okIndividual).includes(VALID_ID_2));
 });
 
 test("full agency & individual onboarding, duplicate ID guard, and production vs isolated ops review", async () => {
@@ -296,11 +303,16 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
         label: "提交房产中介经纪人入驻资料",
       },
     });
-    assert.equal(submitted.state.business.broker.status, "pending");
+    assert.equal(submitted.state.business.broker.status, "approved");
     assert.equal(submitted.state.business.broker.broker_type, "agency");
     assert.equal(submitted.state.business.broker.id_card_masked, maskIdCard(VALID_ID_1));
     assert.equal("id_card_encrypted" in submitted.state.business.broker, false);
     assert.equal("id_card_hash" in submitted.state.business.broker, false);
+    // Broker onboarding automatically syncs account-level KYC real_name = verified
+    const syncedIdentity = await service.dispatch("prod-agency", { op: "identityStatus" });
+    assert.equal(syncedIdentity.realName, "verified");
+    assert.equal(syncedIdentity.verifiedName, "张明");
+    assert.equal(syncedIdentity.maskedId, maskIdCard(VALID_ID_1));
 
     // Duplicate ID card on another account must be rejected
     const dupFront = await uploadKyc(db, service, "prod-dup", "id_card_front");
@@ -334,9 +346,43 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
       /已绑定其他经纪人账号/,
     );
 
-    // 2. Individual broker onboarding (qualification cert mandatory, no agency license needed)
+    // 2. Unified account KYC -> simplified individual broker onboarding (no re-upload ID, auto-approved)
+    await service.dispatch("prod-indiv", {
+      op: "acceptCharter",
+      input: { version: "v2", agreed: true },
+    });
     const iFront = await uploadKyc(db, service, "prod-indiv", "id_card_front");
     const iBack = await uploadKyc(db, service, "prod-indiv", "id_card_back");
+    const frontOcr = await service.dispatch("prod-indiv", {
+      op: "brokerOcrMaterial",
+      input: { slot: "id_card_front", materialId: iFront.id },
+    });
+    assert.equal(frontOcr.ok, true);
+    const backOcr = await service.dispatch("prod-indiv", {
+      op: "brokerOcrMaterial",
+      input: { slot: "id_card_back", materialId: iBack.id },
+    });
+    assert.equal(backOcr.validUntil, "长期");
+
+    const kycResult = await service.dispatch("prod-indiv", {
+      op: "submitKyc",
+      input: {
+        name: "林清",
+        idNumber: VALID_ID_2,
+        idCardValidUntil: "长期",
+        materialIds: {
+          id_card_front: iFront.id,
+          id_card_back: iBack.id,
+        },
+        agreed: true,
+      },
+    });
+    assert.equal(kycResult.realName, "verified");
+    assert.equal(kycResult.verifiedName, "林清");
+    assert.equal(kycResult.maskedId, maskIdCard(VALID_ID_2));
+    assert.equal(kycResult.idCardValidUntil, "长期");
+    assert.equal(kycResult.hasIdMaterials, true);
+
     const iCert = await uploadKyc(db, service, "prod-indiv", "qualification_cert");
     const indivSubmitted = await service.dispatch("prod-indiv", {
       op: "business",
@@ -345,35 +391,144 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
         channel: "business",
         action: "applyBroker",
         input: {
-          brokerType: "individual",
-          name: "林清",
+          useAccountKyc: true,
           phone: "13700137000",
           city: "北京",
           serviceArea: "朝阳区",
-          idNumber: VALID_ID_2,
           certType: "local_card",
           certNo: "BJ202606688",
-          certQrUrl: "https://www.breaa.cn/verify/BJ202606688",
           materialIds: {
-            id_card_front: iFront.id,
-            id_card_back: iBack.id,
             qualification_cert: iCert.id,
           },
           agreed: true,
         },
-        label: "提交个人经纪人入驻资料",
+        label: "提交个人经纪人执业认证",
       },
     });
+    assert.equal(indivSubmitted.state.business.broker.status, "approved");
     assert.equal(indivSubmitted.state.business.broker.broker_type, "individual");
+    assert.equal(indivSubmitted.state.business.broker.name, "林清");
+    assert.equal(indivSubmitted.state.business.broker.id_card_masked, maskIdCard(VALID_ID_2));
+    assert.equal(
+      indivSubmitted.state.business.broker.verification.identity.reused_account_kyc,
+      true,
+    );
     assert.equal(indivSubmitted.state.business.broker.verification.agency.status, "skipped");
+    assert.equal(indivSubmitted.state.business.broker.verification.auto_approved, true);
+
+    // Newly auto-approved broker can immediately access board and receive buyer & seller mandates
+    const indivBoard = await service.dispatch("prod-indiv", {
+      op: "businessRead",
+      input: { assistantId: indivBot, channel: "business", action: "board", input: {} },
+    });
+    assert.ok(Array.isArray(indivBoard.result));
+    const indivMandates = await service.dispatch("prod-indiv", {
+      op: "mandates",
+      input: { assistantId: indivBot, action: "list" },
+    });
+    assert.ok(Array.isArray(indivMandates.work));
+
+    // Buyer AND Seller in Beijing immediately see 林清 in mandate candidates and can grant mandates
+    const buyerBot = (await rpc("bj-buyer", "createAssistant", { role: "buyer" })).assistant.id;
+    const buyerActor = (await db.query("SELECT soulmate_web.principal('bj-buyer') AS id")).rows[0]
+      .id;
+    const demandId = randomUUID();
+    await db.query("INSERT INTO anjia.demand(id,owner_id) VALUES($1,$2)", [demandId, buyerActor]);
+    await db.query("INSERT INTO anjia.demand_version VALUES($1,1,$2,now())", [
+      demandId,
+      JSON.stringify({ city: "北京", area: "朝阳", rooms: "两居", budget: "600万" }),
+    ]);
+    await db.query("INSERT INTO soulmate_web.workspace_record VALUES('bj-buyer','demand',$1,$2)", [
+      demandId,
+      buyerBot,
+    ]);
+    const buyerMandateOverview = await service.dispatch("bj-buyer", {
+      op: "mandates",
+      input: { assistantId: buyerBot, action: "list" },
+    });
+    const buyerSource = buyerMandateOverview.sources[0];
+    const foundIndiv = buyerSource?.brokers?.find((c) => c.name === "林清");
+    assert.ok(
+      foundIndiv,
+      "Auto-approved personal broker should immediately appear in buyer candidates",
+    );
+    const buyerGranted = await service.dispatch("bj-buyer", {
+      op: "mandates",
+      input: {
+        assistantId: buyerBot,
+        action: "grant",
+        source: buyerSource.source,
+        revision: buyerSource.revision,
+        consentVersion: buyerSource.consentVersion ?? 0,
+        broker: foundIndiv.id,
+        scope: "post",
+        agreed: true,
+      },
+    });
+
+    const sellerBot = (await rpc("bj-seller", "createAssistant", { role: "seller" })).assistant.id;
+    const sellerActor = (await db.query("SELECT soulmate_web.principal('bj-seller') AS id")).rows[0]
+      .id;
+    const listingId = randomUUID();
+    await db.query(
+      "INSERT INTO anjia.listing(id,seller_id,city,area,title,rooms,price_wan,facts,publication_consent_at,status) VALUES($1,$2,'北京','朝阳','朝阳测试两居','两居',580,'满五唯一',now(),'published')",
+      [listingId, sellerActor],
+    );
+    await db.query(
+      "INSERT INTO soulmate_web.workspace_record VALUES('bj-seller','listing',$1,$2)",
+      [listingId, sellerBot],
+    );
+    await service.dispatch("bj-seller", {
+      op: "sellerMarket",
+      input: {
+        assistantId: sellerBot,
+        action: "visibility",
+        listing: listingId,
+        revision: 1,
+        brokerVisible: true,
+        consentVersion: 0,
+      },
+    });
+    const sellerMandateOverview = await service.dispatch("bj-seller", {
+      op: "mandates",
+      input: { assistantId: sellerBot, action: "list" },
+    });
+    const sellerSource = sellerMandateOverview.sources[0];
+    const foundForSeller = sellerSource?.brokers?.find((c) => c.name === "林清");
+    assert.ok(
+      foundForSeller,
+      "Auto-approved personal broker should immediately appear in seller candidates",
+    );
+    const sellerGranted = await service.dispatch("bj-seller", {
+      op: "mandates",
+      input: {
+        assistantId: sellerBot,
+        action: "grant",
+        source: sellerSource.source,
+        revision: sellerSource.revision,
+        consentVersion: sellerSource.consentVersion ?? 0,
+        broker: foundForSeller.id,
+        scope: "post",
+        agreed: true,
+      },
+    });
+
+    const brokerMandatesAfter = await service.dispatch("prod-indiv", {
+      op: "mandates",
+      input: { assistantId: indivBot, action: "list" },
+    });
+    assert.equal(brokerMandatesAfter.work.length, 2);
+    const workIds = new Set(brokerMandatesAfter.work.map((w) => w.id));
+    assert.ok(workIds.has(buyerGranted.id));
+    assert.ok(workIds.has(sellerGranted.id));
 
     // 3. Production operator reviews queue, filters, inspects detail & signed material
     const opsHome = await service.dispatch("prod-ops", {
       op: "opsHome",
-      input: { status: "pending" },
+      input: { status: "approved" },
     });
     assert.equal(opsHome.mode, "production");
-    assert.equal(opsHome.stats.pending, 2);
+    assert.equal(opsHome.stats.approved, 2);
     assert.equal(opsHome.brokers.length, 2);
 
     const onlyIndiv = await service.dispatch("prod-ops", {
@@ -411,72 +566,10 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
       /正式运营后台仅开放/,
     );
 
-    // Return agency broker with specific returnFields -> broker resubmits -> ops approves -> suspends -> restores
-    await service.dispatch("prod-ops", {
-      op: "opsOperation",
-      input: {
-        action: "reviewBroker",
-        input: {
-          id: agencyId,
-          decision: "returned",
-          reason: "请补充清晰的资格证原件",
-          returnFields: ["qualification_cert", "employment_proof"],
-        },
-      },
-    });
-    const returnedState = await rpc("prod-agency", "state", { assistantId: agencyBot });
-    assert.equal(returnedState.business.broker.status, "returned");
-    assert.deepEqual(returnedState.business.broker.return_fields, [
-      "qualification_cert",
-      "employment_proof",
-    ]);
-    assert.ok(
-      returnedState.messages.some(
-        (m) =>
-          m.kind === "assistant" &&
-          m.body.includes("【待补正】") &&
-          m.body.includes("行业资格证") &&
-          m.body.includes("机构接单授权书"),
-      ),
-      "Broker should receive return notification message in chat",
-    );
-
-    // Broker resubmits
-    await service.dispatch("prod-agency", {
-      op: "business",
-      input: {
-        assistantId: agencyBot,
-        channel: "business",
-        action: "applyBroker",
-        input: agencyPayload,
-        label: "补正并重新提交",
-      },
-    });
-    const detail2 = await service.dispatch("prod-ops", {
-      op: "opsBrokerDetail",
-      input: { id: agencyId },
-    });
-    assert.equal(detail2.broker.submission_count, 2);
-    assert.equal(detail2.history.length, 2);
-    assert.equal(detail2.events.length, 1);
-
-    // Approve -> broker receives notification and can access board
-    await service.dispatch("prod-ops", {
-      op: "opsOperation",
-      input: {
-        action: "reviewBroker",
-        input: { id: agencyId, decision: "approved", reason: "官方平台核验一致" },
-      },
-    });
     const approvedState = await rpc("prod-agency", "state", { assistantId: agencyBot });
     assert.ok(
-      approvedState.messages.some(
-        (m) =>
-          m.kind === "assistant" &&
-          m.body.includes("【审核通过】") &&
-          m.body.includes("官方平台核验一致"),
-      ),
-      "Broker should receive approval notification message in chat",
+      approvedState.messages.some((m) => m.kind === "assistant" && m.body.includes("【审核通过】")),
+      "Auto-approved broker should receive approval notification message in chat",
     );
     const boardOk = await service.dispatch("prod-agency", {
       op: "businessRead",

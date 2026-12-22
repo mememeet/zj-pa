@@ -2,34 +2,31 @@ import type {
   BrokerMaterialSlot,
   BrokerProfile,
   BrokerReturnField,
-  BrokerRoleType,
   Thread,
 } from "@rakazo/contracts/soulmate-client";
 import {
   call,
+  ocrBrokerMaterial,
   previewBrokerMaterial,
   toast,
   uploadBrokerMaterial,
-  verifyBrokerStep,
 } from "../../lib/api";
 import type {
   BrokerFormState,
   BrokerMaterialState,
-  BrokerStepVerifyResult,
   OnboardingStep,
 } from "../../lib/broker-onboarding";
 import {
   buildApplyBrokerPayload,
-  buildVerifyPayload,
   CERT_TYPE_OPTIONS,
   initialBrokerForm,
   initialBrokerMaterials,
   ONBOARDING_STEPS,
   RETURN_FIELD_LABELS,
-  ROLE_OPTIONS,
   returnFieldLabels,
   validateStepLocally,
 } from "../../lib/broker-onboarding";
+import type { IdentityInfo } from "../../lib/detail-settings";
 import { feedback } from "../../lib/feedback";
 import { districtsForCity, normalizeRegionPicker, YEARS_OPTIONS } from "../../lib/regions";
 
@@ -49,15 +46,16 @@ function fileNameFor(slot: BrokerMaterialSlot, path: string) {
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
+    mode: { type: String, value: "broker" },
     assistantId: { type: String, value: "" },
     broker: { type: Object, value: null },
     brokerDraft: { type: Object, value: null },
+    identityInfo: { type: Object, value: null },
   },
   data: {
     steps: ONBOARDING_STEPS,
     stepIndex: 0,
-    step: "role" as OnboardingStep,
-    roles: ROLE_OPTIONS,
+    step: "identity" as OnboardingStep,
     certTypes: CERT_TYPE_OPTIONS,
     certTypeIndex: 0,
     certTypeLabel: CERT_TYPE_OPTIONS[0].label,
@@ -69,13 +67,14 @@ Component({
     returnTags: [] as string[],
     returnMap: {} as Record<string, boolean>,
     uploadingSlot: "",
-    verifying: "",
+    ocrSlot: "",
+    verifying: false,
     submitting: false,
+    kycAgreed: false,
     agreed: false,
-    identityCheck: null as BrokerStepVerifyResult | null,
-    qualificationCheck: null as BrokerStepVerifyResult | null,
-    agencyCheck: null as BrokerStepVerifyResult | null,
-    fullCheck: null as BrokerStepVerifyResult | null,
+    kycReady: false,
+    kycLoading: false,
+    kycSummary: null as IdentityInfo | null,
     errorBanner: "",
     isResubmit: false,
     previousCity: "",
@@ -85,21 +84,21 @@ Component({
   },
   lifetimes: {
     attached() {
-      this.hydrate();
+      void this.hydrate();
     },
     detached() {
-      // Clear sensitive ID card number from memory when leaving onboarding.
       this.setData({ "form.idNumber": "" });
     },
   },
   observers: {
-    "broker, brokerDraft": function () {
-      if (!this._hydrated) this.hydrate();
+    "mode, broker, brokerDraft, identityInfo": function () {
+      if (!this._hydrated) void this.hydrate();
     },
   },
   methods: {
-    hydrate() {
+    async hydrate() {
       this._hydrated = true;
+      const mode = this.properties.mode === "kyc" ? "kyc" : "broker";
       const broker = (this.properties.broker || undefined) as BrokerProfile | undefined;
       const draft = (this.properties.brokerDraft || undefined) as
         | Record<string, string>
@@ -113,6 +112,8 @@ Component({
       const returnFields = (broker?.return_fields || []) as BrokerReturnField[];
       const returnMap: Record<string, boolean> = {};
       for (const f of returnFields) returnMap[f] = true;
+
+      let kycInfo = (this.properties.identityInfo || null) as IdentityInfo | null;
       this.setData({
         form,
         materials,
@@ -124,25 +125,35 @@ Component({
         returnNotice: broker?.status === "returned" ? broker.review_note || "" : "",
         returnTags: returnFieldLabels(returnFields),
         returnMap,
-        stepIndex: 0,
-        step: "role",
+        kycAgreed: false,
         agreed: false,
         errors: {},
         errorBanner: "",
-        identityCheck: null,
-        qualificationCheck: null,
-        agencyCheck: null,
-        fullCheck: null,
+        kycLoading: !kycInfo && mode === "broker",
       });
-    },
-    chooseRole(e: WechatMiniprogram.BaseEvent) {
-      const value = e.currentTarget.dataset.value as BrokerRoleType;
-      if (value !== "agency" && value !== "individual") return;
+
+      if (!kycInfo && mode === "broker") {
+        try {
+          kycInfo = await call<IdentityInfo>("identityStatus");
+        } catch {
+          kycInfo = null;
+        }
+      }
+
+      const kycReady = mode === "broker" && kycInfo?.realName === "verified";
+      const nextForm = { ...form };
+      if (kycReady) {
+        if (kycInfo?.verifiedName) nextForm.name = kycInfo.verifiedName;
+        if (kycInfo?.idCardValidUntil) nextForm.idCardValidUntil = kycInfo.idCardValidUntil;
+      }
+
       this.setData({
-        "form.brokerType": value,
-        agencyCheck: null,
-        fullCheck: null,
-        errorBanner: "",
+        form: nextForm,
+        kycLoading: false,
+        kycReady,
+        kycSummary: kycInfo,
+        stepIndex: kycReady ? 1 : 0,
+        step: kycReady ? "qualification" : "identity",
       });
     },
     onInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
@@ -150,18 +161,11 @@ Component({
       if (!key) return;
       const nextErrors = { ...this.data.errors };
       delete nextErrors[key];
-      const patch: Record<string, unknown> = {
+      this.setData({
         [`form.${key}`]: e.detail.value,
         errors: nextErrors,
         errorBanner: "",
-        fullCheck: null,
-      };
-      if (["name", "idNumber", "idCardValidUntil"].includes(key)) patch.identityCheck = null;
-      if (["certNo", "certValidUntil", "certQrUrl", "name"].includes(key))
-        patch.qualificationCheck = null;
-      if (["organization", "storeName", "licenseCreditCode", "filingNo"].includes(key))
-        patch.agencyCheck = null;
-      this.setData(patch);
+      });
     },
     pickCertType(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
       const idx = Number(e.detail.value);
@@ -171,8 +175,7 @@ Component({
         certTypeIndex: idx,
         certTypeLabel: item.label,
         "form.certType": item.value,
-        qualificationCheck: null,
-        fullCheck: null,
+        errorBanner: "",
       });
     },
     onPickRegion(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
@@ -226,8 +229,11 @@ Component({
       }
     },
     async uploadSlot(e: WechatMiniprogram.BaseEvent) {
-      const slot = e.currentTarget.dataset.slot as BrokerMaterialSlot;
-      if (!slot || this.data.uploadingSlot || this.data.submitting) return;
+      const slot = e.currentTarget.dataset.slot as
+        | "id_card_front"
+        | "id_card_back"
+        | "qualification_cert";
+      if (!slot || this.data.uploadingSlot || this.data.submitting || this.data.verifying) return;
       try {
         const picked = await wx.chooseMedia({
           count: 1,
@@ -250,28 +256,91 @@ Component({
         });
         const nextErrors = { ...this.data.errors };
         delete nextErrors[slot];
-        const patch: Record<string, unknown> = {
+        this.setData({
           [`materials.${slot}`]: ref,
           [`previews.${slot}`]: file.tempFilePath,
           errors: nextErrors,
-          fullCheck: null,
-        };
-        if (["id_card_front", "id_card_back", "face_snapshot"].includes(slot))
-          patch.identityCheck = null;
-        if (slot === "qualification_cert") patch.qualificationCheck = null;
-        if (["business_license", "agency_filing", "employment_proof"].includes(slot))
-          patch.agencyCheck = null;
-        this.setData(patch);
-        feedback(`已上传${RETURN_FIELD_LABELS[slot] || "证照"}`, "success");
+          uploadingSlot: "",
+        });
+        await this.runOcr(slot, ref.id);
       } catch (err) {
         if ((err as { errMsg?: string })?.errMsg?.includes("cancel")) return;
         toast(err);
       } finally {
-        this.setData({ uploadingSlot: "" });
+        this.setData({ uploadingSlot: "", ocrSlot: "" });
+      }
+    },
+    async runOcr(
+      slot: "id_card_front" | "id_card_back" | "qualification_cert",
+      materialId: string,
+    ) {
+      this.setData({ ocrSlot: slot });
+      try {
+        const res = await ocrBrokerMaterial(slot, materialId);
+        if (!res?.ok) {
+          if (res?.reason) this.setData({ errorBanner: res.reason });
+          else feedback(`已上传${RETURN_FIELD_LABELS[slot] || "证照"}，请核对下方信息`, "info");
+          return;
+        }
+        const patch: Record<string, unknown> = {};
+        const nextErrors = { ...this.data.errors };
+        let filled = false;
+        if (slot === "id_card_front") {
+          if (res.name) {
+            patch["form.name"] = res.name;
+            delete nextErrors.name;
+            filled = true;
+          }
+          if (res.idNumber) {
+            patch["form.idNumber"] = res.idNumber;
+            delete nextErrors.idNumber;
+            filled = true;
+          }
+        } else if (slot === "id_card_back") {
+          if (res.validUntil) {
+            patch["form.idCardValidUntil"] = res.validUntil;
+            filled = true;
+          }
+        } else if (slot === "qualification_cert") {
+          if (res.certNo) {
+            patch["form.certNo"] = res.certNo;
+            delete nextErrors.certNo;
+            filled = true;
+          }
+          if (res.validUntil) {
+            patch["form.certValidUntil"] = res.validUntil;
+            filled = true;
+          }
+          if (res.certType) {
+            const idx = CERT_TYPE_OPTIONS.findIndex((x) => x.value === res.certType);
+            if (idx >= 0) {
+              patch.certTypeIndex = idx;
+              patch.certTypeLabel = CERT_TYPE_OPTIONS[idx].label;
+              patch["form.certType"] = res.certType;
+            }
+          }
+        }
+        patch.errors = nextErrors;
+        this.setData(patch);
+        feedback(
+          filled
+            ? `已自动识别${RETURN_FIELD_LABELS[slot] || "证照"}信息`
+            : `已上传${RETURN_FIELD_LABELS[slot] || "证照"}，请核对下方信息`,
+          "success",
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (msg) this.setData({ errorBanner: msg });
+        else feedback(`已上传${RETURN_FIELD_LABELS[slot] || "证照"}，可手动核对填写`, "info");
+      } finally {
+        this.setData({ ocrSlot: "" });
       }
     },
     async previewSlot(e: WechatMiniprogram.BaseEvent) {
-      const slot = e.currentTarget.dataset.slot as BrokerMaterialSlot;
+      const slot = e.currentTarget.dataset.slot as
+        | "id_card_front"
+        | "id_card_back"
+        | "qualification_cert";
       const local = this.data.previews[slot];
       if (local) {
         await wx.previewImage({ urls: [local], current: local });
@@ -285,130 +354,113 @@ Component({
         toast(err);
       }
     },
-    async runVerify(step: "identity" | "qualification" | "agency" | "all") {
-      if (this.data.verifying || this.data.submitting) return null;
-      this.setData({ verifying: step, errorBanner: "" });
-      try {
-        const result = await verifyBrokerStep(
-          buildVerifyPayload(step, this.data.form, this.data.materials),
-        );
-        const patch: Record<string, unknown> = {};
-        if (step === "identity") {
-          patch.identityCheck = result;
-          if (result.identity?.valid_until && !this.data.form.idCardValidUntil) {
-            patch["form.idCardValidUntil"] = result.identity.valid_until;
-          }
-        } else if (step === "qualification") {
-          patch.qualificationCheck = result;
-          if (result.qualification?.valid_until && !this.data.form.certValidUntil) {
-            patch["form.certValidUntil"] = result.qualification.valid_until;
-          }
-        } else if (step === "agency") {
-          patch.agencyCheck = result;
-        } else {
-          patch.fullCheck = result;
-        }
-        this.setData(patch);
-        if (result.passed) {
-          feedback(
-            result.provider === "sandbox" ? "仅供隔离联调" : "预检完成，待人工审核",
-            "success",
-          );
-        } else if (result.blockers?.[0]) {
-          this.setData({ errorBanner: result.blockers[0] });
-        }
-        return result;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "核验服务暂时不可用，请稍后重试。";
-        this.setData({ errorBanner: msg });
-        return null;
-      } finally {
-        this.setData({ verifying: "" });
-      }
+    onKycAgree(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+      this.setData({ kycAgreed: e.detail.value.includes("yes"), errorBanner: "" });
     },
-    async tapVerify(e: WechatMiniprogram.BaseEvent) {
-      const step = e.currentTarget.dataset.step as "identity" | "qualification" | "agency" | "all";
-      if (!step) return;
-      await this.runVerify(step);
+    onAgree(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+      this.setData({ agreed: e.detail.value.includes("yes"), errorBanner: "" });
     },
-    jumpStep(e: WechatMiniprogram.BaseEvent) {
-      const idx = Number(e.currentTarget.dataset.index);
-      if (idx < 0 || idx >= ONBOARDING_STEPS.length || idx > this.data.stepIndex) return;
-      this.setData({
-        stepIndex: idx,
-        step: ONBOARDING_STEPS[idx].key,
-        errorBanner: "",
-      });
+    cancel() {
+      if (this.data.submitting || this.data.verifying) return;
+      this.setData({ "form.idNumber": "" });
+      this.triggerEvent("cancel");
     },
-    prevStep() {
-      if (this.data.stepIndex <= 0) {
-        this.triggerEvent("cancel");
-        return;
-      }
-      const next = this.data.stepIndex - 1;
-      this.setData({
-        stepIndex: next,
-        step: ONBOARDING_STEPS[next].key,
-        errorBanner: "",
-      });
-    },
-    async nextStep() {
-      if (this.data.verifying || this.data.submitting) return;
-      const current = this.data.step;
-      const errors = validateStepLocally(current, this.data.form, this.data.materials);
+    async submitIdentityStep() {
       if (
-        current === "role" &&
-        this.data.previousCity &&
-        this.data.form.city.trim().replace(/市$/, "") === this.data.previousCity.replace(/市$/, "")
+        this.data.verifying ||
+        this.data.submitting ||
+        this.data.uploadingSlot ||
+        this.data.ocrSlot
       )
-        errors.city = "请填写希望变更到的城市。";
+        return;
+      const errors = validateStepLocally("identity", this.data.form, this.data.materials);
       if (Object.keys(errors).length) {
         this.setData({ errors, errorBanner: Object.values(errors)[0] });
         return;
       }
-      if (current === "identity") {
-        const res = await this.runVerify("identity");
-        if (!res?.passed) return;
-      } else if (current === "qualification") {
-        const qRes = await this.runVerify("qualification");
-        if (!qRes?.passed) return;
-        if (this.data.form.brokerType === "agency") {
-          const aRes = await this.runVerify("agency");
-          if (!aRes?.passed) return;
-        }
-      }
-      const next = Math.min(ONBOARDING_STEPS.length - 1, this.data.stepIndex + 1);
-      const nextKey = ONBOARDING_STEPS[next].key;
-      this.setData({
-        stepIndex: next,
-        step: nextKey,
-        errors: {},
-        errorBanner: "",
-      });
-      if (nextKey === "submit") {
-        await this.runVerify("all");
-      }
-    },
-    onAgree(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
-      this.setData({ agreed: e.detail.value.includes("yes") });
-    },
-    async submitApplication() {
-      if (this.data.submitting || this.data.verifying) return;
-      if (!this.data.agreed) {
-        this.setData({ errorBanner: "请先阅读并同意房产经纪人执业与合规服务约定。" });
+      if (!this.data.kycAgreed) {
+        this.setData({ errorBanner: "请先勾选同意个人实名核验授权声明。" });
         return;
       }
-      let check = this.data.fullCheck;
-      if (!check) check = await this.runVerify("all");
-      if (!check?.passed) {
-        this.setData({
-          errorBanner: check?.blockers?.[0] || "前台机审未通过，请先修正拦截项。",
+      this.setData({ verifying: true, errorBanner: "" });
+      try {
+        const identity = await call<IdentityInfo>("submitKyc", {
+          name: this.data.form.name.trim(),
+          idNumber: this.data.form.idNumber.trim().toUpperCase(),
+          idCardValidUntil: this.data.form.idCardValidUntil.trim(),
+          materialIds: {
+            id_card_front: this.data.materials.id_card_front?.id,
+            id_card_back: this.data.materials.id_card_back?.id,
+          },
+          agreed: true,
         });
+        this.setData({ "form.idNumber": "" });
+        if (identity.realName !== "verified") {
+          this.setData({
+            kycSummary: identity,
+            errorBanner: "实名资料已提交，当前待核验完成后再继续。",
+          });
+          if (this.properties.mode === "kyc") {
+            this.triggerEvent("kycverified", { identity });
+          }
+          return;
+        }
+        const nextForm = {
+          ...this.data.form,
+          idNumber: "",
+          name: identity.verifiedName || this.data.form.name,
+          idCardValidUntil: identity.idCardValidUntil || this.data.form.idCardValidUntil,
+        };
+        this.setData({
+          form: nextForm,
+          kycReady: true,
+          kycSummary: identity,
+          errors: {},
+          errorBanner: "",
+          ...(this.properties.mode === "broker"
+            ? { stepIndex: 1, step: "qualification" as OnboardingStep }
+            : {}),
+        });
+        feedback("实名认证已通过", "success");
+        if (this.properties.mode === "kyc") {
+          this.triggerEvent("kycverified", { identity });
+        }
+      } catch (err) {
+        this.setData({
+          errorBanner: err instanceof Error ? err.message : "实名核验失败，请核对证件后重试。",
+        });
+      } finally {
+        this.setData({ verifying: false });
+      }
+    },
+    async submitApplication() {
+      if (
+        this.data.submitting ||
+        this.data.verifying ||
+        this.data.uploadingSlot ||
+        this.data.ocrSlot
+      )
+        return;
+      const errors = validateStepLocally("qualification", this.data.form, this.data.materials);
+      if (
+        this.data.previousCity &&
+        this.data.form.city.trim().replace(/市$/, "") === this.data.previousCity.replace(/市$/, "")
+      ) {
+        errors.city = "请选择希望变更到的城市。";
+      }
+      if (Object.keys(errors).length) {
+        this.setData({ errors, errorBanner: Object.values(errors)[0] });
+        return;
+      }
+      if (!this.data.agreed) {
+        this.setData({ errorBanner: "请先阅读并同意个人房产经纪人执业与合规服务约定。" });
         return;
       }
       this.setData({ submitting: true, errorBanner: "" });
       try {
-        const payload = buildApplyBrokerPayload(this.data.form, this.data.materials);
+        const payload = buildApplyBrokerPayload(this.data.form, this.data.materials, {
+          useAccountKyc: true,
+        });
         const res = await call<{ state: Thread }>("business", {
           assistantId: this.properties.assistantId,
           channel: "business",
@@ -417,15 +469,20 @@ Component({
           label: this.data.previousCity
             ? "提交服务城市变更审核"
             : this.data.isResubmit
-              ? "补正并重新提交经纪人入驻资料"
-              : "提交经纪人实名入驻资料",
+              ? "更新执业资料并重新认证"
+              : "提交个人经纪人执业认证",
         });
-        this.setData({ "form.idNumber": "" });
-        feedback("已提交，等待运营审核", "success");
+        const brokerStatus = res.state?.business?.broker?.status;
+        feedback(
+          brokerStatus === "approved"
+            ? "认证已通过，现在可以接收买家和卖家委托"
+            : "已提交，等待审核确认",
+          "success",
+        );
         this.triggerEvent("submitted", { state: res.state });
       } catch (err) {
         this.setData({
-          errorBanner: err instanceof Error ? err.message : "提交失败，请稍后重试。",
+          errorBanner: err instanceof Error ? err.message : "认证提交失败，请核对执业证后重试。",
         });
       } finally {
         this.setData({ submitting: false });

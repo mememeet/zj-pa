@@ -160,6 +160,7 @@ function normalize(op, input) {
       const isKycV2 =
         "brokerType" in input ||
         "idNumber" in input ||
+        "useAccountKyc" in input ||
         "certType" in input ||
         "materialIds" in input;
       if (!isKycV2) {
@@ -170,14 +171,15 @@ function normalize(op, input) {
           verificationRef: required("verificationRef", 100),
         };
       }
-      const brokerType = value(input.brokerType || "", 20);
+      const useAccountKyc = input.useAccountKyc === true;
+      const brokerType = value(input.brokerType || "individual", 20);
       requireValue(
         ["agency", "individual"].includes(brokerType),
         "请选择房产中介或个人经纪人角色。",
       );
       const phone = required("phone", 20);
       requireValue(/^[0-9+\-\s]{7,20}$/.test(phone), "请填写有效的联系电话。");
-      const certType = value(input.certType || "", 30);
+      const certType = value(input.certType || "national_broker", 30);
       requireValue(
         ["national_broker", "national_associate", "local_card"].includes(certType),
         "请选择行业资格证类型。",
@@ -214,13 +216,16 @@ function normalize(op, input) {
       }
       return {
         _kycV2: true,
+        useAccountKyc,
         brokerType,
-        name: required("name", 30),
+        name: useAccountKyc ? value(input.name || "", 30) : required("name", 30),
         phone,
         city: required("city", 30),
         serviceArea: value(input.serviceArea || "", 60),
         ...(yearsExperience !== undefined ? { yearsExperience } : {}),
-        idNumber: required("idNumber", 30).toUpperCase(),
+        idNumber: useAccountKyc
+          ? value(input.idNumber || "", 30).toUpperCase()
+          : required("idNumber", 30).toUpperCase(),
         idCardValidUntil: value(input.idCardValidUntil || "", 40),
         certType,
         certNo: required("certNo", 40),

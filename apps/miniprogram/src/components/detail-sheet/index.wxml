@@ -1,4 +1,4 @@
-<sm-sheet id="sheet" open="{{!!kind}}" title="{{sharing?'分享预览':onboardingOpen?'经纪人实名入驻':form?form.label:title}}" busy="{{busy}}" can-back="{{!!(canBack || form || sharing || onboardingOpen)}}" bindback="back" share="{{canShare && !form && !sharing && !onboardingOpen}}" bindclose="close" bindshare="share"><view class="detail-layout">
+<sm-sheet id="sheet" open="{{!!kind}}" title="{{sharing?'分享预览':onboardingOpen?(onboardingMode==='kyc'?'个人实名认证':'个人经纪人入驻认证'):form?form.label:title}}" busy="{{busy}}" can-back="{{!!(canBack || form || sharing || onboardingOpen)}}" bindback="back" share="{{canShare && !form && !sharing && !onboardingOpen}}" bindclose="close" bindshare="share"><view class="detail-layout">
 <view class="compare-bar" wx:if="{{canCompare && selectionCount>0 && !loading && !sharing && !form && !onboardingOpen}}">
  <text class="grow">已选 {{selectionCount}} / 4 套</text>
  <button class="sm-button sm-text-button" disabled="{{busy}}" bindtap="selectedMap">地图</button>
@@ -6,7 +6,7 @@
  <button class="sm-button sm-button-primary" disabled="{{busy || selectionCount<2}}" bindtap="compare">加入对比{{selectionCount>1?'（'+selectionCount+'）':''}}</button>
 </view>
 <scroll-view class="detail-scroll" scroll-y scroll-top="{{scrollTop}}" bindscroll="scroll" enhanced><view class="detail-content {{transition}} {{currentKind==='connections'||currentKind==='connector'?'sources':''}}"><view wx:if="{{error}}" class="sm-inline-error" role="alert">{{error}}<button wx:if="{{!form && !onboardingOpen}}" class="sm-button sm-text-button sm-small" bindtap="retry">重新加载</button></view><sm-state wx:if="{{loading}}" compact label="正在整理"/>
-<broker-onboarding id="broker-onboarding" wx:elif="{{onboardingOpen}}" assistant-id="{{assistantId}}" broker="{{onboardingBroker}}" broker-draft="{{onboardingDraft}}" bindcancel="onOnboardingCancel" bindsubmitted="onOnboardingSubmitted"/>
+<broker-onboarding id="broker-onboarding" wx:elif="{{onboardingOpen}}" mode="{{onboardingMode}}" assistant-id="{{assistantId}}" broker="{{onboardingBroker}}" broker-draft="{{onboardingDraft}}" identity-info="{{onboardingIdentity}}" bindcancel="onOnboardingCancel" bindsubmitted="onOnboardingSubmitted" bindkycverified="onKycVerified"/>
 <view wx:elif="{{sharing && shareDoc}}" class="share-preview">
   <view class="share-card">
     <view wx:if="{{shareDoc.subtitle}}" class="sm-caption">{{shareDoc.subtitle}}</view>

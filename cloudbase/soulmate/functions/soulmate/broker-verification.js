@@ -9,6 +9,7 @@ const {
   sealIdCard,
   validateQrUrl,
   checkItem,
+  resolveTencentCreds,
   createSandboxAdapter,
   createTencentCloudAdapter,
 } = require("./broker-credentials");
@@ -16,17 +17,16 @@ const {
 const { PublicError } = require("./business");
 function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: customAdapter } = {}) {
   const configured = (env.BROKER_VERIFY_PROVIDER || "").trim().toLowerCase();
-  const hasTencentCreds = !!(
-    (env.BROKER_VERIFY_SECRET_ID && env.BROKER_VERIFY_SECRET_KEY) ||
-    (env.TENCENTCLOUD_SECRETID && env.TENCENTCLOUD_SECRETKEY)
-  );
+  const hasTencentCreds = Boolean(resolveTencentCreds(env));
   const adapter =
     customAdapter ||
-    (configured === "tencent-cloud" && hasTencentCreds
-      ? createTencentCloudAdapter({ env, readFileBuffer })
+    (configured === "unavailable"
+      ? null
       : configured === "sandbox"
         ? createSandboxAdapter()
-        : null);
+        : (configured === "" || configured === "tencent-cloud") && hasTencentCreds
+          ? createTencentCloudAdapter({ env, readFileBuffer })
+          : null);
 
   if (!adapter) {
     const unavailable = async () => {
@@ -34,6 +34,7 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
     };
     return {
       provider: "unavailable",
+      ocrMaterial: unavailable,
       verifyIdentity: unavailable,
       verifyQualification: unavailable,
       verifyAgency: unavailable,
@@ -44,6 +45,50 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
 
   const authorityUrl =
     adapter.name === "sandbox" ? "" : (env.BROKER_CERT_AUTHORITY_URL || "").trim();
+
+  async function ocrMaterial({ slot, file }) {
+    if (!file?.file_id) {
+      throw new PublicError("请先上传清晰证件照片后再识别。");
+    }
+    if (slot === "id_card_front") {
+      const res = await adapter.ocrIdCard({ frontFile: file });
+      return {
+        provider: adapter.name,
+        slot,
+        ok: Boolean(res?.ok),
+        name: res?.name || "",
+        idNumber: (res?.idNumber || "").trim().toUpperCase(),
+        warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+        reason: res?.reason || "",
+      };
+    }
+    if (slot === "id_card_back") {
+      const res = await adapter.ocrIdCard({ backFile: file });
+      return {
+        provider: adapter.name,
+        slot,
+        ok: Boolean(res?.ok),
+        validUntil: res?.validUntil || "",
+        authority: res?.authority || "",
+        warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+        reason: res?.reason || "",
+      };
+    }
+    if (slot === "qualification_cert") {
+      const res = await adapter.ocrQualification({ certFile: file });
+      return {
+        provider: adapter.name,
+        slot,
+        ok: Boolean(res?.ok),
+        certType: res?.certType || "national_broker",
+        certNo: res?.certNo || "",
+        holderName: res?.holderName || "",
+        validUntil: res?.validUntil || "",
+        reason: res?.reason || "",
+      };
+    }
+    throw new PublicError("当前证照类型暂不支持自动识别。");
+  }
 
   async function verifyIdentity({ name, idNumber, idCardValidUntil, materials = {} }) {
     const checks = [];
@@ -60,7 +105,26 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
       checks.push(checkItem("id_files", "身份证正反面照片", "passed", "已上传正反面原件照片"));
     }
 
-    const idCheck = validateChineseIdCard(idNumber);
+    let ocr = {
+      ok: false,
+      name: name || "",
+      idNumber: idNumber || "",
+      validUntil: idCardValidUntil || "",
+      warnings: [],
+    };
+    if (front?.file_id && back?.file_id) {
+      ocr = await adapter.ocrIdCard({
+        frontFile: front,
+        backFile: back,
+        claimedName: name,
+        claimedIdNumber: idNumber,
+        claimedValidUntil: idCardValidUntil,
+      });
+    }
+
+    const effectiveIdNumber = (idNumber || ocr.idNumber || "").trim().toUpperCase();
+    const effectiveName = (name || ocr.name || "").trim();
+    const idCheck = validateChineseIdCard(effectiveIdNumber);
     if (!idCheck.valid) {
       blockers.push(idCheck.reason);
       checks.push(checkItem("id_format", "身份证号格式与校验位", "failed", idCheck.reason));
@@ -75,21 +139,7 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
       );
     }
 
-    let ocr = {
-      ok: false,
-      name: name || "",
-      idNumber: idCheck.normalized || idNumber || "",
-      validUntil: idCardValidUntil || "",
-      warnings: [],
-    };
     if (front?.file_id && back?.file_id) {
-      ocr = await adapter.ocrIdCard({
-        frontFile: front,
-        backFile: back,
-        claimedName: name,
-        claimedIdNumber: idCheck.normalized || idNumber,
-        claimedValidUntil: idCardValidUntil,
-      });
       if (!ocr.ok) {
         blockers.push(ocr.reason || "身份证OCR识别失败。");
         checks.push(checkItem("id_ocr", "身份证OCR识别", "failed", ocr.reason || "识别失败"));
@@ -98,19 +148,19 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
         if (
           !ocr.name ||
           !ocr.idNumber ||
-          ocr.idNumber.trim().toUpperCase() !== idCheck.normalized
+          (idCheck.valid && ocr.idNumber.trim().toUpperCase() !== idCheck.normalized)
         ) {
           blockers.push("身份证识别信息缺失或与填写号码不一致，请核对原件。");
           checks.push(checkItem("id_number_match", "证件号码一致性", "failed", "请核对原件"));
         }
-        if (name && ocr.name && ocr.name !== name) {
+        if (effectiveName && ocr.name && ocr.name !== effectiveName) {
           blockers.push("身份证OCR识别姓名与填写姓名不一致。");
           checks.push(
             checkItem(
               "id_name_match",
               "证件姓名一致性",
               "failed",
-              `识别“${ocr.name}”与填写“${name}”不符`,
+              `识别“${ocr.name}”与填写“${effectiveName}”不符`,
             ),
           );
         } else if (ocr.name) {
@@ -149,46 +199,46 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
         ),
       );
     } else {
-      warnings.push("未自动识别到身份证有效期，需运营核对国徽面原件。");
-      checks.push(checkItem("id_expiry", "身份证有效期", "warning", "待人工核对国徽面有效期"));
+      warnings.push("未自动识别到身份证有效期，请确认国徽面清晰完整。");
+      checks.push(checkItem("id_expiry", "身份证有效期", "warning", "未自动识别到有效期"));
     }
 
     let faceResult = null;
-    if (!face?.file_id) {
-      warnings.push("未上传本人自拍照，需运营重点核验是否为本人操作。");
-      checks.push(
-        checkItem("face_liveness", "人脸比对", "warning", "未采集实人照，转人工重点核验"),
-      );
-    } else if (idCheck.valid && name) {
+    if (idCheck.valid && effectiveName && typeof adapter.verifyFaceAndIdentity === "function") {
       faceResult = await adapter.verifyFaceAndIdentity({
-        faceFile: face,
+        ...(face?.file_id ? { faceFile: face } : {}),
         idNumber: idCheck.normalized,
-        name,
+        name: effectiveName,
       });
       if (!faceResult.ok) {
-        blockers.push(faceResult.reason || "人脸比对未通过。");
+        blockers.push(faceResult.reason || "实名身份核验未通过。");
         checks.push(
-          checkItem("face_liveness", "人脸比对", "failed", faceResult.reason || "核验未通过"),
+          checkItem(
+            "real_name_match",
+            "实名身份核验",
+            "failed",
+            faceResult.reason || "姓名与身份证号不一致",
+          ),
         );
       } else {
         checks.push(
           checkItem(
-            "face_liveness",
-            "人脸比对",
+            "real_name_match",
+            "实名身份核验",
             "passed",
             faceResult.faceMatchScore != null
-              ? `人脸比对 ${faceResult.faceMatchScore}`
-              : "实名核验通过",
+              ? `实名核验通过（${faceResult.faceMatchScore}）`
+              : "身份证实名核验一致",
           ),
         );
       }
     }
 
     const status = blockers.length ? "failed" : warnings.length ? "warning" : "passed";
-    return {
+    const result = {
       status,
-      ocr_name: ocr.name || name || "",
-      id_masked: maskIdCard(idCheck.normalized || idNumber),
+      ocr_name: ocr.name || effectiveName || "",
+      id_masked: maskIdCard(idCheck.normalized || effectiveIdNumber),
       valid_until: validUntilText,
       gender: idCheck.gender || "",
       liveness_score: faceResult?.livenessScore ?? null,
@@ -197,6 +247,13 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
       warnings,
       blockers,
     };
+    if (idCheck.valid) {
+      Object.defineProperty(result, "_normalizedId", {
+        value: idCheck.normalized,
+        enumerable: false,
+      });
+    }
+    return result;
   }
 
   async function verifyQualification({
@@ -586,8 +643,60 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
   }
 
   async function verifyAll(input) {
-    const brokerType = input.brokerType === "individual" ? "individual" : "agency";
-    const identity = await verifyIdentity(input);
+    const brokerType = input.brokerType === "agency" ? "agency" : "individual";
+    let identity;
+    if (input.useAccountKyc) {
+      const kyc = input.accountKyc || {};
+      const checks = [];
+      const warnings = [];
+      const blockers = [];
+      if (kyc.realName !== "verified") {
+        blockers.push("请先完成个人实名认证（KYC）。");
+        checks.push(checkItem("account_kyc", "个人实名认证（KYC）", "failed", "尚未完成实名认证"));
+      } else {
+        checks.push(
+          checkItem(
+            "account_kyc",
+            "个人实名认证（KYC）",
+            "passed",
+            `已复用账号实名认证${kyc.maskedId ? `（${kyc.maskedId}）` : ""}`,
+          ),
+        );
+      }
+      const validUntilText = kyc.idCardValidUntil || input.idCardValidUntil || "";
+      const expiry = parseDateEnd(validUntilText);
+      if (expiry.expired) {
+        blockers.push("实名身份证已超过有效期，请重新完成实名认证。");
+        checks.push(checkItem("id_expiry", "身份证有效期", "failed", `已过期（${expiry.date}）`));
+      } else if (expiry.nearExpiry) {
+        warnings.push(`身份证即将到期（剩余${expiry.daysLeft}天），请尽快换领。`);
+        checks.push(checkItem("id_expiry", "身份证有效期", "warning", `将于${expiry.date}到期`));
+      } else if (expiry.longTerm || expiry.date) {
+        checks.push(
+          checkItem(
+            "id_expiry",
+            "身份证有效期",
+            "passed",
+            expiry.longTerm ? "长期有效" : `有效至 ${expiry.date}`,
+          ),
+        );
+      }
+      identity = {
+        status: blockers.length ? "failed" : warnings.length ? "warning" : "passed",
+        ocr_name: kyc.verifiedName || input.name || "",
+        id_masked: kyc.maskedId || "",
+        valid_until: validUntilText,
+        gender: "",
+        liveness_score: null,
+        face_match_score: null,
+        reused_account_kyc: true,
+        checks,
+        warnings,
+        blockers,
+      };
+    } else {
+      identity = await verifyIdentity(input);
+    }
     const qualification = await verifyQualification({
       ...input,
       name: identity.ocr_name || input.name,
@@ -661,6 +770,7 @@ function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: cust
 
   return {
     provider: adapter.name,
+    ocrMaterial,
     verifyIdentity,
     verifyQualification,
     verifyAgency,

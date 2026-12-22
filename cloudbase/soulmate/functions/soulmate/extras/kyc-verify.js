@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const { PublicError } = require("../business");
+const { hashIdCard, sealIdCard, resolveTencentCreds } = require("../broker-credentials");
 
 const ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
 const ID_CHECKS = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
@@ -55,7 +56,14 @@ function hmac(key, msg, encoding) {
   return crypto.createHmac("sha256", key).update(msg, "utf8").digest(encoding);
 }
 
-async function verifyTencentPhone3Elem({ name, idNumber, phone, secretId, secretKey }) {
+async function verifyTencentPhone3Elem({
+  name,
+  idNumber,
+  phone,
+  secretId,
+  secretKey,
+  sessionToken,
+}) {
   const host = "faceid.tencentcloudapi.com";
   const service = "faceid";
   const action = "PhoneVerification";
@@ -86,16 +94,19 @@ async function verifyTencentPhone3Elem({ name, idNumber, phone, secretId, secret
   const signature = hmac(kSigning, stringToSign, "hex");
   const authorization = `TC3-HMAC-SHA256 Credential=${secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
+  const headers = {
+    Authorization: authorization,
+    "Content-Type": "application/json; charset=utf-8",
+    Host: host,
+    "X-TC-Action": action,
+    "X-TC-Timestamp": String(timestamp),
+    "X-TC-Version": version,
+  };
+  if (sessionToken) headers["X-TC-Token"] = sessionToken;
+
   const res = await fetch(`https://${host}/`, {
     method: "POST",
-    headers: {
-      Authorization: authorization,
-      "Content-Type": "application/json; charset=utf-8",
-      Host: host,
-      "X-TC-Action": action,
-      "X-TC-Timestamp": String(timestamp),
-      "X-TC-Version": version,
-    },
+    headers,
     body: payload,
     signal: AbortSignal.timeout(10000),
   });
@@ -113,8 +124,83 @@ async function verifyTencentPhone3Elem({ name, idNumber, phone, secretId, secret
   };
 }
 
-async function submitKycVerification(arg, { string, requireValue, call }) {
+async function submitKycVerification(
+  arg,
+  { id, string, requireValue, call, getVerifier, box, idHashSecret } = {},
+) {
   requireValue(arg.agreed === true, "请先勾选同意实名核验授权声明。");
+  const rawMaterials = arg.materialIds;
+  const hasMaterials =
+    rawMaterials &&
+    typeof rawMaterials === "object" &&
+    !Array.isArray(rawMaterials) &&
+    (rawMaterials.id_card_front || rawMaterials.id_card_back);
+
+  const salt = idHashSecret || process.env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt";
+
+  if (hasMaterials) {
+    requireValue(
+      Boolean(rawMaterials.id_card_front && rawMaterials.id_card_back),
+      "请先上传居民身份证人像面和国徽面照片。",
+    );
+    const materialIds = {
+      id_card_front: id(rawMaterials.id_card_front),
+      id_card_back: id(rawMaterials.id_card_back),
+    };
+    const claimedName = string(arg.name || "", 30);
+    const claimedId = string(arg.idNumber || "", 20).toUpperCase();
+    const claimedValidUntil = string(arg.idCardValidUntil || "", 40);
+    const phone = string(arg.phone || "", 20);
+    if (phone) {
+      requireValue(/^1[3-9]\d{9}$/.test(phone), "请输入有效的 11 位本人实名手机号。");
+    }
+
+    const materials = await call("brokerMaterialResolve", { materialIds });
+    const verifier = typeof getVerifier === "function" ? await getVerifier() : null;
+    requireValue(Boolean(verifier), "证照核验服务暂不可用，请保留资料，稍后重试。");
+
+    const identity = await verifier.verifyIdentity({
+      name: claimedName,
+      idNumber: claimedId,
+      idCardValidUntil: claimedValidUntil,
+      materials,
+    });
+    if (identity.blockers.length > 0) {
+      throw new PublicError(identity.blockers[0]);
+    }
+
+    const finalName = (identity.ocr_name || claimedName).trim();
+    const finalId = (identity._normalizedId || claimedId).trim().toUpperCase();
+    const finalValidUntil = (identity.valid_until || claimedValidUntil).trim();
+    requireValue(finalName.length >= 2, "未能识别居民身份证姓名，请核对后重试。");
+    requireValue(isValidChinaId(finalId), "请输入有效的 18 位中国大陆身份证号。");
+
+    const idCardHash = hashIdCard(finalId, salt);
+    const idCardEncrypted = box ? sealIdCard(finalId, box) : "";
+    const channel = verifier.provider === "sandbox" ? "isolated_sample" : "tencent_idcard_ocr";
+
+    return call("recordKycVerification", {
+      channel,
+      verdict: "verified",
+      verifiedName: finalName,
+      maskedName: maskName(finalName),
+      maskedId: maskId(finalId),
+      maskedPhone: phone ? maskPhone(phone) : "",
+      identityHash: idCardHash,
+      idCardHash,
+      idCardEncrypted,
+      idCardValidUntil: finalValidUntil,
+      materials,
+      verification: {
+        provider: verifier.provider,
+        checked_at: new Date().toISOString(),
+        identity,
+      },
+      providerRequestId: "",
+      reason: "身份证OCR与实名核验一致",
+    });
+  }
+
   const name = string(arg.name || "", 30);
   const idNumber = string(arg.idNumber || "", 20).toUpperCase();
   const phone = string(arg.phone || "", 20);
@@ -125,14 +211,21 @@ async function submitKycVerification(arg, { string, requireValue, call }) {
   requireValue(isValidChinaId(idNumber), "请输入有效的 18 位中国大陆身份证号。");
   requireValue(/^1[3-9]\d{9}$/.test(phone), "请输入有效的 11 位本人实名手机号。");
 
-  const salt = process.env.SOULMATE_ENCRYPTION_KEY || "soulmate-kyc-v1";
   const identityHash = hmac(salt, `${name}|${idNumber}|${phone}`, "hex");
-  const secretId = (process.env.TENCENTCLOUD_SECRET_ID || "").trim();
-  const secretKey = (process.env.TENCENTCLOUD_SECRET_KEY || "").trim();
+  const idCardHash = hashIdCard(idNumber, salt);
+  const idCardEncrypted = box ? sealIdCard(idNumber, box) : "";
+  const creds = resolveTencentCreds(process.env);
 
   let outcome;
-  if (secretId && secretKey) {
-    outcome = await verifyTencentPhone3Elem({ name, idNumber, phone, secretId, secretKey });
+  if (creds) {
+    outcome = await verifyTencentPhone3Elem({
+      name,
+      idNumber,
+      phone,
+      secretId: creds.secretId,
+      secretKey: creds.secretKey,
+      sessionToken: creds.sessionToken,
+    });
   } else {
     outcome = {
       channel: "manual_review",
@@ -145,10 +238,13 @@ async function submitKycVerification(arg, { string, requireValue, call }) {
   const saved = await call("recordKycVerification", {
     channel: outcome.channel,
     verdict: outcome.verdict,
+    verifiedName: name,
     maskedName: maskName(name),
     maskedId: maskId(idNumber),
     maskedPhone: maskPhone(phone),
     identityHash,
+    idCardHash,
+    idCardEncrypted,
     providerRequestId: outcome.providerRequestId,
     reason: outcome.reason,
   });

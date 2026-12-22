@@ -1,11 +1,9 @@
 <view class="kyc-wrap">
-  <view class="kyc-stepper">
+  <view wx:if="{{mode==='broker'}}" class="kyc-stepper">
     <view
       wx:for="{{steps}}"
       wx:key="key"
       class="kyc-step {{index===stepIndex?'active':index<stepIndex?'done':''}}"
-      data-index="{{index}}"
-      bindtap="jumpStep"
     >
       <view class="kyc-step-dot">{{index < stepIndex ? '✓' : index + 1}}</view>
       <text class="kyc-step-label">{{item.label}}</text>
@@ -13,7 +11,7 @@
   </view>
 
   <view wx:if="{{returnNotice}}" class="kyc-return-box">
-    <view class="kyc-return-title">运营退回说明</view>
+    <view class="kyc-return-title">审核退回说明</view>
     <view class="kyc-return-body">{{returnNotice}}</view>
     <view wx:if="{{returnTags.length}}" class="kyc-tags">
       <text wx:for="{{returnTags}}" wx:key="*this" class="kyc-tag kyc-tag-danger">需补正：{{item}}</text>
@@ -22,31 +20,101 @@
 
   <view wx:if="{{errorBanner}}" class="sm-inline-error" role="alert">{{errorBanner}}</view>
 
-  <!-- Step 1: Role & Basic Profile -->
-  <view wx:if="{{step==='role'}}" class="kyc-panel">
-    <view class="kyc-heading">选择入驻角色</view>
-    <view class="kyc-role-grid">
-      <view
-        wx:for="{{roles}}"
-        wx:key="value"
-        class="kyc-role-card {{form.brokerType===item.value?'selected':''}}"
-        data-value="{{item.value}}"
-        bindtap="chooseRole"
-      >
-        <view class="kyc-role-head">
-          <text class="kyc-role-title">{{item.title}}</text>
-          <view class="kyc-radio {{form.brokerType===item.value?'checked':''}}"/>
+  <view wx:if="{{kycLoading}}" class="kyc-loading-note">正在读取实名状态…</view>
+
+  <!-- Step 1: Unified Personal KYC (ID Card Front + Back with Auto OCR) -->
+  <view wx:elif="{{mode==='kyc' || step==='identity'}}" class="kyc-panel">
+    <view class="kyc-heading">个人实名认证（KYC）</view>
+    <view wx:if="{{mode==='broker'}}" class="sm-caption kyc-hint">你尚未完成个人实名认证，上传身份证正反面完成实名后即可继续执业认证。</view>
+
+    <view class="kyc-upload-grid">
+      <view class="kyc-upload-card {{returnMap.id_card_front?'kyc-card-return':''}} {{errors.id_card_front?'kyc-card-error':''}}">
+        <view class="kyc-upload-label">身份证人像面 <text class="kyc-req">必填</text></view>
+        <view wx:if="{{previews.id_card_front || materials.id_card_front}}" class="kyc-uploaded" data-slot="id_card_front" bindtap="previewSlot">
+          <image wx:if="{{previews.id_card_front}}" class="kyc-thumb" src="{{previews.id_card_front}}" mode="aspectFill"/>
+          <view wx:else class="kyc-file-badge"><sm-icon name="shield-check" size="18"/>已上传</view>
         </view>
-        <view class="kyc-role-desc">{{item.desc}}</view>
+        <button class="sm-button sm-outline kyc-mini-btn" data-slot="id_card_front" bindtap="uploadSlot" disabled="{{!!uploadingSlot || !!ocrSlot || verifying}}">
+          {{uploadingSlot==='id_card_front'?'上传中…':ocrSlot==='id_card_front'?'识别中…':(materials.id_card_front?'重新上传':'拍摄/选择')}}
+        </button>
+      </view>
+
+      <view class="kyc-upload-card {{returnMap.id_card_back?'kyc-card-return':''}} {{errors.id_card_back?'kyc-card-error':''}}">
+        <view class="kyc-upload-label">身份证国徽面 <text class="kyc-req">必填</text></view>
+        <view wx:if="{{previews.id_card_back || materials.id_card_back}}" class="kyc-uploaded" data-slot="id_card_back" bindtap="previewSlot">
+          <image wx:if="{{previews.id_card_back}}" class="kyc-thumb" src="{{previews.id_card_back}}" mode="aspectFill"/>
+          <view wx:else class="kyc-file-badge"><sm-icon name="shield-check" size="18"/>已上传</view>
+        </view>
+        <button class="sm-button sm-outline kyc-mini-btn" data-slot="id_card_back" bindtap="uploadSlot" disabled="{{!!uploadingSlot || !!ocrSlot || verifying}}">
+          {{uploadingSlot==='id_card_back'?'上传中…':ocrSlot==='id_card_back'?'识别中…':(materials.id_card_back?'重新上传':'拍摄/选择')}}
+        </button>
       </view>
     </view>
 
-    <view class="kyc-heading">基本服务信息 <text wx:if="{{returnMap.basic_info}}" class="kyc-fix-pill">需补正</text></view>
     <view class="sm-field">
-      <label class="sm-field-label">真实姓名（需与身份证及资格证一致）</label>
-      <input class="sm-input {{errors.name?'sm-input-error':''}}" value="{{form.name}}" data-key="name" bindinput="onInput" placeholder="请输入真实姓名" maxlength="30"/>
+      <label class="sm-field-label">真实姓名</label>
+      <input class="sm-input {{errors.name?'sm-input-error':''}}" value="{{form.name}}" data-key="name" bindinput="onInput" placeholder="上传人像面自动识别，可核对修改" maxlength="30"/>
       <view wx:if="{{errors.name}}" class="sm-field-error">{{errors.name}}</view>
     </view>
+
+    <view class="sm-field">
+      <label class="sm-field-label">居民身份证号（加密存储，不保存在本地）</label>
+      <input class="sm-input {{errors.idNumber?'sm-input-error':''}}" type="idcard" value="{{form.idNumber}}" data-key="idNumber" bindinput="onInput" placeholder="上传人像面自动识别，可核对修改" maxlength="18"/>
+      <view wx:if="{{errors.idNumber}}" class="sm-field-error">{{errors.idNumber}}</view>
+    </view>
+
+    <view class="sm-field">
+      <label class="sm-field-label">身份证有效期</label>
+      <input class="sm-input" value="{{form.idCardValidUntil}}" data-key="idCardValidUntil" bindinput="onInput" placeholder="上传国徽面自动识别（如 2020.05.01-2030.05.01 或 长期）" maxlength="40"/>
+    </view>
+
+    <checkbox-group bindchange="onKycAgree">
+      <label class="sm-consent">
+        <checkbox value="yes" checked="{{kycAgreed}}" color="#263a76" disabled="{{verifying}}"/>
+        <text>我确认以上为本人真实身份信息，同意授权知己平台进行实名核验（证件号仅用于核验并加密存证，不保留明文）。</text>
+      </label>
+    </checkbox-group>
+  </view>
+
+  <!-- Step 2: Simplified Individual Broker Qualification & Auto-Approval -->
+  <view wx:else class="kyc-panel">
+    <view class="kyc-verified-card">
+      <view class="kyc-verified-head">
+        <sm-icon name="shield-check" size="18"/>
+        <text class="kyc-verified-title">个人实名认证已通过</text>
+      </view>
+      <view class="kyc-sum-row">
+        <text class="sm-caption">实名姓名</text>
+        <text>{{kycSummary.verifiedName || form.name || kycSummary.maskedName || '已核验'}}</text>
+      </view>
+      <view wx:if="{{kycSummary.maskedId}}" class="kyc-sum-row">
+        <text class="sm-caption">证件号码</text>
+        <text>{{kycSummary.maskedId}}</text>
+      </view>
+      <view wx:if="{{kycSummary.idCardValidUntil || form.idCardValidUntil}}" class="kyc-sum-row">
+        <text class="sm-caption">有效期</text>
+        <text>{{kycSummary.idCardValidUntil || form.idCardValidUntil}}</text>
+      </view>
+    </view>
+
+    <view class="kyc-heading">服务信息（个人经纪人）<text wx:if="{{returnMap.basic_info}}" class="kyc-fix-pill">需补正</text></view>
+
+    <view class="sm-field">
+      <label class="sm-field-label">服务城市（限一座）</label>
+      <view wx:if="{{previousCity}}" class="sm-caption">当前服务城市为{{previousCity}}。变更城市后原委托停止，需重新审核。</view>
+      <picker mode="region" bindchange="onPickRegion" disabled="{{submitting}}">
+        <view class="sm-picker {{errors.city?'sm-input-error':''}}">{{form.city || '请选择服务城市'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
+      </picker>
+      <view wx:if="{{errors.city}}" class="sm-field-error">{{errors.city}}</view>
+    </view>
+
+    <view class="sm-field">
+      <label class="sm-field-label">主营区域 / 商圈（选填）</label>
+      <picker range="{{areaOptions}}" bindchange="onPickArea" disabled="{{submitting}}">
+        <view class="sm-picker">{{form.serviceArea || '全部区域（选填）'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
+      </picker>
+    </view>
+
     <view class="sm-field">
       <label class="sm-field-label">联系电话</label>
       <view class="phone-field-row">
@@ -55,294 +123,78 @@
       </view>
       <view wx:if="{{errors.phone}}" class="sm-field-error">{{errors.phone}}</view>
     </view>
+
     <view class="sm-field">
-      <label class="sm-field-label">服务城市（限一座）</label>
-      <view wx:if="{{previousCity}}" class="sm-caption">当前服务城市为{{previousCity}}。提交换城后原委托停止，需重新审核和授权。</view>
-      <picker mode="region" bindchange="onPickRegion">
-        <view class="sm-picker {{errors.city?'sm-input-error':''}}">{{form.city || '请选择服务城市'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
-      </picker>
-      <view wx:if="{{errors.city}}" class="sm-field-error">{{errors.city}}</view>
-    </view>
-    <view class="sm-field">
-      <label class="sm-field-label">主营区域 / 商圈（选填）</label>
-      <picker range="{{areaOptions}}" bindchange="onPickArea">
-        <view class="sm-picker">{{form.serviceArea || '请选择主营区域'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
-      </picker>
-    </view>
-    <view class="sm-field">
-      <label class="sm-field-label">从业年限（选填，年）</label>
-      <picker range="{{yearsOptions}}" bindchange="onPickYears">
+      <label class="sm-field-label">从业年限（选填）</label>
+      <picker range="{{yearsOptions}}" bindchange="onPickYears" disabled="{{submitting}}">
         <view class="sm-picker {{errors.yearsExperience?'sm-input-error':''}}">{{form.yearsExperience ? form.yearsExperience + ' 年' : '请选择从业年限'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
       </picker>
       <view wx:if="{{errors.yearsExperience}}" class="sm-field-error">{{errors.yearsExperience}}</view>
     </view>
-  </view>
 
-  <!-- Step 2: Identity Verification -->
-  <view wx:elif="{{step==='identity'}}" class="kyc-panel">
-    <view class="kyc-heading">居民身份证与实人核验</view>
-    <view class="kyc-upload-grid">
-      <view class="kyc-upload-card {{returnMap.id_card_front?'kyc-card-return':''}} {{errors.id_card_front?'kyc-card-error':''}}">
-        <view class="kyc-upload-label">身份证人像面 <text class="kyc-req">必填</text></view>
-        <view wx:if="{{previews.id_card_front || materials.id_card_front}}" class="kyc-uploaded" data-slot="id_card_front" bindtap="previewSlot">
-          <image wx:if="{{previews.id_card_front}}" class="kyc-thumb" src="{{previews.id_card_front}}" mode="aspectFill"/>
-          <view wx:else class="kyc-file-badge"><sm-icon name="shield-check" size="18"/>已上传原件</view>
-        </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="id_card_front" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-          {{uploadingSlot==='id_card_front'?'上传中…':(materials.id_card_front?'重新上传':'拍摄/选择')}}
-        </button>
-      </view>
-
-      <view class="kyc-upload-card {{returnMap.id_card_back?'kyc-card-return':''}} {{errors.id_card_back?'kyc-card-error':''}}">
-        <view class="kyc-upload-label">身份证国徽面 <text class="kyc-req">必填</text></view>
-        <view wx:if="{{previews.id_card_back || materials.id_card_back}}" class="kyc-uploaded" data-slot="id_card_back" bindtap="previewSlot">
-          <image wx:if="{{previews.id_card_back}}" class="kyc-thumb" src="{{previews.id_card_back}}" mode="aspectFill"/>
-          <view wx:else class="kyc-file-badge"><sm-icon name="shield-check" size="18"/>已上传原件</view>
-        </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="id_card_back" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-          {{uploadingSlot==='id_card_back'?'上传中…':(materials.id_card_back?'重新上传':'拍摄/选择')}}
-        </button>
-      </view>
-    </view>
-
-    <view class="kyc-upload-row {{returnMap.face_snapshot?'kyc-card-return':''}}">
-      <view class="grow">
-        <view class="kyc-upload-label">实人自拍 / 人脸核身照 <text class="kyc-opt">推荐</text></view>
-        <view class="sm-caption">正面免冠自拍用于实人 1:1 比对，未上传将转人工重点复核</view>
-      </view>
-      <button class="sm-button sm-outline kyc-mini-btn" data-slot="face_snapshot" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-        {{uploadingSlot==='face_snapshot'?'上传中…':(materials.face_snapshot?'已上传 · 重拍':'拍摄/选择')}}
-      </button>
-    </view>
-
-    <view class="sm-field">
-      <label class="sm-field-label">居民身份证号（加密存储，不保存在本地）</label>
-      <input class="sm-input {{errors.idNumber?'sm-input-error':''}}" type="idcard" value="{{form.idNumber}}" data-key="idNumber" bindinput="onInput" placeholder="请输入18位居民身份证号码" maxlength="18"/>
-      <view wx:if="{{errors.idNumber}}" class="sm-field-error">{{errors.idNumber}}</view>
-    </view>
-    <view class="sm-field">
-      <label class="sm-field-label">身份证有效期（如 2020.05.01-2030.05.01 或 长期）</label>
-      <input class="sm-input" value="{{form.idCardValidUntil}}" data-key="idCardValidUntil" bindinput="onInput" placeholder="机审可自动回填或手动填写" maxlength="40"/>
-    </view>
-
-    <button class="sm-button sm-outline kyc-verify-btn" data-step="identity" bindtap="tapVerify" disabled="{{!!verifying}}">
-      <sm-icon wx:if="{{verifying==='identity'}}" name="loader-circle" size="16" spin/>
-      {{verifying==='identity'?'正在机审核验…':'立即核验身份证与实名信息'}}
-    </button>
-
-    <view wx:if="{{identityCheck && identityCheck.identity}}" class="kyc-check-card">
-      <view class="kyc-check-head">
-        <text>身份证机审结果</text>
-        <text class="kyc-status-pill kyc-st-{{identityCheck.identity.status}}">{{identityCheck.identity.status==='passed'?'通过':identityCheck.identity.status==='warning'?'需关注':'未通过'}}</text>
-      </view>
-      <view wx:for="{{identityCheck.identity.checks}}" wx:key="code" class="kyc-check-row">
-        <text class="kyc-dot kyc-dot-{{item.status}}"/>
-        <view class="grow">
-          <view class="kyc-check-label">{{item.label}}</view>
-          <view class="sm-caption">{{item.detail}}</view>
-        </view>
-      </view>
-    </view>
-  </view>
-
-  <!-- Step 3: Qualification & Agency -->
-  <view wx:elif="{{step==='qualification'}}" class="kyc-panel">
-    <view class="kyc-heading">行业资格证认证 <text class="kyc-req">必填</text></view>
-    <view class="sm-field">
-      <label class="sm-field-label">资格证类型</label>
-      <picker range="{{certTypes}}" range-key="label" value="{{certTypeIndex}}" bindchange="pickCertType">
-        <view class="sm-picker">{{certTypeLabel}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
-      </picker>
-    </view>
-    <view class="sm-field">
-      <label class="sm-field-label">证书编号 / 管理号 / 从业信息卡号</label>
-      <input class="sm-input {{errors.certNo?'sm-input-error':''}}" value="{{form.certNo}}" data-key="certNo" bindinput="onInput" placeholder="请输入证书编号" maxlength="36"/>
-      <view wx:if="{{errors.certNo}}" class="sm-field-error">{{errors.certNo}}</view>
-    </view>
-    <view class="sm-field">
-      <label class="sm-field-label">证书有效期 / 延续登记至（选填）</label>
-      <input class="sm-input" value="{{form.certValidUntil}}" data-key="certValidUntil" bindinput="onInput" placeholder="例如：2029-12-31 或 长期" maxlength="40"/>
-    </view>
-    <view class="sm-field">
-      <label class="sm-field-label">官方亮证查验链接（选填，地方信息卡二维码地址）</label>
-      <input class="sm-input" value="{{form.certQrUrl}}" data-key="certQrUrl" bindinput="onInput" placeholder="https://..." maxlength="500"/>
-    </view>
+    <view class="kyc-heading kyc-section-gap">执业资格证书 <text wx:if="{{returnMap.qualification_cert}}" class="kyc-fix-pill">需补正</text></view>
 
     <view class="kyc-upload-row {{returnMap.qualification_cert?'kyc-card-return':''}} {{errors.qualification_cert?'kyc-card-error':''}}">
       <view class="grow">
-        <view class="kyc-upload-label">资格证原件或电子证书截图 <text class="kyc-req">必填</text></view>
-        <view class="sm-caption">{{materials.qualification_cert ? '已上传：' + materials.qualification_cert.name : '需清晰展示姓名、编号与发证机关'}}</view>
+        <view class="kyc-upload-label">执业资格证 / 从业信息卡 <text class="kyc-req">必填</text></view>
+        <view class="sm-caption">{{materials.qualification_cert ? '已上传执业证书，点击右侧可重新上传' : '上传清晰原件或电子证书，自动识别编号'}}</view>
       </view>
-      <button class="sm-button sm-outline kyc-mini-btn" data-slot="qualification_cert" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-        {{uploadingSlot==='qualification_cert'?'上传中…':(materials.qualification_cert?'重新上传':'上传证书')}}
+      <button class="sm-button sm-outline kyc-mini-btn" data-slot="qualification_cert" bindtap="uploadSlot" disabled="{{!!uploadingSlot || !!ocrSlot || submitting}}">
+        {{uploadingSlot==='qualification_cert'?'上传中…':ocrSlot==='qualification_cert'?'识别中…':(materials.qualification_cert?'重新上传':'拍摄/选择')}}
       </button>
     </view>
+    <view wx:if="{{previews.qualification_cert}}" class="kyc-cert-preview" data-slot="qualification_cert" bindtap="previewSlot">
+      <image class="kyc-thumb" src="{{previews.qualification_cert}}" mode="aspectFill"/>
+    </view>
+    <view wx:if="{{errors.qualification_cert}}" class="sm-field-error">{{errors.qualification_cert}}</view>
 
-    <button class="sm-button sm-outline kyc-verify-btn" data-step="qualification" bindtap="tapVerify" disabled="{{!!verifying}}">
-      <sm-icon wx:if="{{verifying==='qualification'}}" name="loader-circle" size="16" spin/>
-      {{verifying==='qualification'?'正在核验资格证…':'机审核验行业资格证'}}
-    </button>
-
-    <view wx:if="{{qualificationCheck && qualificationCheck.qualification}}" class="kyc-check-card">
-      <view class="kyc-check-head">
-        <text>资格证机审结果</text>
-        <text class="kyc-status-pill kyc-st-{{qualificationCheck.qualification.status}}">{{qualificationCheck.qualification.status==='passed'?'通过':qualificationCheck.qualification.status==='warning'?'需复核':'未通过'}}</text>
-      </view>
-      <view wx:for="{{qualificationCheck.qualification.checks}}" wx:key="code" class="kyc-check-row">
-        <text class="kyc-dot kyc-dot-{{item.status}}"/>
-        <view class="grow">
-          <view class="kyc-check-label">{{item.label}}</view>
-          <view class="sm-caption">{{item.detail}}</view>
-        </view>
-      </view>
+    <view class="sm-field">
+      <label class="sm-field-label">证书类型</label>
+      <picker mode="selector" range="{{certTypes}}" range-key="label" value="{{certTypeIndex}}" bindchange="pickCertType" disabled="{{submitting}}">
+        <view class="sm-picker">{{certTypeLabel}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
+      </picker>
     </view>
 
-    <!-- Agency-only section -->
-    <block wx:if="{{form.brokerType==='agency'}}">
-      <view class="kyc-heading kyc-section-gap">所属房产中介机构资质</view>
-      <view class="sm-field">
-        <label class="sm-field-label">经纪机构全称（与营业执照一致）</label>
-        <input class="sm-input {{errors.organization?'sm-input-error':''}}" value="{{form.organization}}" data-key="organization" bindinput="onInput" placeholder="例如：上海安居房地产经纪有限公司" maxlength="80"/>
-        <view wx:if="{{errors.organization}}" class="sm-field-error">{{errors.organization}}</view>
-      </view>
-      <view class="sm-field">
-        <label class="sm-field-label">所属门店名称（选填）</label>
-        <input class="sm-input" value="{{form.storeName}}" data-key="storeName" bindinput="onInput" placeholder="例如：陆家嘴一店" maxlength="60"/>
-      </view>
-      <view class="sm-field">
-        <label class="sm-field-label">统一社会信用代码（18位）</label>
-        <input class="sm-input {{errors.licenseCreditCode?'sm-input-error':''}}" value="{{form.licenseCreditCode}}" data-key="licenseCreditCode" bindinput="onInput" placeholder="18位企业信用代码" maxlength="18"/>
-        <view wx:if="{{errors.licenseCreditCode}}" class="sm-field-error">{{errors.licenseCreditCode}}</view>
-      </view>
-      <view class="sm-field">
-        <label class="sm-field-label">住建部门经纪机构备案编号（选填）</label>
-        <input class="sm-input" value="{{form.filingNo}}" data-key="filingNo" bindinput="onInput" placeholder="如有机构备案号请填写" maxlength="60"/>
-      </view>
-
-      <view class="kyc-upload-row {{returnMap.business_license?'kyc-card-return':''}} {{errors.business_license?'kyc-card-error':''}}">
-        <view class="grow">
-          <view class="kyc-upload-label">机构营业执照 <text class="kyc-req">必填</text></view>
-          <view class="sm-caption">{{materials.business_license ? '已上传营业执照' : '经营范围需包含房地产经纪'}}</view>
-        </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="business_license" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-          {{uploadingSlot==='business_license'?'上传中…':(materials.business_license?'重新上传':'上传执照')}}
-        </button>
-      </view>
-
-      <view class="kyc-upload-row {{returnMap.employment_proof?'kyc-card-return':''}} {{errors.employment_proof?'kyc-card-error':''}}">
-        <view class="grow">
-          <view class="kyc-upload-label">机构接单授权书 <text class="kyc-req">必填</text></view>
-          <view class="sm-caption">{{materials.employment_proof ? '已上传授权书' : '需注明接单人、服务城市及授权范围'}}</view>
-        </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="employment_proof" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-          {{uploadingSlot==='employment_proof'?'上传中…':(materials.employment_proof?'重新上传':'上传证明')}}
-        </button>
-      </view>
-
-      <view class="kyc-upload-row {{returnMap.agency_filing?'kyc-card-return':''}}">
-        <view class="grow">
-          <view class="kyc-upload-label">房地产经纪机构备案证明 <text class="kyc-opt">推荐</text></view>
-          <view class="sm-caption">{{materials.agency_filing ? '已上传备案证明' : '有助于加快运营人工复审'}}</view>
-        </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="agency_filing" bindtap="uploadSlot" disabled="{{!!uploadingSlot}}">
-          {{uploadingSlot==='agency_filing'?'上传中…':(materials.agency_filing?'重新上传':'上传备案')}}
-        </button>
-      </view>
-
-      <button class="sm-button sm-outline kyc-verify-btn" data-step="agency" bindtap="tapVerify" disabled="{{!!verifying}}">
-        <sm-icon wx:if="{{verifying==='agency'}}" name="loader-circle" size="16" spin/>
-        {{verifying==='agency'?'正在核验机构资质…':'机审核验中介机构资质'}}
-      </button>
-
-      <view wx:if="{{agencyCheck && agencyCheck.agency}}" class="kyc-check-card">
-        <view class="kyc-check-head">
-          <text>中介机构机审结果</text>
-          <text class="kyc-status-pill kyc-st-{{agencyCheck.agency.status}}">{{agencyCheck.agency.status==='passed'?'通过':agencyCheck.agency.status==='warning'?'需关注':'未通过'}}</text>
-        </view>
-        <view wx:for="{{agencyCheck.agency.checks}}" wx:key="code" class="kyc-check-row">
-          <text class="kyc-dot kyc-dot-{{item.status}}"/>
-          <view class="grow">
-            <view class="kyc-check-label">{{item.label}}</view>
-            <view class="sm-caption">{{item.detail}}</view>
-          </view>
-        </view>
-      </view>
-    </block>
-  </view>
-
-  <!-- Step 4: Pre-audit Summary & Submit -->
-  <view wx:else class="kyc-panel">
-    <view class="kyc-heading">入驻预审总览</view>
-    <view class="kyc-summary-card">
-      <view class="kyc-sum-row"><text class="sm-caption">入驻角色</text><text>{{form.brokerType==='agency'?'房产中介':'个人经纪人'}}</text></view>
-      <view class="kyc-sum-row"><text class="sm-caption">姓名 / 城市</text><text>{{form.name}} · {{form.city}}{{form.serviceArea?' · '+form.serviceArea:''}}</text></view>
-      <view class="kyc-sum-row"><text class="sm-caption">行业资格证</text><text>{{certTypeLabel}} · {{form.certNo}}</text></view>
-      <view wx:if="{{form.brokerType==='agency'}}" class="kyc-sum-row"><text class="sm-caption">所属机构</text><text>{{form.organization}}{{form.storeName?' · '+form.storeName:''}}</text></view>
+    <view class="sm-field">
+      <label class="sm-field-label">证书编号 / 从业卡号</label>
+      <input class="sm-input {{errors.certNo?'sm-input-error':''}}" value="{{form.certNo}}" data-key="certNo" bindinput="onInput" placeholder="上传证书自动识别，可核对修改" maxlength="40"/>
+      <view wx:if="{{errors.certNo}}" class="sm-field-error">{{errors.certNo}}</view>
     </view>
 
-    <view wx:if="{{fullCheck}}" class="kyc-check-card">
-      <view class="kyc-check-head">
-        <text>{{fullCheck.provider==='sandbox'?'隔离联调 · 模拟结果':'材料预检 · 待人工审核'}}</text>
-        <text class="kyc-status-pill kyc-st-{{fullCheck.overall_status}}">{{fullCheck.passed?(fullCheck.overall_status==='warning'?'初审通过（含提示）':'初审通过'):'存在拦截项'}}</text>
-      </view>
-      <view class="kyc-check-row">
-        <text class="kyc-dot kyc-dot-{{fullCheck.identity.status}}"/>
-        <view class="grow">
-          <view class="kyc-check-label">身份与实名核验</view>
-          <view class="sm-caption">{{fullCheck.identity.id_masked}} · {{fullCheck.identity.status==='passed'?'预检通过':fullCheck.identity.status==='warning'?'待人工复核':'存在问题'}}</view>
-        </view>
-      </view>
-      <view class="kyc-check-row">
-        <text class="kyc-dot kyc-dot-{{fullCheck.qualification.status}}"/>
-        <view class="grow">
-          <view class="kyc-check-label">行业资格证核验</view>
-          <view class="sm-caption">{{fullCheck.qualification.cert_no}} · 持证姓名{{fullCheck.qualification.name_matched?'一致':'不符'}}</view>
-        </view>
-      </view>
-      <view wx:if="{{form.brokerType==='agency'}}" class="kyc-check-row">
-        <text class="kyc-dot kyc-dot-{{fullCheck.agency.status}}"/>
-        <view class="grow">
-          <view class="kyc-check-label">中介机构资质核验</view>
-          <view class="sm-caption">{{fullCheck.agency.credit_code}} · {{fullCheck.agency.business_scope_matched?'含房地产经纪范围':'经营范围不符'}}</view>
-        </view>
-      </view>
-      <view wx:for="{{fullCheck.blockers}}" wx:key="*this" class="kyc-alert kyc-alert-danger">{{item}}</view>
-      <view wx:for="{{fullCheck.warnings}}" wx:key="*this" class="kyc-alert kyc-alert-warn">{{item}}</view>
+    <view class="sm-field">
+      <label class="sm-field-label">证书有效期（选填）</label>
+      <input class="sm-input" value="{{form.certValidUntil}}" data-key="certValidUntil" bindinput="onInput" placeholder="例如：2029-12-31 或 长期" maxlength="40"/>
     </view>
-
-    <button class="sm-button sm-outline kyc-verify-btn" data-step="all" bindtap="tapVerify" disabled="{{!!verifying}}">
-      <sm-icon wx:if="{{verifying==='all'}}" name="loader-circle" size="16" spin/>
-      {{verifying==='all'?'正在重新预审…':'刷新机审预检结果'}}
-    </button>
 
     <checkbox-group bindchange="onAgree">
       <label class="sm-consent">
         <checkbox value="yes" checked="{{agreed}}" color="#263a76" disabled="{{submitting}}"/>
-        <text><text wx:if="{{previousCity}}">我确认换城后原委托停止，需重新审核和授权。</text>我已阅读并同意《房产经纪人执业与合规服务约定》，承诺提交的身份证、行业资格证及机构材料真实有效，授权平台进行机审核验及运营人工复审。</text>
+        <text><text wx:if="{{previousCity}}">我确认换城后原委托停止，需重新审核和授权。</text>我已阅读并同意《房产经纪人执业与合规服务约定》，承诺提交的实名与执业证书真实有效，核验通过后即开通接收买卖双方委托。</text>
       </label>
     </checkbox-group>
   </view>
 
-  <view class="kyc-footer">
-    <button class="sm-button sm-outline kyc-foot-btn" bindtap="prevStep" disabled="{{submitting || !!verifying}}">
-      {{stepIndex===0?'取消':'上一步'}}
+  <view wx:if="{{!kycLoading}}" class="kyc-footer">
+    <button class="sm-button sm-outline kyc-foot-btn" bindtap="cancel" disabled="{{submitting || verifying}}">
+      取消
     </button>
     <button
-      wx:if="{{step!=='submit'}}"
+      wx:if="{{mode==='kyc' || step==='identity'}}"
       class="sm-button sm-button-primary kyc-foot-btn"
-      bindtap="nextStep"
-      disabled="{{submitting || !!verifying || !!uploadingSlot}}"
+      bindtap="submitIdentityStep"
+      disabled="{{verifying || submitting || !!uploadingSlot || !!ocrSlot || !kycAgreed}}"
     >
-      {{verifying?'核验中…':'下一步'}}
+      <sm-icon wx:if="{{verifying}}" name="loader-circle" tone="inverse" size="16" spin/>
+      {{verifying?'核验中…':(mode==='kyc'?'确认并核验':'下一步')}}
     </button>
     <button
       wx:else
       class="sm-button sm-button-primary kyc-foot-btn"
       bindtap="submitApplication"
-      disabled="{{submitting || !!verifying || !agreed || (fullCheck && !fullCheck.passed)}}"
+      disabled="{{submitting || verifying || !!uploadingSlot || !!ocrSlot || !agreed}}"
     >
       <sm-icon wx:if="{{submitting}}" name="loader-circle" tone="inverse" size="16" spin/>
-      {{submitting?'正在提交…':(isResubmit?'补正并重新提交':'提交运营审核')}}
+      {{submitting?'正在认证…':(previousCity?'提交城市变更':'完成认证并开通接单')}}
     </button>
   </view>
 </view>

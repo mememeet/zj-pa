@@ -321,6 +321,26 @@ export async function uploadBrokerMaterial(
   else throw Error("云端上传授权暂不可用。");
   return call<BrokerMaterialRef>("brokerMaterialCommit", { id: intent.id, fileId });
 }
+export interface BrokerOcrResult {
+  provider: string;
+  slot: "id_card_front" | "id_card_back" | "qualification_cert";
+  ok: boolean;
+  name?: string;
+  idNumber?: string;
+  validUntil?: string;
+  authority?: string;
+  certType?: "national_broker" | "national_associate" | "local_card";
+  certNo?: string;
+  holderName?: string;
+  warnings?: string[];
+  reason?: string;
+}
+export async function ocrBrokerMaterial(
+  slot: "id_card_front" | "id_card_back" | "qualification_cert",
+  materialId: string,
+) {
+  return call<BrokerOcrResult>("brokerOcrMaterial", { slot, materialId });
+}
 export async function verifyBrokerStep(payload: Record<string, unknown>) {
   return call<BrokerStepVerifyResult>("brokerVerifyStep", payload);
 }

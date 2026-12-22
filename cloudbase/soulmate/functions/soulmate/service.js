@@ -77,6 +77,7 @@ const publicOps = new Set([
   "brokerMaterialIntent",
   "brokerMaterialCommit",
   "brokerMaterialUrl",
+  "brokerOcrMaterial",
   "brokerVerifyStep",
   "creditProfile",
   "creditFeedback",
@@ -134,10 +135,13 @@ function createService({
   defaultConnection,
 }) {
   const verifier = brokerVerifier || createBrokerVerifier({ readFileBuffer: readStorageBuffer });
-  async function verificationFor(owner) {
+  async function verificationFor(owner, { allowAnyIsolatedSeat = false } = {}) {
     if (verifier.provider === "sandbox") {
       const seat = await rpc(owner, "reviewInfo", {});
-      requireValue(seat?.isolated && seat.seat === "broker", "模拟核验仅限隔离联调账号。");
+      requireValue(
+        seat?.isolated && (allowAnyIsolatedSeat || seat.seat === "broker"),
+        "模拟核验仅限隔离联调账号。",
+      );
     }
     return verifier;
   }
@@ -338,7 +342,21 @@ function createService({
         const materials = await rpc(owner, "brokerMaterialResolve", {
           materialIds: arg.input.materialIds,
         });
-        const report = await (await verificationFor(owner)).verifyAll({ ...arg.input, materials });
+        const useAccountKyc = arg.input.useAccountKyc === true;
+        let accountKyc = null;
+        if (useAccountKyc) {
+          accountKyc = await rpc(owner, "identityStatus", {});
+          requireValue(accountKyc?.realName === "verified", "请先完成个人实名认证（KYC）。");
+        }
+        const effectiveName = (useAccountKyc && accountKyc?.verifiedName) || arg.input.name;
+        requireValue(Boolean(effectiveName), "请先完成个人实名认证获取本人真实姓名。");
+        const report = await (await verificationFor(owner)).verifyAll({
+          ...arg.input,
+          name: effectiveName,
+          useAccountKyc,
+          accountKyc,
+          materials,
+        });
         if (report.blockers.length > 0) {
           throw new PublicError(report.blockers[0]);
         }
@@ -350,20 +368,26 @@ function createService({
           certQrUrl: _dropQr,
           ...rest
         } = arg.input;
+        const salt =
+          idHashSecret || process.env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt";
         arg.input = {
           ...rest,
-          idCardMasked: maskIdCard(idNumber),
-          idCardHash: hashIdCard(
-            idNumber,
-            idHashSecret || process.env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt",
-          ),
-          idCardEncrypted: sealIdCard(idNumber, box),
+          name: report.identity.ocr_name || effectiveName,
+          useAccountKyc,
+          ...(idNumber
+            ? {
+                idCardMasked: maskIdCard(idNumber),
+                idCardHash: hashIdCard(idNumber, salt),
+                idCardEncrypted: sealIdCard(idNumber, box),
+              }
+            : {}),
           idCardValidUntil: report.identity.valid_until || rest.idCardValidUntil || "",
           certValidUntil: report.qualification.valid_until || rest.certValidUntil || "",
           materials,
           verification: report,
           verificationRef: rest.certNo,
           covenantVersion: "broker-kyc-v2",
+          autoApprove: true,
         };
       }
       if (action === "listings")
@@ -723,7 +747,15 @@ function createService({
       return call(op);
     }
     if (extras.isExtraOp(op))
-      return extras.dispatchExtra(op, arg, { id, string, requireValue, call });
+      return extras.dispatchExtra(op, arg, {
+        id,
+        string,
+        requireValue,
+        call,
+        getVerifier: () => verificationFor(owner, { allowAnyIsolatedSeat: true }),
+        box,
+        idHashSecret,
+      });
     if (op === "acceptCharter") {
       arg.version = string(arg.version || "", 20);
       requireValue(arg.agreed === true, "请先勾选同意《知己社区公约》。");
@@ -784,6 +816,21 @@ function createService({
     if (op === "brokerMaterialUrl") {
       id(arg.id);
     }
+    if (op === "brokerOcrMaterial") {
+      const slot = string(arg.slot || "", 40);
+      requireValue(
+        ["id_card_front", "id_card_back", "qualification_cert"].includes(slot),
+        "当前证照类型不支持自动识别。",
+      );
+      const materialId = id(arg.materialId);
+      const materials = await rpc(owner, "brokerMaterialResolve", {
+        materialIds: { [slot]: materialId },
+      });
+      const v = await verificationFor(owner, {
+        allowAnyIsolatedSeat: slot === "id_card_front" || slot === "id_card_back",
+      });
+      return v.ocrMaterial({ slot, file: materials[slot] });
+    }
     if (op === "brokerVerifyStep") {
       const step = string(arg.step || "all", 20);
       requireValue(["identity", "qualification", "agency", "all"].includes(step), "核验步骤无效。");
@@ -801,12 +848,16 @@ function createService({
       const materials = Object.keys(materialIds).length
         ? await rpc(owner, "brokerMaterialResolve", { materialIds })
         : {};
+      const useAccountKyc = arg.useAccountKyc === true;
+      const accountKyc = useAccountKyc ? await rpc(owner, "identityStatus", {}) : null;
       return (await verificationFor(owner)).verifyStep(step, {
-        brokerType: arg.brokerType === "individual" ? "individual" : "agency",
-        name: string(arg.name || "", 30),
+        brokerType: arg.brokerType === "agency" ? "agency" : "individual",
+        useAccountKyc,
+        accountKyc,
+        name: string(arg.name || accountKyc?.verifiedName || "", 30),
         idNumber: string(arg.idNumber || "", 30).toUpperCase(),
-        idCardValidUntil: string(arg.idCardValidUntil || "", 40),
-        certType: string(arg.certType || "", 30),
+        idCardValidUntil: string(arg.idCardValidUntil || accountKyc?.idCardValidUntil || "", 40),
+        certType: string(arg.certType || "national_broker", 30),
         certNo: string(arg.certNo || "", 40),
         certValidUntil: string(arg.certValidUntil || "", 40),
         certQrUrl: string(arg.certQrUrl || "", 500),

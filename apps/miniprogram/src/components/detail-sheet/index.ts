@@ -94,8 +94,10 @@ Component({
     compareRows: [],
     openingAsset: "",
     onboardingOpen: false,
+    onboardingMode: "broker" as "broker" | "kyc",
     onboardingBroker: null as unknown,
     onboardingDraft: null as unknown,
+    onboardingIdentity: null as unknown,
   },
   observers: {
     "kind, recordId, assistantId": function (kind: string) {
@@ -478,11 +480,30 @@ Component({
         this.openBrokerOnboarding();
         return;
       }
+      if (action.formId === "kyc-verify") {
+        this.openKycVerify();
+        return;
+      }
       if (action.fields?.length || action.consent) {
         this.showForm(action);
         return;
       }
       await this.perform(action, {}, key);
+    },
+    openKycVerify() {
+      this._positions[this.pageKey()] = this._scroll;
+      this.setData({
+        transition: "slide-in",
+        onboardingOpen: true,
+        onboardingMode: "kyc",
+        onboardingBroker: null,
+        onboardingDraft: null,
+        onboardingIdentity: this._view?.identityInfo || null,
+        form: null,
+        sharing: false,
+        error: "",
+        scrollTop: 0,
+      });
     },
     openBrokerOnboarding() {
       const t = this._view?.thread;
@@ -496,8 +517,10 @@ Component({
       this.setData({
         transition: "slide-in",
         onboardingOpen: true,
+        onboardingMode: "broker",
         onboardingBroker: t?.business?.broker || null,
         onboardingDraft: Object.keys(draft).length ? draft : null,
+        onboardingIdentity: this._view?.identityInfo || null,
         form: null,
         sharing: false,
         error: "",
@@ -511,15 +534,36 @@ Component({
         scrollTop: this._positions[this.pageKey()] || 0,
       });
     },
-    onOnboardingSubmitted(
+    onKycVerified(
+      e: WechatMiniprogram.CustomEvent<{
+        identity?: import("../../lib/detail-settings").IdentityInfo;
+      }>,
+    ) {
+      const identity = e.detail?.identity;
+      if (identity && this._view) {
+        this._view.identityInfo = identity;
+        this._view.render();
+        this.paint();
+      }
+      this.setData({
+        transition: "slide-back",
+        onboardingOpen: false,
+        scrollTop: 0,
+      });
+    },
+    async onOnboardingSubmitted(
       e: WechatMiniprogram.CustomEvent<{ state?: import("../../lib/api").Thread }>,
     ) {
       const nextState = e.detail?.state;
       if (nextState && this._view) {
         this._view.thread = nextState;
         this.triggerEvent("threadchange", nextState);
-        this._view.render();
-        this.paint();
+        if (nextState.business?.broker?.status === "approved" && this._view.kind === "broker") {
+          await this.navigate("broker");
+        } else {
+          this._view.render();
+          this.paint();
+        }
       }
       this.setData({
         transition: "slide-back",

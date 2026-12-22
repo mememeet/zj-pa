@@ -9,10 +9,23 @@ function isExtraOp(op) {
   return EXTRA_OPS.has(op);
 }
 
-function dispatchExtra(op, arg, { id, string, requireValue, call }) {
+function dispatchExtra(
+  op,
+  arg,
+  { id, string, requireValue, call, getVerifier, box, idHashSecret },
+) {
   if (op === "propertyPdf") return generatePropertyPdf(arg);
   if (op === "wechatPhone") return resolveWechatPhone(arg.code);
-  if (op === "submitKyc") return submitKycVerification(arg, { string, requireValue, call });
+  if (op === "submitKyc")
+    return submitKycVerification(arg, {
+      id,
+      string,
+      requireValue,
+      call,
+      getVerifier,
+      box,
+      idHashSecret,
+    });
   if (op === "submitPropertyInquiry") {
     id(arg.assistantId);
     requireValue(arg.agreed === true, "请先勾选确认提交咨询意向。");

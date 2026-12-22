@@ -297,6 +297,31 @@ async function callTencentApi({
   return json.Response;
 }
 
+function resolveTencentCreds(env = process.env) {
+  if (env.BROKER_VERIFY_SECRET_ID && env.BROKER_VERIFY_SECRET_KEY) {
+    return {
+      secretId: env.BROKER_VERIFY_SECRET_ID.trim(),
+      secretKey: env.BROKER_VERIFY_SECRET_KEY.trim(),
+      sessionToken: undefined,
+    };
+  }
+  if (env.TENCENTCLOUD_SECRET_ID && env.TENCENTCLOUD_SECRET_KEY) {
+    return {
+      secretId: env.TENCENTCLOUD_SECRET_ID.trim(),
+      secretKey: env.TENCENTCLOUD_SECRET_KEY.trim(),
+      sessionToken: undefined,
+    };
+  }
+  if (env.TENCENTCLOUD_SECRETID && env.TENCENTCLOUD_SECRETKEY) {
+    return {
+      secretId: env.TENCENTCLOUD_SECRETID.trim(),
+      secretKey: env.TENCENTCLOUD_SECRETKEY.trim(),
+      sessionToken: env.TENCENTCLOUD_SESSIONTOKEN || undefined,
+    };
+  }
+  return null;
+}
+
 function createSandboxAdapter() {
   return {
     name: "sandbox",
@@ -309,18 +334,23 @@ function createSandboxAdapter() {
           warnings: ["IMAGE_BLURRY"],
         };
       }
-      const ocrName = hint.includes("NAME_MISMATCH")
-        ? `${claimedName || "张三"}（不符）`
-        : claimedName || "";
-      const validUntil = hint.includes("EXPIRED")
-        ? "2020.01.01-2023.01.01"
-        : claimedValidUntil || "2020.05.01-2030.05.01";
+      const ocrName = frontFile?.file_id
+        ? hint.includes("NAME_MISMATCH")
+          ? `${claimedName || "张三"}（不符）`
+          : claimedName || ""
+        : "";
+      const ocrIdNumber = frontFile?.file_id ? claimedIdNumber || "" : "";
+      const validUntil = backFile?.file_id
+        ? hint.includes("EXPIRED")
+          ? "2020.01.01-2023.01.01"
+          : claimedValidUntil || "2020.05.01-2030.05.01"
+        : claimedValidUntil || "";
       return {
         ok: true,
         name: ocrName,
-        idNumber: claimedIdNumber || "",
+        idNumber: ocrIdNumber,
         validUntil,
-        authority: "公安机关居民身份证签发中心",
+        authority: backFile?.file_id ? "公安机关居民身份证签发中心" : "",
         warnings: hint.includes("COPY") ? ["疑似复印件或屏幕翻拍，请人工复核原件。"] : [],
       };
     },
@@ -392,9 +422,10 @@ function createSandboxAdapter() {
 }
 
 function createTencentCloudAdapter({ env, readFileBuffer }) {
-  const secretId = env.BROKER_VERIFY_SECRET_ID || env.TENCENTCLOUD_SECRETID;
-  const secretKey = env.BROKER_VERIFY_SECRET_KEY || env.TENCENTCLOUD_SECRETKEY;
-  const sessionToken = env.BROKER_VERIFY_SECRET_ID ? undefined : env.TENCENTCLOUD_SESSIONTOKEN;
+  const creds = resolveTencentCreds(env) || {};
+  const secretId = creds.secretId;
+  const secretKey = creds.secretKey;
+  const sessionToken = creds.sessionToken;
   const region = env.BROKER_VERIFY_REGION || "ap-shanghai";
 
   async function toBase64(file) {
@@ -408,24 +439,39 @@ function createTencentCloudAdapter({ env, readFileBuffer }) {
   return {
     name: "tencent-cloud",
     async ocrIdCard({ frontFile, backFile, claimedValidUntil }) {
-      const frontBase64 = await toBase64(frontFile);
-      const front = await callTencentApi({
-        secretId,
-        secretKey,
-        sessionToken,
-        service: "ocr",
-        host: "ocr.tencentcloudapi.com",
-        action: "IDCardOCR",
-        version: "2018-11-19",
-        region,
-        payload: {
-          ImageBase64: frontBase64,
-          CardSide: "FRONT",
-          Config: JSON.stringify({ CopyWarn: true, ReshootWarn: true, BorderCheckWarn: true }),
-        },
-      });
+      let name = "";
+      let idNumber = "";
       let validUntil = claimedValidUntil || "";
       let authority = "";
+      const warnings = [];
+      if (frontFile?.file_id) {
+        const frontBase64 = await toBase64(frontFile);
+        const front = await callTencentApi({
+          secretId,
+          secretKey,
+          sessionToken,
+          service: "ocr",
+          host: "ocr.tencentcloudapi.com",
+          action: "IDCardOCR",
+          version: "2018-11-19",
+          region,
+          payload: {
+            ImageBase64: frontBase64,
+            CardSide: "FRONT",
+            Config: JSON.stringify({ CopyWarn: true, ReshootWarn: true, BorderCheckWarn: true }),
+          },
+        });
+        name = front.Name || "";
+        idNumber = front.IdNum || "";
+        if (front.AdvancedInfo) {
+          try {
+            const adv = JSON.parse(front.AdvancedInfo);
+            if (Array.isArray(adv.WarnInfos) && adv.WarnInfos.length) {
+              warnings.push("证件存在翻拍/复印/边框异常告警，请上传清晰原件照片。");
+            }
+          } catch {}
+        }
+      }
       if (backFile?.file_id) {
         const backBase64 = await toBase64(backFile);
         const back = await callTencentApi({
@@ -442,19 +488,10 @@ function createTencentCloudAdapter({ env, readFileBuffer }) {
         validUntil = back.ValidDate || validUntil;
         authority = back.Authority || "";
       }
-      const warnings = [];
-      if (front.AdvancedInfo) {
-        try {
-          const adv = JSON.parse(front.AdvancedInfo);
-          if (Array.isArray(adv.WarnInfos) && adv.WarnInfos.length) {
-            warnings.push("证件存在翻拍/复印/边框异常告警，需运营人工重点复核。");
-          }
-        } catch {}
-      }
       return {
         ok: true,
-        name: front.Name || "",
-        idNumber: front.IdNum || "",
+        name,
+        idNumber,
         validUntil,
         authority,
         warnings,
@@ -521,6 +558,12 @@ function createTencentCloudAdapter({ env, readFileBuffer }) {
       const detectedName =
         text.match(/(?:姓\s*名|持证人)[:：\s]*([\u4e00-\u9fa5·]{2,12})/)?.[1] ||
         (holderName && text.includes(holderName) ? holderName : "");
+      const detectedValidUntil =
+        text.match(
+          /(?:有效期(?:至)?|有效期限)[:：\s]*((?:长期|永久|\d{4}[./-]\d{1,2}[./-]\d{1,2}(?:\s*[-至到]\s*(?:长期|\d{4}[./-]\d{1,2}[./-]\d{1,2}))?))/,
+        )?.[1] ||
+        validUntil ||
+        "";
       return {
         ok: true,
         certType:
@@ -532,7 +575,7 @@ function createTencentCloudAdapter({ env, readFileBuffer }) {
               : "national_broker"),
         certNo: detectedNo,
         holderName: detectedName,
-        validUntil: validUntil || "",
+        validUntil: detectedValidUntil,
         rawTextMatched: !holderName || text.includes(holderName),
       };
     },
@@ -573,6 +616,7 @@ module.exports = {
   sealIdCard,
   validateQrUrl,
   checkItem,
+  resolveTencentCreds,
   createSandboxAdapter,
   createTencentCloudAdapter,
 };
