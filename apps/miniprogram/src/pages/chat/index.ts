@@ -6,7 +6,6 @@ import {
   acknowledgeSend,
   appearance,
   boot,
-  bootstrap,
   call,
   observe,
   requestId,
@@ -25,6 +24,7 @@ import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { intakeCard } from "../../lib/intake";
 import { greetings, intakeForm, prepareIntake } from "../../lib/intake-form";
 import { motion } from "../../lib/motion";
+import { pageBootstrap } from "../../lib/opening";
 import { clearOverview, overviewState } from "../../lib/overview";
 import { searchPresentation, visualReplies } from "../../lib/property-cards";
 import type { Choice } from "../../lib/property-choice";
@@ -176,7 +176,7 @@ Page({
       sendVersion = this._sendVersion,
       id = this.data.id;
     try {
-      const [, thread] = await Promise.all([bootstrap(), call("state", { assistantId: id })]);
+      const [, thread] = await Promise.all([pageBootstrap(), call("state", { assistantId: id })]);
       void overviewState().catch(() => undefined);
       if (!this._alive || generation !== this._generation || sendVersion !== this._sendVersion)
         return;

@@ -1,13 +1,13 @@
-<view class="opening theme-{{appearance}}" catchtouchmove="hold" catchtap="hold">
-  <view class="curtain {{stage?'reveal':''}}"/>
+<view wx:if="{{visible}}" class="opening theme-{{appearance}} {{leaving?'leaving':''}}" catchtouchmove="hold" catchtap="hold">
+  <view class="curtain" bindanimationend="finish"/>
   <view wx:if="{{stage}}" class="stage" style="{{stage}}">
     <view class="brand" aria-label="知己 soulmate">
       <image class="mark light" src="/assets/opening-mark.png"/>
       <image class="mark dark" src="/assets/opening-mark-on-dark.png"/>
-      <view class="companion">
+      <view class="companion {{landing?'':'in-place'}}">
         <view class="hop">
           <image class="heart" src="/assets/opening-heart.png"/>
-          <image class="eyes" src="/assets/opening-eyes.png" bindanimationend="finish"/>
+          <image class="eyes" src="/assets/opening-eyes.png" bindanimationend="greeted"/>
         </view>
       </view>
     </view>
@@ -15,5 +15,6 @@
       <view class="welcome">欢迎进入</view>
       <view class="motto" aria-label="平权世界，真我空间"><text class="first">平权世界</text><text class="second">，真我空间</text></view>
     </view>
+    <view wx:if="{{stalled}}" class="reconnect">连接时间较长<button bindtap="retry">重试</button></view>
   </view>
 </view>

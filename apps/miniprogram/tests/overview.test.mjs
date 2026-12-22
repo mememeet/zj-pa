@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { build } from "esbuild";
 
 async function load(file, handler, extra = {}) {
-  let definition;
+  let definition, app;
   const storage = new Map(),
     calls = [],
     navigation = [];
@@ -37,7 +37,10 @@ async function load(file, handler, extra = {}) {
     },
   };
   const compiled = await build({
-    entryPoints: [new URL("../src/" + file, import.meta.url).pathname],
+    stdin: {
+      contents: `import "./app"; import "./${file}";`,
+      resolveDir: new URL("../src/", import.meta.url).pathname,
+    },
     bundle: true,
     write: false,
     platform: "neutral",
@@ -52,6 +55,7 @@ async function load(file, handler, extra = {}) {
   vm.runInNewContext(compiled.outputFiles[0].text, {
     module: { exports: {} },
     wx,
+    App: (d) => (app = d),
     Page: (d) => (definition = d),
     Component: (d) => (definition = d),
     setTimeout,
@@ -73,7 +77,7 @@ async function load(file, handler, extra = {}) {
     Object.assign(instance.data, patch);
     done?.();
   };
-  return { instance, wx, calls, storage, navigation };
+  return { instance, app, wx, calls, storage, navigation };
 }
 const thread = (id) => ({
   assistant: { id, name: id, role: "buyer", facts: {}, draft: "" },
@@ -394,15 +398,52 @@ test("home restores a draft only after the server identifies its owner", async (
   assert.equal(instance.data.text, "private");
 });
 
-test("first visits and upgrades see the new opening once, even after leaving midway", async () => {
-  const { instance, storage } = await load("pages/home/index.ts", () => ({}));
-  for (const previous of [undefined, true]) {
-    storage.set("soulmate:opening", previous);
-    instance.onLoad();
-    assert.equal(instance.data.opening, true);
-    instance.onHide();
-    assert.equal(instance.data.opening, false);
-    instance.onLoad();
-    assert.equal(instance.data.opening, false);
-  }
+test("home starts the overview during the same foreground bootstrap and waits for both", async () => {
+  const user = Promise.withResolvers();
+  const overview = Promise.withResolvers();
+  const { app, instance, storage, calls } = await load("pages/home/index.ts", ({ op }) =>
+    op === "bootstrap" ? user.promise : overview.promise,
+  );
+  storage.set("soulmate:entered", true);
+  app.onShow();
+  const reading = instance.refresh();
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    calls.map(({ op }) => op),
+    ["bootstrap", "overviewState"],
+  );
+  overview.resolve({ name: "小安", draftScope: "demo" });
+  await new Promise(setImmediate);
+  assert.equal(instance.data.loading, true);
+  user.resolve({ assistants: [], preferences: {} });
+  await reading;
+  assert.equal(instance.data.loading, false);
+  assert.equal(instance.data.name, "小安");
+  await instance.refresh();
+  assert.equal(calls.filter(({ op }) => op === "bootstrap").length, 2);
+});
+
+test("a failed home read releases the opening with a retryable error", async () => {
+  const { instance } = await load("pages/home/index.ts", async ({ op }) => {
+    if (op === "overviewState") throw Error("offline");
+    return { assistants: [], preferences: {} };
+  });
+  await instance.refresh();
+  assert.equal(instance.data.loading, false);
+  assert.ok(instance.data.error);
+});
+
+test("a fast foreground read can finish before the page mounts without a second account request", async () => {
+  const { app, instance, storage, calls } = await load("pages/home/index.ts", async ({ op }) =>
+    op === "bootstrap" ? { assistants: [], preferences: {} } : { name: "小安" },
+  );
+  storage.set("soulmate:entered", true);
+  app.onShow();
+  await new Promise(setImmediate);
+  await instance.refresh();
+  assert.deepEqual(
+    calls.map(({ op }) => op),
+    ["bootstrap", "overviewState"],
+  );
+  assert.equal(instance.data.loading, false);
 });

@@ -1,7 +1,8 @@
-import { appearance, boot, bootstrap, call, reset, toast } from "../../lib/api";
+import { appearance, boot, call, reset, toast } from "../../lib/api";
 import { COMMUNITY_CHARTER } from "../../lib/credit";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { rubberBand, Spring } from "../../lib/motion";
+import { pageBootstrap } from "../../lib/opening";
 import type { OverviewResult } from "../../lib/overview";
 import {
   askOverview,
@@ -11,9 +12,6 @@ import {
   routeOverview,
 } from "../../lib/overview";
 import { navigationLayout } from "../../lib/theme";
-
-const openingKey = "soulmate:opening";
-const openingVersion = "v4";
 
 Page({
   data: {
@@ -58,8 +56,6 @@ Page({
   },
   onLoad() {
     this.onResize();
-    const opening = wx.getStorageSync(openingKey) !== openingVersion;
-    if (opening) wx.setStorageSync(openingKey, openingVersion);
     this._alive = true;
     this._x = new Spring();
     this._y = new Spring();
@@ -67,7 +63,6 @@ Page({
     this._x.value = Number.isFinite(saved.x) ? Math.max(-48, Math.min(48, saved.x)) : 0;
     this._y.value = Number.isFinite(saved.y) ? Math.max(-48, Math.min(48, saved.y)) : 0;
     this.setData({
-      opening,
       cameraX: this._x.value,
       cameraY: this._y.value,
       hint: !wx.getStorageSync("soulmate:map:explored"),
@@ -106,11 +101,10 @@ Page({
     this._resolveCharter = undefined;
     if (this.data.charterMode) this.setData({ charterMode: "" });
   },
-  finishOpening() {
-    if (this.data.opening) this.setData({ opening: false });
+  openingVisibility(e: WechatMiniprogram.CustomEvent<{ visible: boolean }>) {
+    this.setData({ opening: e.detail.visible });
   },
   onHide() {
-    this.finishOpening();
     this.closeCharter();
     clearNotice(this);
     this._visible = false;
@@ -127,13 +121,14 @@ Page({
     this._y?.stop();
   },
   async refresh() {
+    const read = {};
+    this._read = read;
     this.setData({ loading: true, error: "" });
     const cached = boot();
     if (cached) this.setData({ name: cached.overview?.name || "" });
     try {
-      await bootstrap();
-      const overview = await overviewState();
-      if (!this._alive) return;
+      const [, overview] = await Promise.all([pageBootstrap(), overviewState()]);
+      if (!this._alive || this._read !== read) return;
       wx.setStorageSync("soulmate:entered", true);
       const draftKey = overview.draftScope
         ? "soulmate:overview:homeDraft:" + overview.draftScope
@@ -151,7 +146,7 @@ Page({
         loading: false,
       });
     } catch (e) {
-      if (this._alive)
+      if (this._alive && this._read === read)
         this.setData({
           loading: false,
           error: e instanceof Error ? e.message : "暂时无法加载，请重试。",

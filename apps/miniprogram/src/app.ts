@@ -1,4 +1,5 @@
-import { appearance, bootstrap } from "./lib/api";
+import { appearance } from "./lib/api";
+import { requestOpening } from "./lib/opening";
 import { initialize } from "./lib/transport";
 
 App({
@@ -8,6 +9,6 @@ App({
     wx.onThemeChange(() => appearance());
   },
   onShow() {
-    if (wx.getStorageSync("soulmate:entered")) void bootstrap().catch(() => undefined);
+    requestOpening();
   },
 });

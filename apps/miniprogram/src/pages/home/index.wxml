@@ -22,4 +22,4 @@
     <button class="sm-button" bindtap="closeCharter">暂时返回</button>
   </view></view>
 </sm-sheet>
-<detail-sheet id="details" kind="{{sheet}}" bindclose="close" bindlogout="logout" bindappearance="appearance"/><sm-overview-name id="overview-name" open="{{nameRequired}}" bindconfirm="named"/><sm-feedback/><sm-opening wx:if="{{opening}}" appearance="{{appearance}}" bindfinish="finishOpening"/></view>
+<detail-sheet id="details" kind="{{sheet}}" bindclose="close" bindlogout="logout" bindappearance="appearance"/><sm-overview-name id="overview-name" open="{{nameRequired}}" bindconfirm="named"/><sm-feedback/><sm-opening appearance="{{appearance}}" waiting="{{loading}}" bindretry="refresh" bindvisibility="openingVisibility"/></view>

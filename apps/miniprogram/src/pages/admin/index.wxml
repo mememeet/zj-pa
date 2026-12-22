@@ -1,1 +1,1 @@
-<view class="sm-shell theme-{{appearance}}"><detail-sheet kind="{{kind}}" bindclose="close"/><sm-feedback/></view>
+<view class="sm-shell theme-{{appearance}}"><detail-sheet kind="{{kind}}" bindclose="close"/><sm-feedback/><sm-opening appearance="{{appearance}}" waiting="{{!kind}}" bindretry="onLoad"/></view>

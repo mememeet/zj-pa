@@ -23,6 +23,7 @@
     "detail-sheet": "/components/detail-sheet/index",
     "sm-icon": "/components/sm-icon/index",
     "sm-state": "/components/sm-state/index",
+    "sm-opening": "/components/sm-opening/index",
     "sm-feedback": "/components/sm-feedback/index",
     "sm-sheet": "/components/sm-sheet/index",
     "sm-sidebar": "/components/sm-sidebar/index",

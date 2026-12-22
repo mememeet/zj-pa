@@ -264,5 +264,5 @@
       </view>
     </scroll-view>
   </sm-sheet>
-  <sm-feedback/>
+  <sm-feedback/><sm-opening appearance="{{appearance}}" waiting="{{loading}}" bindretry="refresh"/>
 </view>

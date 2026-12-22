@@ -1,10 +1,11 @@
-import { appearance, bootstrap, toast } from "../../lib/api";
+import { appearance, toast } from "../../lib/api";
+import { pageBootstrap } from "../../lib/opening";
 
 Page({
   data: { kind: "", appearance: "system" },
   async onLoad() {
     try {
-      const session = await bootstrap();
+      const session = await pageBootstrap();
       if (!session.brokerReviewer) throw Error("当前账号没有审核权限。");
       this.setData({
         appearance: appearance(session.preferences.appearance),

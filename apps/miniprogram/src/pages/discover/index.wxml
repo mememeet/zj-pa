@@ -13,5 +13,5 @@
   </block>
   <block wx:else><text>项目资料已更新或链接已失效。</text><button class="sm-button sm-outline" bindtap="home">回到首页</button></block>
  </view>
- <sm-feedback/>
+ <sm-feedback/><sm-opening appearance="{{appearance}}" waiting="{{loading}}" bindretry="loadProject"/>
 </view>
