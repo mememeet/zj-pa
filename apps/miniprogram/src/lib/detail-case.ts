@@ -211,6 +211,12 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     handling = object(data[`handling_${c.side}`]);
   const party = c.side === "buyer" || c.side === "seller",
     ended = endedCase(c);
+  const canDecline =
+    c.side === "seller" &&
+    c.status === "consulting" &&
+    !data.seller_confirmed &&
+    !data.conversation_open &&
+    !data.consensus_at;
   const brokers: Field = {
     key: "broker",
     label: "经纪人",
@@ -254,6 +260,8 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     view.link("查看完整社区公约", "credit");
   }
   if (party && data.question) view.row("quote", `买家提问 · ${data.question}`);
+  if (party && c.status === "closed" && typeof data.close_reason === "string" && data.close_reason)
+    view.row("fact", "结束原因", data.close_reason);
   for (const message of c.messages) {
     const source =
       (
@@ -297,7 +305,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     if (data.conversation_open)
       view.caseAction(c, "发送共同会话消息", "message", {}, fields(["text"]));
     else if (party) {
-      if (!data[`${c.side}_confirmed`])
+      if (!data[`${c.side}_confirmed`]) {
         view.caseAction(
           c,
           "确认本次对接",
@@ -306,7 +314,16 @@ export function renderCase(view: Details, c: CaseSnapshot) {
           [],
           "我已核对当前对接对象与方案。",
         );
-      else
+        if (canDecline)
+          view.caseAction(
+            c,
+            "婉拒本次咨询",
+            "close",
+            {},
+            [{ key: "text", label: "婉拒原因", type: "textarea", required: true }],
+            "我确认结束这次咨询。买家可以看到原因，请勿填写私人信息。",
+          );
+      } else
         view.caseAction(
           c,
           "申请开通会话",
@@ -480,26 +497,27 @@ export function renderCase(view: Details, c: CaseSnapshot) {
         [],
         "当前有效委托已结束，我确认恢复自主找房。",
       );
-    view.caseAction(
-      c,
-      "关闭本次对接",
-      "close",
-      {},
-      data.consensus_at
-        ? [
-            {
-              key: "mutual_release",
-              label: "解除原因类型",
-              required: true,
-              options: [
-                { value: "false", label: "本人提出结束" },
-                { value: "true", label: "双方协商解除" },
-              ],
-            },
-            ...fields(["text"]),
-          ]
-        : fields(["text"]),
-      "关闭本次对接不会自动扣分。未结事项仍可核对。",
-    );
+    if (!canDecline)
+      view.caseAction(
+        c,
+        "关闭本次对接",
+        "close",
+        {},
+        data.consensus_at
+          ? [
+              {
+                key: "mutual_release",
+                label: "解除原因类型",
+                required: true,
+                options: [
+                  { value: "false", label: "本人提出结束" },
+                  { value: "true", label: "双方协商解除" },
+                ],
+              },
+              ...fields(["text"]),
+            ]
+          : fields(["text"]),
+        "关闭本次对接不会自动扣分。未结事项仍可核对。",
+      );
   }
 }

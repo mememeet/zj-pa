@@ -208,6 +208,31 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
   await close.run({ mutual_release: "true", text: "协商解除" });
   assert.equal(calls.at(-1).input.input.data.mutual_release, true);
 
+  const cases = thread.journeys.cases;
+  cases.push({
+    ...cases[0],
+    id: "new-request",
+    side: "seller",
+    status: "consulting",
+    data: { question: "可以看房吗？" },
+  });
+  await view.load("case", "new-request");
+  const choices = [...view.actions.values()];
+  const accept = choices.findIndex((a) => a.label === "确认本次对接");
+  assert.ok(accept >= 0);
+  const decline = choices[accept + 1];
+  assert.equal(decline.label, "婉拒本次咨询");
+  assert.ok(!choices.some((a) => a.label === "关闭本次对接"));
+  await decline.run({ text: "暂不约看" });
+  const declined = calls.at(-1).input.input;
+  assert.equal(declined.case, "new-request");
+  assert.equal(declined.revision, 4);
+  assert.equal(declined.data.reason, "暂不约看");
+  Object.assign(cases.at(-1), { status: "closed", data: { close_reason: "暂不约看" } });
+  await view.load("case", "new-request");
+  assert.equal(view.rows.find((r) => r.label === "结束原因")?.value, "暂不约看");
+  cases.pop();
+
   await view.load("credit");
   const action = (word) => [...view.actions.values()].find((a) => a.label.startsWith(word));
   assert.ok(view.rows.some((r) => r.label === "累计履约" && r.value === "7 次"));

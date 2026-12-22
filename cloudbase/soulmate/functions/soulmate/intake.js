@@ -1,9 +1,10 @@
 const { criteria, parseTurn, previousFields } = require("./buyer-search");
 const { sellerForm, sellerReply } = require("./seller-home");
+const { receiptTopic, isInquiry, viewingReceipt, contactGuidance } = require("./chat-receipts");
 
 function turnMessage(state, runId) {
-  const sourceId = state.runs.find((r) => r.id === runId)?.message_id;
-  return state.messages.find((m) => m.id === sourceId && m.kind === "user");
+  const sourceId = state.runs?.find((r) => r.id === runId)?.message_id;
+  if (sourceId) return state.messages?.find((m) => m.id === sourceId && m.kind === "user");
 }
 function turnText(state, runId) {
   return turnMessage(state, runId)?.body || "";
@@ -142,7 +143,7 @@ function privateForm(state, runId) {
     return { text: "请核对服务资料，填写至少一项，勿填写证件号码或联系方式。" };
   return { text: "服务资料草稿已保存，尚未提交审核。", profilePatch: patch };
 }
-function intakeReply(raw, state, runId, lib) {
+function intakeReply(raw, state, runId, lib, direct = false) {
   const { profile, ...reply } = raw;
   const form = privateForm(state, runId);
   if (form)
@@ -150,9 +151,24 @@ function intakeReply(raw, state, runId, lib) {
       ...form,
       summaryTopic: state.assistant.role === "broker" ? "service" : "requirements",
     };
+  const source = turnText(state, runId);
+  const topic = receiptTopic(state.assistant.role, source);
   if (state.assistant.role === "seller") {
-    if (!allowsIntake(turnText(state, runId))) delete reply.home;
+    if (!allowsIntake(source)) delete reply.home;
+    const time = reply.home?.viewingTime || reply.home?.showingTime;
+    if (time || topic === "availability") {
+      // A question isn't permission to edit either representation of the time.
+      if (isInquiry(source)) delete reply.home;
+      else if (time) reply.home = { ...reply.home, showingTime: time, viewingTime: time };
+      const result = sellerReply(reply, state, runId, lib);
+      result.text = viewingReceipt(state, result.sellerHome);
+      return result;
+    }
     return sellerReply(reply, state, runId, lib);
+  }
+  if (topic === "contact") {
+    // Only the server's structured lookup can be retained alongside capability status.
+    reply.text = [direct && reply.text, contactGuidance(source)].filter(Boolean).join("\n");
   }
   const buyer = state.assistant.role === "buyer";
   const location = buyer && cityOnly(turnText(state, runId), profile?.city);
@@ -170,4 +186,4 @@ function intakeReply(raw, state, runId, lib) {
   if (Object.keys(patch).length) reply.profilePatch = patch;
   return reply;
 }
-module.exports = { privateForm, intakeReply, profilePatch, criteria, lookupReady };
+module.exports = { privateForm, intakeReply, profilePatch, criteria, lookupReady, turnText };

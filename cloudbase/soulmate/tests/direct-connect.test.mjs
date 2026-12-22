@@ -808,6 +808,23 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
     s.rpc,
   );
   const m3 = m3State.meetups.find((x) => x.title === "临时取消测试");
+  assert.equal(m3State.canScheduleMeetup, true);
+  await s.db.query("UPDATE anjia.listing SET status='withdrawn' WHERE id=$1", [s.listingId]);
+  for (const decision of ["confirm", "counter"]) {
+    await assert.rejects(
+      s.rpc(s.sellerOwner, "directConnect", {
+        assistantId: s.sellerBot,
+        action: "replyMeetup",
+        connectId: connect3Id,
+        meetupId: m3.id,
+        revision: m3.revision,
+        decision,
+        scheduledAt: future2,
+        place: "南门",
+      }),
+      /停止公开/,
+    );
+  }
   const m3Cancel = await directConnect.dispatch(
     s.buyerOwner,
     "directConnect",
@@ -824,6 +841,7 @@ test("no-broker direct connect: isolation, 0-match relaxation, Agent checks, Mod
   );
   assert.equal(m3Cancel.meetups.find((x) => x.id === m3.id).status, "canceled");
   assert.ok(m3Cancel.messages.length >= 6);
+  assert.equal(m3Cancel.canScheduleMeetup, false);
 });
 
 test("three distinct, complete direct recommendations prompt once per demand version, without a fee or penalty", async (t) => {

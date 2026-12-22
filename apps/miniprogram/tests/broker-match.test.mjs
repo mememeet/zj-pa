@@ -16,6 +16,15 @@ async function loadModule(rel) {
   return import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 }
 
+test("the group header distinguishes open requests from canceled and declined history", async () => {
+  const { meetupSummary } = await loadModule("lib/broker-match.ts");
+  const ended = [{ status: "declined" }, { status: "canceled" }];
+  assert.equal(meetupSummary([]), "");
+  assert.equal(meetupSummary(ended), "历史看房 2");
+  assert.equal(meetupSummary([...ended, {status:"countered"}, {status:"confirmed"}]),
+    "看房待确认 1 · 已确认 1");
+});
+
 function mockWx(overrides = {}) {
   const store = new Map();
   const calls = [];

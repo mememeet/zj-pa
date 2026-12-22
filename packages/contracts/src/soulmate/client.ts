@@ -359,6 +359,8 @@ export interface CatalogItem {
 }
 export interface BrokerBoardItem {
   id: string;
+  offered?: boolean;
+  assigned?: boolean;
   demand_id: string;
   revision: number;
   summary: Record<string, string>;
@@ -372,6 +374,7 @@ export interface Demand {
 }
 export interface Listing {
   fit?: PropertyFit;
+  brokerPosted?: boolean;
   id: string;
   title: string;
   city: string;
@@ -449,6 +452,27 @@ export interface SellerHome {
 export function privateHomes(drafts: SellerHome[] = []) {
   return drafts.filter((d) => !d.listing_id);
 }
+
+// Match administrative prefixes only. A district can also be part of a community name.
+function homeLocation({ city, area, block, community }: SellerHome["body"]) {
+  const address = community?.replace(/[\s·，,]+/g, "").replace(/^.{2,8}?(?:省|自治区)/, "") || "";
+  const cityName = city?.trim().replace(/市$/, "") || "";
+  const district = area?.trim().replace(/[区县市旗]$/, "") || "";
+  const suffix = /^(新区|区|市|县|旗)/;
+  const startsWithDistrict = (text: string) =>
+    !!district && text.startsWith(district) && suffix.test(text.slice(district.length));
+  const hasCity =
+    !!cityName &&
+    address.startsWith(cityName) &&
+    (address.startsWith(`${cityName}市`) || startsWithDistrict(address.slice(cityName.length)));
+  const street = hasCity ? address.slice(cityName.length).replace(/^市/, "") : address;
+  const hasArea = startsWithDistrict(street);
+  const rest = hasArea ? street.slice(district.length).replace(suffix, "") : street;
+  return [!hasCity && city, !hasArea && area, block && !rest.startsWith(block) && block, community]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function homeSummary({ body: b }: SellerHome) {
   const area = [b.area, b.block, b.community].filter(Boolean).join(" · ");
   const location = [b.city, area].filter(Boolean).join(" · ");
@@ -456,9 +480,10 @@ export function homeSummary({ body: b }: SellerHome) {
     visible:
       !b.intake ||
       !!b.community ||
+      !!b.viewingTime ||
       !!(area && (b.rooms || b.size || b.netWan || b.askingWan || b.unclassifiedWan || b.price)) ||
       !!(b.photoAssetIds?.length || b.videoAssetIds?.length || b.documentAssetIds?.length),
-    title: b.intake ? location : b.title || location,
+    title: b.intake || !b.title || b.title === location ? homeLocation(b) : b.title,
     layout: [b.size, b.rooms].filter(Boolean).join(" · "),
     publicFields: {
       title: b.title || location,

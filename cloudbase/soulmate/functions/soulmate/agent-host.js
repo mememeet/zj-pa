@@ -9,10 +9,17 @@ const {
 const { metroEvidence } = require("./metro");
 const { displayedItems, viewFor, describeProperty, selectPictures } = require("./property-visuals");
 const { intakeReply, profilePatch, lookupReady } = require("./intake");
+const {
+  receiptTurn,
+  readOnlyReceipt,
+  checklistGuidance,
+  leadReceipt,
+  walkingReceipt,
+} = require("./chat-receipts");
 const { quickIntake, lookupText } = require("./quick-intake");
 const crypto = require("node:crypto");
 const { PublicError } = require("./business");
-const { summarizeProposal } = require("./proposal");
+const { sellerMandate, brokerDraftInput, summarizeProposal } = require("./proposal");
 const { taskInstructions, chatInstructions, withMaterials } = require("./agent.prompt.ts");
 const { parseReply } = require("./reply");
 const failure = "执行暂未完成，请检查连接后重试。";
@@ -82,6 +89,28 @@ function createAgentHost({
   async function info(owner, scope) {
     return call(owner, "jobContext", scope);
   }
+  async function brokerPolicy(owner, state, { text, broker: turn }) {
+    if (!turn) return;
+    let mandate;
+    if (turn.draft && state.business?.broker?.status === "approved") {
+      const panel = await call(owner, "mandates", {
+        assistantId: state.assistant.id,
+        action: "list",
+      });
+      // A single eligible mandate does not resolve "this one" among several clients.
+      const named = panel.work.filter((m) => m.summary.title && text.includes(m.summary.title));
+      if (panel.work.length === 1 || named.length === 1)
+        mandate = sellerMandate(named.length ? named : panel.work, text);
+    }
+    const readOnly = turn.decline || turn.checklist || (turn.draft && !mandate);
+    return {
+      ...turn,
+      mandate,
+      readOnly,
+      allowsAction: (action) =>
+        !readOnly && (mandate ? action === "draftCreate" : action !== "draftCreate"),
+    };
+  }
   async function request(owner, scope, { includeSecret = false, loaded } = {}) {
     const { job, context } = loaded ?? (await info(owner, scope)),
       state = context.state;
@@ -103,6 +132,36 @@ function createAgentHost({
       job.source === "chat"
         ? history.pop()?.body || "请处理我添加的素材。"
         : "请读取本次已授权上下文，完成当前事项核对。";
+    const turn = job.source === "chat" ? receiptTurn(state, job.id) : {};
+    const broker = await brokerPolicy(owner, state, turn);
+    if (broker?.decline) {
+      const { proposals } = await call(owner, "state", { assistantId: scope.assistantId });
+      // A retried refusal must never cancel a later request or an unrelated card.
+      const pending = proposals.filter(
+        (p) =>
+          p.action === "draftCreate" &&
+          p.status === "pending" &&
+          p.created_at < state.messages[sourceIndex].created_at,
+      );
+      if (pending.length === 1)
+        await call(owner, "rejectProposal", { assistantId: scope.assistantId, id: pending[0].id });
+    }
+    let tools = lib.anjiaTools(role, job.source, {
+      hasDemand: !!state.business?.demand?.id,
+      automatic: true,
+      brokerApproved: state.business?.broker?.status === "approved",
+      hasCases: !!state.journeys?.cases?.length,
+    });
+    if (turn.readOnly) tools = tools.filter((t) => t.readOnly && t.name !== "describe_action");
+    if (broker)
+      tools = tools.filter((tool) => {
+        if (["describe_action", "propose_action"].includes(tool.name)) {
+          const action = tool.inputSchema.properties.action;
+          action.enum = action.enum.filter(broker.allowsAction);
+          return action.enum.length > 0;
+        }
+        return tool.readOnly || !(broker.readOnly || broker.draft);
+      });
     return {
       job,
       runtimeOptions: {
@@ -128,12 +187,7 @@ function createAgentHost({
           role: m.kind,
           content: m.body || "我添加了一份素材。",
         })),
-        tools: lib.anjiaTools(role, job.source, {
-          hasDemand: !!state.business?.demand?.id,
-          automatic: true,
-          brokerApproved: state.business?.broker?.status === "approved",
-          hasCases: !!state.journeys?.cases?.length,
-        }),
+        tools,
         turnCheckpoint: job.checkpoint || undefined,
         model: {
           provider:
@@ -156,6 +210,14 @@ function createAgentHost({
   async function tool(owner, scope, name, input, executionId, profile, guideView) {
     const { job, context } = await info(owner, scope);
     const state = context.state;
+    const turn = job.source === "chat" ? receiptTurn(state, job.id) : {};
+    const broker = await brokerPolicy(owner, state, turn);
+    if (
+      (broker?.draft && name === "propose_memory") ||
+      ((broker?.readOnly || turn.readOnly) &&
+        ["describe_action", "propose_action", "propose_memory"].includes(name))
+    )
+      return { ok: false, requiresConfirmation: false, saved: false, readOnly: true };
     if (
       name === "find_properties" &&
       job.source === "chat" &&
@@ -184,6 +246,12 @@ function createAgentHost({
         ["propose_action", "describe_action"].includes(name)
       )
         throw new PublicError("请先完成服务资料审核。");
+      if (
+        broker &&
+        ["describe_action", "propose_action"].includes(name) &&
+        !broker.allowsAction(input.action)
+      )
+        throw new PublicError("请先明确要代拟的房屋，并核对卖家委托范围。");
       if (job.source === "journey") {
         const authorized = job.authorizedContext;
         result =
@@ -208,6 +276,9 @@ function createAgentHost({
             : undefined;
         result = {
           role: state.assistant.role,
+          ...(broker?.readOnly || turn.readOnly ? { readOnly: true } : {}),
+          ...(broker?.checklist ? { privateChecklistSaved: false } : {}),
+          ...(broker?.draft ? { sellerMandate: broker.mandate?.summary || null } : {}),
           ...(sellerCompleteness ? { propertyCompleteness: sellerCompleteness } : {}),
           projectEvidence: context.guides?.map(({ name, facts, citation, item_key, units }) => ({
             name,
@@ -278,6 +349,8 @@ function createAgentHost({
         result = lib.actionDetails[input.action] || {
           notice: "请通过事项详情核对并完成这个操作。",
         };
+        if (broker?.mandate)
+          result = { ...result, input: JSON.stringify({ data: broker.mandate.summary }) };
       } else if (name === "read_case") {
         result = state.journeys.cases.find((c) => c.id === input.id);
         if (!result) throw new PublicError("当前知己没有这个事项的有效授权。");
@@ -531,7 +604,10 @@ function createAgentHost({
           assistantId: scope.assistantId,
           channel: definition.channel,
           action: input.action,
-          input: input.input,
+          input:
+            broker && input.action === "draftCreate"
+              ? brokerDraftInput(broker.mandate, input.input)
+              : input.input,
           label: definition.label,
         };
         // Model-written consent fields have no effect; a later owner action supplies them.
@@ -593,8 +669,19 @@ function createAgentHost({
           "小安还没有完成这次核对，也没有生成待确认建议。请重试，或从事项详情继续。",
         );
       const failures = await call(owner, "jobFailures", scope);
+      const turn = receiptTurn(state, job.id);
+      const broker = turn.broker;
+      const receipt = readOnlyReceipt(
+        state,
+        turn,
+        turn.topic === "contact" && parseTurn(state, job.id),
+      );
+      if (receipt && !failures.blocked)
+        return call(owner, "jobFinish", { ...scope, text: receipt });
       const reply = parseReply(text);
       if (metadata.profile) reply.profile = { ...reply.profile, ...metadata.profile };
+      if (broker?.decline || broker?.checklist || broker?.draft) delete reply.profile;
+      if (turn.retain) reply.text += "\n\n" + checklistGuidance(state);
       if (metadata.home) reply.home = { ...reply.home, ...metadata.home };
       if (!reply.title && typeof metadata.assistantTitle === "string")
         reply.title = metadata.assistantTitle.slice(0, 24);
@@ -604,8 +691,17 @@ function createAgentHost({
           failures.message +
           " 你可以补充信息后再试，或从事项详情继续。";
       const lib = await runtime();
+      // Chat edits only the private time. The separate consultation field requires
+      // an explicit edit in the house details, even if the model supplied both.
+      const intakeLib =
+        state.assistant.role === "seller" && lib.SELLER_DETAIL_KEYS
+          ? {
+              SELLER_DETAIL_KEYS: lib.SELLER_DETAIL_KEYS.filter((key) => key !== "showingTime"),
+              extractSellerStructuredPatch: lib.extractSellerStructuredPatch,
+            }
+          : lib;
       const response = saveBuyerForm(
-        intakeReply(reply, state, scope.jobId, lib),
+        intakeReply(reply, state, scope.jobId, intakeLib, metadata.direct),
         state,
         scope.jobId,
       );
@@ -672,6 +768,22 @@ function createAgentHost({
         if (plan) {
           const executionId = "direct-" + scope.attemptId;
           await tool(owner, scope, "inspect_anjia", plan.payload, executionId);
+          if (plan.walking) {
+            const { id, fields } = state.business.demand;
+            const read = {
+              assistantId,
+              channel: "business",
+              action: "listings",
+              input: { city: fields.city, district: fields.area || "", demand: id },
+            };
+            await prepareBusiness(owner, "businessRead", read, crypto.randomUUID());
+            const { result } = await call(owner, "businessRead", read);
+            plan.answer.reply = walkingReceipt(plan.walking, result);
+          }
+          if (plan.leads) {
+            const overview = await call(owner, "brokerMatch", { assistantId, action: "overview" });
+            plan.answer.reply = leadReceipt(overview);
+          }
           if (plan.readKey) {
             const detail = await tool(
               owner,
@@ -742,7 +854,10 @@ function createAgentHost({
         assistantTitle = "";
       const intake = {};
       const preview =
-        onReply && prepared.job.source === "chat" && !prepared.job.checkpoint
+        onReply &&
+        prepared.job.source === "chat" &&
+        !prepared.job.checkpoint &&
+        !receiptTurn(state, job.id).topic
           ? require("./reply-stream").replyStream(onReply)
           : null;
       let readable = advice,

@@ -3,9 +3,9 @@
 <button class="overview {{activeId==='overview'?'is-current':''}}" bindtap="total" disabled="{{busy}}" aria-label="{{overviewName}}，总览知己" hover-class="sm-pressed"><sm-bot-face size="26"/><text>{{overviewName}}</text></button>
 </view>
 <button class="sm-button sm-outline new" disabled="{{busy}}" bindtap="create" hover-class="sm-pressed"><sm-icon name="plus" size="17"/>新建知己</button>
-<view class="sidebar-label">安家知己</view>
+<view class="sidebar-label">我的安家事项</view>
 <scroll-view class="assistant-list" scroll-y scroll-into-view="{{anchor}}">
-<button class="assistant {{item.id===activeId?'is-current':''}}" id="bot-{{item.id}}" wx:for="{{assistants}}" wx:key="id" data-id="{{item.id}}" disabled="{{busy}}" bindtap="select" hover-class="sm-row-pressed"><image class="avatar" src="/assets/xiaoan.png" mode="aspectFit"/><view class="grow"><view class="assistant-name">{{item.name}}</view><view class="assistant-role">{{item.role==='buyer'?'买房':item.role==='seller'?'卖房':'经纪服务'}}{{item.summary?' · '+item.summary:''}}</view></view></button>
+<button class="assistant {{item.id===activeId?'is-current':''}}" id="bot-{{item.id}}" wx:for="{{assistants}}" wx:key="id" data-id="{{item.id}}" disabled="{{busy}}" bindtap="select" hover-class="sm-row-pressed"><image class="avatar" src="/assets/xiaoan.png" mode="aspectFit"/><view class="grow"><view class="assistant-name">{{item.name}}</view><view class="assistant-role">{{item.id===activeId?'当前 · ':''}}{{item.role==='buyer'?'买房':item.role==='seller'?'卖房':'经纪服务'}}{{item.summary?' · '+item.summary:''}}</view></view></button>
 <view class="list-empty sm-caption" wx:if="{{!assistants.length}}">还没有安家知己</view></scroll-view>
 <view wx:if="{{domains.length}}" class="more {{expanded?'expanded':''}}">
 <button class="sidebar-label more-trigger" bindtap="toggle" aria-expanded="{{expanded}}" hover-class="sm-pressed">其他领域<text>暂未开通</text><view class="chev"><sm-icon name="chevron-right" size="14" tone="muted"/></view></button>

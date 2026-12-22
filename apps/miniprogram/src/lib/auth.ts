@@ -10,6 +10,10 @@ type Request = (operation: string, input?: Record<string, unknown>) => Promise<u
 const charterRequired = "请先阅读并同意《知己社区公约》。";
 const identityRequired = "请先完成实名核验，再返回原操作确认。";
 
+export function isAccessDenied(error: unknown) {
+  return error instanceof Error && [charterRequired, identityRequired].includes(error.message);
+}
+
 async function confirmCharter() {
   const pages = typeof getCurrentPages === "function" ? getCurrentPages() : [];
   const page = pages[pages.length - 1] as { confirmCharter?: () => Promise<boolean> } | undefined;
@@ -25,14 +29,17 @@ async function confirmCharter() {
       })
       .catch(() => null);
     if (choice?.tapIndex !== 0) return choice?.tapIndex === 1;
-    await wx.showModal({
-      title: charter.title,
-      content: charter.rules
-        .map((item) => `${item.index}. ${item.title}\n${item.detail}`)
-        .join("\n\n"),
-      showCancel: false,
-      confirmText: "返回",
-    });
+    const viewed = await wx
+      .showModal({
+        title: charter.title,
+        content: charter.rules
+          .map((item) => `${item.index}. ${item.title}\n${item.detail}`)
+          .join("\n\n"),
+        showCancel: false,
+        confirmText: "返回",
+      })
+      .catch(() => null);
+    if (!viewed?.confirm) return false;
   }
 }
 
@@ -48,8 +55,9 @@ async function agree(call: Request) {
 
 // Only a rejected precondition may resume. Verification never submits the
 // blocked action, and the client never sends an identity verdict.
-export async function handleAccessError(message: string, call: Request) {
+export async function handleAccessError(message: string, call: Request, resumed: boolean) {
   if (message === charterRequired) {
+    if (resumed) return false;
     if (!consent) {
       const pending = agree(call).finally(() => {
         if (consent === pending) clearConsent();

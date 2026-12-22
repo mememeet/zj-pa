@@ -1,6 +1,6 @@
 import cloudbase from "@cloudbase/js-sdk";
 import { wechatSession } from "./cloud-session";
-import { streamSend } from "./reply-stream";
+import { replyTimeout, streamSend } from "./reply-stream";
 
 const app = cloudbase.init({
   env: __SOULMATE_ENV__,
@@ -10,17 +10,56 @@ const app = cloudbase.init({
   auth: { detectSessionInUrl: false },
 });
 const ensureSession = wechatSession(app.auth);
+let resetSession: (() => void) | undefined;
+app.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT") resetSession?.();
+});
+
+// Distinct channel names keep a late teardown from closing a new page's stream.
+let subscription = 0;
+// Only a revision is observed. The normal business reads enforce current access.
+export async function watchChanges(key: string, refresh: () => void) {
+  await ensureSession();
+  const client = app.realtime();
+  const channel = client.channel("soulmate-" + ++subscription);
+  let last = "";
+  channel.on(
+    "postgres_changes",
+    { event: "*", schema: "public", table: "soulmate_web_signal", filter: "key=eq." + key },
+    ({ new: row }) => {
+      if (!row || !("key" in row) || row.key !== key || !("revision" in row)) return;
+      const revision = String(row.revision);
+      if (revision === last) return;
+      last = revision;
+      refresh();
+    },
+  );
+  channel.subscribe((status) => {
+    // A change can commit between the first read and joining, or during a reconnect.
+    if (status === "SUBSCRIBED") refresh();
+  });
+  return () => {
+    void client.removeChannel(channel).catch(() => undefined);
+  };
+}
 
 export async function invoke(
-  data: {
+  request: {
     op: string;
     input: Record<string, unknown>;
     requestId: string;
+    guard?: () => void;
+    onSignOut?: () => void;
   },
   onPreview?: (text: string) => void,
 ) {
+  const { guard, onSignOut, ...data } = request;
+  guard?.();
+  if (onSignOut) resetSession = onSignOut;
   await ensureSession();
+  guard?.();
   const name = __SOULMATE_FUNCTION__;
+  let timeout = replyTimeout;
   const preview =
     __SOULMATE_REPLY_STREAM__ &&
     data.op === "send" &&
@@ -28,22 +67,31 @@ export async function invoke(
     !data.input.assets.length &&
     onPreview;
   if (preview && wx.canIUse("RequestTask.onChunkReceived")) {
+    const start = Date.now();
     try {
       const { accessToken } = await app.auth.getAccessToken();
+      guard?.();
       if (accessToken) {
-        return await streamSend(
+        const response = await streamSend(
           `https://${__SOULMATE_ENV__}.api.tcloudbasegateway.com/v1/functions/soulmate-chat-stream?webfn=true`,
           accessToken,
           data,
           preview,
         );
+        guard?.();
+        return response;
       }
     } catch {
+      guard?.();
       // The request id and payload must stay identical across transports.
       preview("");
+      // A stream that exhausted the send timeout should go straight to reconciliation.
+      timeout -= Math.max(0, Date.now() - start);
+      if (timeout <= 0) throw Error("尚未确认送达");
     }
   }
-  return app.callFunction({ name, data }, undefined, { timeout: 180000 });
+  guard?.();
+  return app.callFunction({ name, data }, undefined, { timeout });
 }
 
 export async function uploadObject(cloudPath: string, file: { path: string; mime: string }) {

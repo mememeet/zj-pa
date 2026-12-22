@@ -962,7 +962,9 @@ function createService({
         op === "send" && !arg.assets.length ? onReply : undefined,
       );
     if (agent && op === "business" && !result?.contactBlockId) {
-      await agent.drain(owner, "cloud", true);
+      // The cloud entrypoint wakes durable journey jobs after the write. Only
+      // standalone runtimes without a wake service have to drain inline.
+      await agent.drain(owner);
       return { ...result, state: await call("state", { assistantId: arg.assistantId }) };
     }
     return result;

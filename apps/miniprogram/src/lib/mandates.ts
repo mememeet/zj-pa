@@ -48,7 +48,9 @@ function button(view: Details, item: MandateCommand): Button {
       await loadMandates(view);
     },
     item.fields,
-    item.consent,
+    view.boot?.review?.isolated && ["grant", "prepare", "post", "confirm"].includes(item.action)
+      ? "仅限当前隔离联调组，组外不可见。" + item.consent
+      : item.consent,
   );
   view.actions.get(key)!.formId = item.key;
   return { key, label: item.label, destructive: item.destructive };
@@ -80,8 +82,17 @@ function principal(view: Details, s: Panel["sources"][number]) {
     view.rows.push({
       kind: "record",
       key: `mandate-${s.source}`,
-      label: "定向委托",
-      caption,
+      label: s.recommendationVersion ? "经纪推荐与委托" : "定向委托",
+      caption: [
+        s.recommendationVersion && (s.recommendations ? "已开启接收推荐" : "未开启接收推荐"),
+        s.recommendationVersion &&
+          s.recommendations &&
+          !demand?.handoff &&
+          "需求尚未共享，同城经纪人暂时无法匹配",
+        caption,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       body:
         a?.status === "prepared"
           ? preview
@@ -174,6 +185,7 @@ export function renderMandates(view: Details) {
         kind: "record",
         label: mandateSummary(home),
         badge: "仅供查看",
+        caption: "卖家已开放同城查看，是否接收推荐由卖家另行选择。可推荐的组合见经纪服务对话中的匹配建议。",
       });
     return;
   }

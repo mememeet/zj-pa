@@ -27,6 +27,14 @@ function parseSqm(text) {
   return m ? Number(m[1]) : null;
 }
 
+function listingArea(listing) {
+  return (
+    Number(listing.profile?.unit?.grossAreaSqm) ||
+    parseSqm(listing.facts) ||
+    parseSqm(listing.title)
+  );
+}
+
 // An explicit ceiling, minimum, district or list of allowed layouts is binding
 // across broker invitations and direct suggestions. Missing hard facts are not leads.
 function scoreCandidate(listing, demand) {
@@ -70,10 +78,7 @@ function scoreCandidate(listing, demand) {
     score += 25;
   } else score += 15;
 
-  const size =
-    Number(listing.profile?.unit?.grossAreaSqm) ||
-    parseSqm(listing.facts) ||
-    parseSqm(listing.title);
+  const size = listingArea(listing);
   if (q.min_area_sqm || q.max_area_sqm || q.target_area_sqm) {
     if (!size || size < q.min_area_sqm || size > q.max_area_sqm) return null;
     if (q.approx_area && size !== q.target_area_sqm) {
@@ -171,6 +176,21 @@ async function dispatch(
       const data = await rpc(owner, op, { assistantId: arg.assistantId, action: "overview" });
       if (data?.approved && Array.isArray(data.listings) && Array.isArray(data.demands)) {
         data.suggestions = buildSuggestions(data.listings, data.demands, data.matches || []);
+        if (
+          !data.suggestions.length &&
+          data.listings.length &&
+          data.demands.length &&
+          !data.matches?.some((m) => m.status !== "closed")
+        ) {
+          const areaRequired = data.demands.some((d) => {
+            const q = criteria(d.summary || {});
+            return q.min_area_sqm || q.max_area_sqm || q.target_area_sqm;
+          });
+          data.matchNotice =
+            areaRequired && data.listings.some((l) => !listingArea(l))
+              ? "有买家要求面积，但部分房源的公开摘要缺少面积，暂时无法核对。请先核实挂牌资料。"
+              : "目前没有符合双方条件的组合，请核对区域、预算和户型。";
+        }
       }
       const subRes = await rpc(owner, "billing", {
         assistantId: arg.assistantId,

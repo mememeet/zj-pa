@@ -1,4 +1,4 @@
-import { appearance, bootstrap, call } from "../../lib/api";
+import { appearance, boot, bootstrap, call } from "../../lib/api";
 import { overviewState } from "../../lib/overview";
 import { shellStyle } from "../../lib/theme";
 
@@ -28,7 +28,17 @@ Page({
     this._alive = false;
   },
   onShow() {
-    this.setData({ appearance: appearance() });
+    const existing = boot()?.assistants?.find((a) => a.role === "broker");
+    this.setData({
+      appearance: appearance(),
+      roles: this.data.roles.map((item: { id: string; name: string; detail: string }) =>
+        item.id !== "broker"
+          ? item
+          : existing
+            ? { ...item, name: "继续经纪服务", detail: "回到已有会话，按委托查看各项进展" }
+            : { ...item, name: "我是经纪人", detail: "登记服务资料，查看审核进度" },
+      ),
+    });
     void overviewState().catch(() => undefined);
   },
   async select(e?: WechatMiniprogram.BaseEvent) {
@@ -36,6 +46,12 @@ Page({
     const role = e?.currentTarget.dataset.role || this.data.creatingRole;
     this.setData({ busy: true, error: "", creatingRole: role });
     try {
+      const broker = role === "broker" && boot()?.assistants?.find((a) => a.role === "broker");
+      if (broker) {
+        await call("preferences", { lastAssistant: broker.id });
+        if (this._alive) wx.redirectTo({ url: `/pages/chat/index?id=${broker.id}` });
+        return;
+      }
       const thread = await call("createAssistant", { role });
       await bootstrap();
       if (this._alive) wx.redirectTo({ url: `/pages/chat/index?id=${thread.assistant.id}` });

@@ -69,11 +69,12 @@ export function planStatus(card: PlanCard, peer: string) {
   if (card.reusedPlan) return "同一笔对接沿用原方案，入群不重复收费";
   if (card.billingLocked) return "本笔方案已锁定";
   if (card.myBillingMode) {
-    return `已确认${billingModeLabel(card.myBillingMode)} · 等待${peer}确认，开通前可改`;
+    return `本人已选${billingModeLabel(card.myBillingMode)} · 等待${peer}确认，会话开通前可改或撤回`;
   }
   if (card.myPayment === "pending" || card.myPayment === "refund_review")
     return "原按次订单待核对，请勿重复支付";
-  if (card.myIntentAccepted && card.peerIntentAccepted) return "双方已接受意向 · 请选择本人方案";
+  if (card.myIntentAccepted && card.peerIntentAccepted)
+    return "双方已接受意向，尚未开聊 · 请各自确认订阅或成交后付 1‰";
   if (card.myIntentAccepted) return `已接受意向 · 等待${peer}回应`;
   if (card.myIntentAccepted === false) return "接受意向免费，双方接受后再选方案";
   return "请更新对接状态后再确认";
@@ -115,6 +116,17 @@ export function parseDealPrice(input: string): number | null {
 
 export function estimateFee(priceWan: number) {
   return Number.isFinite(priceWan) && priceWan > 0 ? formatYuan(Math.round(priceWan * 1000)) : "";
+}
+
+export function feePreview(priceWan: number) {
+  const estimate = estimateFee(priceWan);
+  return [
+    "咨询和接受意向免费。阅读公约或预览方案不会开通服务或扣款。",
+    "直连或撮合双方在正式开聊前各自确认方案，开聊前可改或撤回。",
+    "使用有效的主账号订阅，本笔免成交服务费。订阅能否购买以方案页为准。",
+    "选择成交后付，未成交不收费。成交后本人按双方确认的成交总价付 1‰。" +
+      (estimate ? `按挂牌价 ${priceWan} 万元估算约 ¥${estimate}。` : ""),
+  ].join("\n\n");
 }
 
 export interface DealCommission {

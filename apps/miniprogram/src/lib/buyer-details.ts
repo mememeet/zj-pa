@@ -4,13 +4,16 @@ import {
   canonicalFromListing,
   detectPropertyGaps,
   formatPropertySections,
+  projectPropertyByVisibility,
 } from "@rakazo/contracts/soulmate-property";
 import { confirmedSummary } from "./assistant-summary";
+import { feePreview } from "./billing";
 import type { CaseSnapshot } from "./detail-case";
 import { renderAppointment } from "./detail-case";
 import { fields, names } from "./detail-values";
 import type { Details } from "./details";
 import { intakeSummary } from "./intake";
+import { buyerSummaryFields, hasContact } from "./intake-form";
 import { describeFit, photoLabel, propertyView, unitArea } from "./property-cards";
 import { renderListingPhotos } from "./seller-home";
 
@@ -38,13 +41,40 @@ export function listingCard(listing: Listing): BuyerCard {
   };
 }
 
+function metroDistance(value: unknown) {
+  if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value)) value = Number(value);
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? `${value} 米`
+    : "距离待核实";
+}
+
+function metroReference(item: BuyerCard, station?: string) {
+  if (!item.listing)
+    return [station, metroDistance(item.attributes?.metro_distance_m)].filter(Boolean).join(" · ");
+  if (!item.listing.profile?.community?.surroundingsAndLocation?.transitMetro) return "距离待核实";
+  const record = projectPropertyByVisibility(canonicalFromListing(item.listing), "public");
+  const stops = record.community?.surroundingsAndLocation?.transitMetro;
+  const meta = record.fieldMeta?.["community.surroundingsAndLocation.transitMetro"];
+  if (!Array.isArray(stops) || !stops.length || (meta && meta.status !== "known"))
+    return "距离待核实";
+  return stops
+    .map((stop) => {
+      if (typeof stop === "string") return `${stop} · 距离待核实`;
+      const status =
+        stop.status === "planned" ? "规划中" : stop.status === "under_construction" ? "在建" : "";
+      return [stop.name, status, metroDistance(stop.distanceMeters)].filter(Boolean).join(" · ");
+    })
+    .join("、");
+}
+
 export function buyerView(item: BuyerCard) {
-  const info = propertyView(item);
+  const property = propertyView(item);
+  const info = { ...property, metro: metroReference(item, property.station) };
   const l = item.listing;
   if (!l) return info;
   return {
     ...info,
-    kind: "已审核挂牌",
+    kind: l.brokerPosted === true ? "经纪人代发" : "已审核挂牌",
     rooms: l.rooms || info.rooms,
     price: l.price_wan > 0 ? `${l.price_wan}万` : "价格待核实",
     caption: [l.city, l.area, l.rooms].filter(Boolean).join(" · "),
@@ -69,19 +99,66 @@ function choose(panel: Details, key: string) {
   };
 }
 
-function demandSummary(values: Record<string, string>) {
-  return Object.entries(values)
-    .filter(([, value]) => value)
-    .map(([key, value]) => `${buyerNames[key] || "条件"}：${value}`)
-    .join(" · ");
+function demandSummary(values: Record<string, string>, separator = " · ") {
+  return Object.entries(buyerSummaryFields(values))
+    .map(([key, value]) => `${buyerNames[key]}：${value}`)
+    .join(separator);
+}
+
+export function sharePreview(panel: Details) {
+  if (panel.kind !== "demand") return panel.shareText();
+  const fields = panel.thread?.business.demand?.fields;
+  const summary = fields && demandSummary(fields, "\n");
+  return summary ? `找房条件\n${summary}` : "";
+}
+
+// The service sends the saved revision, not the local preview. Do not authorize a
+// legacy revision containing private fields just because the preview omits them.
+function canSendDemand(values: Record<string, string>) {
+  const summary = buyerSummaryFields(values);
+  return Object.entries(values).every(([key, value]) => !value || typeof summary[key] === "string");
+}
+
+function listingCase(thread: Thread, listing: Listing) {
+  const demand = thread.business.demand;
+  return (thread.journeys.cases as CaseSnapshot[]).find(
+    (c) =>
+      c.side === "buyer" && c.listing_id === listing.id && !!demand && c.demand_id === demand.id,
+  );
+}
+
+function viewingAvailability(thread: Thread, listing?: Listing) {
+  if (!listing) return "参考房源，时段待核实";
+  const current = listingCase(thread, listing);
+  if (
+    thread.assistant.role !== "buyer" ||
+    current?.data?.conversation_open !== true ||
+    current.data.conditions_changed ||
+    current.listing_revision !== listing.revision ||
+    current.demand_revision !== thread.business.demand?.revision ||
+    (listing.status && listing.status !== "published") ||
+    (current.listing_status && current.listing_status !== "published") ||
+    ["closed", "completed", "withdrawal_review", "dispute"].includes(current.status)
+  )
+    return "未公开，需卖家授权后确认";
+  const record = projectPropertyByVisibility(canonicalFromListing(listing), "consult_authorized");
+  const time = record.transaction?.transactionTermsAndShowing?.showingAvailability;
+  const meta = record.fieldMeta?.["transaction.transactionTermsAndShowing.showingAvailability"];
+  return time && !hasContact(time) && (!meta || meta.status === "known")
+    ? `${time}（每次预约仍需双方确认）`
+    : "时段待核实，可在共同会话中询问卖家";
 }
 
 function contact(panel: Details, thread: Thread, listing: Listing) {
   const demand = thread.business.demand;
-  const current = (thread.journeys.cases as CaseSnapshot[]).find(
-    (c) =>
-      c.side === "buyer" && c.listing_id === listing.id && !!demand && c.demand_id === demand.id,
-  );
+  const current = listingCase(thread, listing);
+  if (!current?.data?.conversation_open)
+    panel.rows.push({
+      kind: "checklist",
+      key: "fee-preview",
+      label: "咨询免费，正式开聊怎么收费？",
+      body: feePreview(listing.price_wan),
+    });
   if (current) {
     const changed =
       (current.listing_revision && current.listing_revision !== listing.revision) ||
@@ -96,12 +173,18 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
     panel.link("先确认找房条件", "demand");
     return;
   }
+  if (!canSendDemand(demand.fields)) {
+    panel.text("已保存的条件中有私人信息。请核对并重新保存，再发起咨询。");
+    panel.link("核对找房条件", "demand");
+    return;
+  }
   const summary = demandSummary(demand.fields);
   const revision = listing.revision;
   const demandRevision = demand.revision;
   const key = panel.button(
     "联系卖家",
     async (v) => {
+      if (hasContact(v.question)) throw Error("请移除联系方式，在平台内咨询。");
       const latest = await panel.findListing(`published:${listing.id}`);
       if (!latest || latest.revision !== revision)
         throw Error("挂牌已更新或不可见，请重新查看房源。");
@@ -121,7 +204,7 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
       await panel.navigate("case", result.id);
     },
     fields(["question"]),
-    `我同意向「${listing.title}」的卖家发送本次问题和已保存的需求摘要（${summary}），不含私人对话。`,
+    `我同意向「${listing.title}」的卖家发送本次问题和已保存的需求摘要（${summary}），不含私人偏好和对话。请勿填写联系方式。`,
   );
   const action = panel.actions.get(key)!;
   action.submitLabel = "发送咨询";
@@ -139,11 +222,12 @@ export function renderBuyer(panel: Details, t: Thread) {
       if (panel.editIntake) panel.button("填写找房条件", async () => panel.editIntake?.());
       return;
     }
-    if (info.change) panel.text("新条件仅自己可见。撤回共享后可按新条件重新共享。");
+    panel.heading(info.change ? "已保存的修改 · 仅自己可见" : "已保存的找房条件");
+    if (info.change) panel.text("已共享的仍是旧版。撤回后可按新条件重新共享。");
     panel.facts(info.change || d.fields);
     const personal = t.assistant.buyer_private;
     if (personal?.id === d.id && Object.values(personal.fields).some(Boolean)) {
-      panel.heading("仅自己可见");
+      panel.heading("私人偏好 · 仅自己可见");
       panel.facts(personal.fields);
     }
     if (panel.editIntake) panel.button("编辑条件", async () => panel.editIntake?.());
@@ -165,6 +249,7 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.button(
         "编辑条件",
         async (v) => {
+          if (Object.values(v).some(hasContact)) throw Error("请移除联系方式再保存。");
           await panel.business(
             "business",
             "save",
@@ -173,13 +258,21 @@ export function renderBuyer(panel: Details, t: Thread) {
           );
           panel.filters = null;
         },
-        fields(
-          ["city", "area", "rooms", "size", "budget", "commute", "preferences"],
-          info.fields,
-        ).map((f) => ({ ...f, required: f.key === "city" })),
+        fields(["city", "area", "rooms", "size", "budget", "commute", "kind"], info.fields).map(
+          (f) => ({
+            ...f,
+            label: buyerNames[f.key],
+            required: f.key === "city",
+            ...(f.key === "kind"
+              ? { options: ["不限", "新房", "二手房"].map((value) => ({ value, label: value })) }
+              : {}),
+          }),
+        ),
       );
     }
-    if (!d.handoff)
+    if (!d.handoff && !canSendDemand(d.fields))
+      panel.text("此版含无法共享的内容。请先编辑并保存条件，再选择是否共享找房需求。");
+    else if (!d.handoff)
       panel.action(
         "共享找房需求",
         async (v) => {
@@ -196,7 +289,7 @@ export function renderBuyer(panel: Details, t: Thread) {
           );
         },
         fields(["city"], info.fields),
-        `我同意向所选城市审核通过的经纪人共享这份条件摘要（${demandSummary(d.fields)}），不含私人对话。`,
+        `我同意向所选城市审核通过的经纪人共享已保存的条件摘要（${demandSummary(d.fields)}），不含私人偏好和对话。接收经纪推荐需单独开启，共享不会变更推荐设置。`,
       );
     for (const offer of d.offers || [])
       panel.action(
@@ -247,7 +340,7 @@ export function renderBuyer(panel: Details, t: Thread) {
         kind: "property",
         propertyKey: item.key,
         label: item.title || item.name || "房源详情",
-        caption: [view.kind, view.caption, view.station].filter(Boolean).join(" · "),
+        caption: [view.kind, view.caption, `地铁参考 · ${view.metro}`].filter(Boolean).join(" · "),
         value: view.note || view.basis,
         price: view.price,
         image: item.cover_url,
@@ -267,7 +360,14 @@ export function renderBuyer(panel: Details, t: Thread) {
       if (panel.filters.district && panel.filters.city) {
         panel.button(
           `放宽片区，查看${panel.filters.city}全城房源`,
-          async () => panel.search({ city: panel.filters?.city || "", district: "", query: "" }),
+          async () =>
+            panel.search({
+              ...panel.filters,
+              city: panel.filters?.city || "",
+              district: "",
+              query: "",
+              overrideLocation: "1",
+            }),
           [],
           undefined,
           undefined,
@@ -301,6 +401,8 @@ export function renderBuyer(panel: Details, t: Thread) {
       value: [info.caption, info.price].filter(Boolean).join(" · "),
     });
     panel.link("房贷试算", "mortgage", item.key);
+    panel.row("fact", "地铁参考", info.metro);
+    panel.row("fact", "可看时间", viewingAvailability(t, panel.published));
     if (panel.viewing?.key === item.key) panel.row("fact", "我的看房意向", panel.viewing.text);
     if (panel.published) contact(panel, t, panel.published);
     else {
@@ -341,9 +443,20 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.title = published.title;
       const { tier, note, basis } = describeFit(published.fit);
       if (tier) panel.text([tier, basis, note].filter(Boolean).join(" · "));
-      panel.text([published.city, published.area, published.rooms].filter(Boolean).join(" · "));
+      panel.text(
+        [
+          published.brokerPosted === true && "经纪人代发",
+          published.city,
+          published.area,
+          published.rooms,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
       panel.row("price", String(published.price_wan), "万元");
       panel.text(published.facts);
+      panel.row("fact", "地铁参考", metroReference(listingCard(published)));
+      panel.row("fact", "可看时间", viewingAvailability(t, published));
       const canonical = canonicalFromListing(published);
       for (const section of formatPropertySections(canonical, "public")) {
         panel.heading(section.title);
@@ -452,7 +565,8 @@ export function renderBuyer(panel: Details, t: Thread) {
         }
         panel.text("来源 · " + guide.citation);
       }
-      if (!guide?.facts.交通 && info.station) panel.row("fact", "交通参考", info.station);
+      panel.row("fact", "地铁参考", metroReference(item, info.station));
+      panel.row("fact", "可看时间", viewingAvailability(t));
       const labels: Record<string, string> = {
         decoration: "装修",
         delivery: "交付资料",

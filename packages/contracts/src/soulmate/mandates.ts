@@ -20,6 +20,7 @@ type Source = Item & {
   consentVersion: number;
   recommendations?: boolean;
   recommendationVersion?: number;
+  recommendationSummary?: Summary | null;
   brokers: { id: string; name: string; organization?: string }[];
   inactiveId?: string;
   assignment?: Assignment & { name: string };
@@ -264,12 +265,13 @@ export function principalMandate(s: Source) {
   }
   if (s.recommendationVersion) {
     const enabled = !s.recommendations;
+    const recommendation = mandateSummary(s.recommendationSummary ?? s.summary, a?.focus);
     actions.push(
       command(
         enabled ? "接收经纪推荐" : "停止经纪推荐",
         enabled
-          ? `我同意接收有关「${preview}」的同城经纪推荐。仅在已授权可见的范围内生效，不授予代发或专属权限。`
-          : `我确认停止接收「${preview}」的经纪推荐。已有委托和买卖直连保留。`,
+          ? `我同意接收有关「${recommendation}」的同城经纪推荐。仅在已授权可见的范围内生效，不授予代发或专属权限。`
+          : `我确认停止接收「${recommendation}」的经纪推荐。可见范围不变，已有委托、买卖直连和群聊记录保留。`,
         "recommendations",
         {
           source: s.source,

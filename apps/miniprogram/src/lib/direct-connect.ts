@@ -93,6 +93,7 @@ export interface DirectOverview {
 }
 
 export interface DirectChatState {
+  canScheduleMeetup?: boolean;
   connect: DirectConnectCard;
   messages: GroupMessage[];
   meetups: MeetupItem[];

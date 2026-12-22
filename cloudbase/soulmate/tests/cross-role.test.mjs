@@ -25,7 +25,16 @@ test("buyer, seller and broker complete the isolated transaction through the sam
     const bots = {};
     for (const role of ["buyer", "seller", "broker"])
       bots[role] = (await rpc(users[role], "createAssistant", { role })).assistant.id;
-    const service = createService({ rpc });
+    const service = createService({
+      rpc: (owner, op, ...args) => {
+        assert.notEqual(op, "runtimeReady", "business receipts must not wait on a model queue");
+        return rpc(owner, op, ...args);
+      },
+      runtime: () => {
+        throw Error("journey jobs run separately");
+      },
+      wake: async () => {},
+    });
     const state = (role) => rpc(users[role], "state", { assistantId: bots[role] });
     const business = async (role, channel, action, input = {}) =>
       (

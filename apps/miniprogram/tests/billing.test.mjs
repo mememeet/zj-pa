@@ -101,6 +101,40 @@ const tap = (dataset) => ({ currentTarget: { dataset } });
 const agree = { detail: { value: ["yes"] } };
 const billing = await load("lib/billing");
 
+test("previewing either buyer plan and canceling makes no order and gives no chat consent", async () => {
+  const { page, calls } = await load("pages/chat/index", assert.fail);
+  const card = { ...target, myRole: "buyer", myBillingMode: null };
+  page.data.id = "buyer";
+  page.data.directCards = [card];
+  const choose = () =>
+    page.handlePlanAction(tap({ id: card.id, kind: "direct_connect", action: "choose" }));
+  assert.match(billing.planStatus(card, "卖家"), /尚未开聊/);
+  const explanation = billing.feePreview(card.listing.price);
+  assert.match(explanation, /预览方案不会开通服务或扣款/);
+  assert.match(explanation, /主账号订阅.*免成交服务费/);
+  assert.match(explanation, /未成交不收费.*1‰.*5000.00/);
+  for (const status of [trial, paidPlan, { ...trial, payMode: "unavailable" }]) {
+    page.data.accountPlan = billing.subscriptionView(status);
+    await choose();
+    assert.equal(page.data.billingConsent, false);
+    assert.equal(page.data.billingSheet.estimate, "5000.00");
+    page.selectBillingPlan(tap({ plan: "subscription" }));
+    assert.equal(page.data.billingPlan, status.payMode === "unavailable" ? "" : "subscription");
+    assert.equal(page.data.billingPurchase, status === trial);
+    if (page.data.billingPlan) page.toggleBillingConsent(agree);
+    page.selectBillingPlan(tap({ plan: "commission_1pm" }));
+    assert.equal(page.data.billingPurchase, false);
+    assert.equal(page.data.billingConsent, false);
+    page.toggleBillingConsent(agree);
+    page.closeBillingSheet();
+    await page.confirmBillingAction();
+    assert.equal(page.data.billingSheet, null);
+    assert.equal(page.data.billingPlan, "");
+    assert.equal(page.data.billingConsent, false);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test("D30 holds a potential duplicate for review without charging for another plan", () => {
   const card = { ...target, identityReview: true };
   assert.equal(billing.planActions(card).canChoose, false);
@@ -293,6 +327,85 @@ test("direct acceptance, editable selection, withdrawal and original-order looku
   assert.ok(!calls.some((input) => input.action === "payCheckout"));
 });
 
+test("a different party confirming during rescheduling requires review of the new version", async () => {
+  const { page, calls } = await load("pages/group/index", () => ({}));
+  const match = { ...target, status: "open", broker: { name: "经纪人" } };
+  const slot = {
+    id: "appointment",
+    revision: 1,
+    status: "proposed",
+    combination: "all_three",
+    place: "南门",
+    scheduledAt: "2099-12-26T06:00:00Z",
+    proposedBy: "broker",
+  };
+  page.applyState({ match, meetups: [slot] });
+  page.openReschedule(tap({ id: slot.id }));
+  assert.ok(page.data.meetupSheetOpen);
+  page.data.formTime = "15:00";
+  page.applyState({ match, meetups: [{ ...slot, revision: 2, buyerConfirmed: true }] });
+  assert.equal(page.data.rescheduleChanged, true);
+  assert.equal(page.data.formTime, "15:00");
+  page.reviewMeetupChange();
+  assert.ok(page.data.cardsExpanded && !page.data.meetupSheetOpen);
+  page.openReschedule(tap({ id: slot.id }));
+  assert.equal(page.data.rescheduleChanged, false);
+  assert.equal(page.data.rescheduleRevision, 2);
+  assert.ok(!calls.some((x) => x.action === "replyMeetup"));
+});
+
+test("withdrawal closes an open scheduling sheet without hiding cancellation or chat history", async () => {
+  const { page, calls } = await load("pages/group/index", () => ({}));
+  const match = { ...target, myRole: "buyer", status: "open", broker: { name: "经纪人" } };
+  const slot = {
+    id: "m",
+    revision: 1,
+    status: "proposed",
+    combination: "all_three",
+    scheduledAt: "2099-12-26T07:00:00Z",
+    proposedBy: "seller",
+  };
+  page.applyState({ match, meetups: [slot], canScheduleMeetup: true });
+  page.openCreateMeetup();
+  assert.ok(page.data.meetupSheetOpen);
+  page.applyState({ match, meetups: [slot], canScheduleMeetup: false });
+  assert.equal(page.data.meetupSheetOpen, false);
+  assert.equal(page.data.meetups[0].canConfirm, false);
+  assert.equal(page.data.meetups[0].canReply, true);
+  page.openCreateMeetup();
+  page.openReschedule(tap({ id: slot.id }));
+  assert.equal(page.data.meetupSheetOpen, false);
+  await page.submitMeetup();
+  await page.replyMeetup(tap({ id: slot.id, decision: "confirm" }));
+  assert.equal(calls.length, 0);
+});
+
+test("a future three-party card from an old server stays actionable for the missing broker", async () => {
+  const { page } = await load("pages/group/index", () => ({}));
+  const match = { ...target, myRole: "broker", status: "open", broker: { name: "经纪人" } };
+  const slot = {
+    id: "m",
+    revision: 4,
+    status: "confirmed",
+    combination: "all_three",
+    place: "南门",
+    scheduledAt: "2099-12-26T07:00:00Z",
+    proposedBy: "seller",
+    buyerConfirmed: true,
+    sellerConfirmed: true,
+    brokerConfirmed: false,
+  };
+  page.applyState({ match, meetups: [slot] });
+  assert.ok(page.data.meetups[0].canConfirm);
+  assert.equal(page.data.meetups[0].isConfirmed, false);
+  assert.match(page.data.cardsSummary, /待确认/);
+  page.applyState({ match, meetups: [{ ...slot, revision: 5, brokerConfirmed: true }] });
+  assert.equal(page.data.meetups[0].canConfirm, false);
+  assert.ok(page.data.meetups[0].isConfirmed);
+  page.applyState({ match, meetups: [{ ...slot, combination: "buyer_seller" }] });
+  assert.ok(page.data.meetups[0].isConfirmed);
+});
+
 test("a group with both subscriptions can report zero-fee deals, contest and re-report but never confirm a disputed version", async () => {
   const match = { ...target, billingLocked: true, status: "open", broker: { name: "经纪人" } };
   const { page, calls } = await load("pages/group/index", (op) =>
@@ -396,6 +509,21 @@ test("buying a subscription never consents to a chat and an expired choice never
     calls.some((v) => v.action === "consentWithPlan"),
     false,
   );
+});
+
+test("only a currently open match links its own case to a group", async () => {
+  const match = { ...target, status: "open", caseId: "mine", broker: { name: "经纪人" } };
+  const { page } = await load("pages/chat/index", () => ({
+    matches: [match, { ...match, caseId: "other", id: "next", status: "invited" }],
+  }));
+  page.data.id = "seller";
+  await page.loadMatches();
+  assert.deepEqual(structuredClone(page.data.caseGroups), {
+    mine: "/pages/group/index?assistantId=seller&matchId=target",
+  });
+  match.status = "closed";
+  await page.loadMatches("seller", page._generation, true);
+  assert.deepEqual(structuredClone(page.data.caseGroups), {});
 });
 
 test("an invitation reuses the original subscription after expiry and cannot switch the locked plan", async () => {

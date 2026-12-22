@@ -1,3 +1,63 @@
+const { PublicError } = require("./business");
+
+// Only the user message attached to this run can authorize a draft. Neither
+// history, an attachment nor a model-supplied description is a request.
+function brokerTurn(text) {
+  const intent = text.replace(/[“「『"][^”」』"]*[”」』"]/gu, "").replace(/\s/gu, "");
+  const clauses = intent
+    .split(/[，,。；;！!、]/u)
+    .map((s) => s.replace(/^(?:我|请|先|暂时|帮我|麻烦)+/u, "").replace(/[吧了]$/u, ""));
+  const decline = clauses.some(
+    (part) =>
+      /^(?:不确认|拒绝|取消|撤销|不要)(?:刚才)?[这那]?[个份张条]?(?:新建)?房[屋源]草稿(?:建议)?$/u.test(
+        part,
+      ) ||
+      /^(?:不要|不用|别|不想|不同意)(?:再|帮我|给我)*(?:新建|创建|建|代拟|录入)房[源屋]?(?:草稿)?$/u.test(
+        part,
+      ),
+  );
+  const checklist =
+    /带看|看房|约看|约房/u.test(text) &&
+    /准备|清单|核对单|备忘|笔记|便签|草稿|注意事项|自己看|私人|私用|仅自己|只在这里/u.test(text);
+  const draft =
+    !decline &&
+    !checklist &&
+    !/假设|假如|如果|举例|比如|能否|怎么|如何|是否|解释|了解|演示|[?？]|(?:别|不|禁止).{0,8}(?:建|代拟|预填|录入)/u.test(
+      intent,
+    ) &&
+    clauses.some((part) =>
+      /^(?:(?:要|想|按|根据|替|为|给|直接).{0,32})?(?:新建|创建|代拟|预填|录入|建)(?:一[个套份张条]?|这套|该|的)?(?:房屋|房源|挂牌)(?:草稿|资料)?$/u.test(
+        part,
+      ),
+    );
+  return { decline, checklist, draft };
+}
+
+function sellerMandate(work, text) {
+  const eligible = work.filter(
+    (m) => m.kind === "seller" && m.status === "granted" && ["prepare", "post"].includes(m.scope),
+  );
+  const named = eligible.filter((m) => m.summary.title && text.includes(m.summary.title));
+  if (named.length === 1) return named[0];
+  if (eligible.length === 1 && /当前|现有|唯一|这套|这份|该委托/u.test(text)) return eligible[0];
+}
+
+function brokerDraftInput(mandate, input) {
+  if (!mandate) throw new PublicError("请先核对要代拟的房屋和卖家委托范围。");
+  const { title, city, area, rooms, price } = mandate.summary;
+  const data = { title, city, area, rooms, price, source: "broker" };
+  if (
+    !input?.data ||
+    input.data.title !== data.title ||
+    Object.keys(input).some((key) => key !== "data") ||
+    Object.entries(input.data).some(
+      ([key, value]) => !Object.hasOwn(data, key) || value !== data[key],
+    )
+  )
+    throw new PublicError("代拟内容必须与卖家授权的本版房屋摘要一致。");
+  return { mandate: mandate.id, revision: mandate.revision, data };
+}
+
 const labels = {
   text: "内容",
   budget: "预算",
@@ -42,6 +102,8 @@ const values = {
 };
 function summarizeProposal(state, action, input) {
   const rows = [];
+  if (action === "draftCreate" && input.mandate)
+    rows.push({ label: "本次操作", value: "仅按卖家委托代拟草稿，不发布或发送" });
   const c = state.journeys.cases.find((c) => c.id === input.case);
   if (c)
     rows.push(
@@ -96,4 +158,4 @@ function summarizeProposal(state, action, input) {
     });
   return rows;
 }
-module.exports = { summarizeProposal };
+module.exports = { brokerTurn, sellerMandate, brokerDraftInput, summarizeProposal };

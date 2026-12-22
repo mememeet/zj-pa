@@ -13,6 +13,7 @@
     </button>
   </view>
 
+  <sm-state wx:if="{{error && match}}" compact kind="error" label="更新失败，当前显示上次记录" action="重新加载" bindretry="refresh"/>
   <button wx:if="{{match && !keyboard}}" class="confirmed-summary" bindtap="openInfo" hover-class="sm-pressed">
     <text>{{summaryLine}}</text>
     <sm-icon name="chevron-right" size="14" tone="muted"/>
@@ -30,8 +31,9 @@
   <sm-state wx:elif="{{error && !match}}" class="sm-fill" kind="error" label="{{error}}" action="重新加载" bindretry="refresh"/>
 
   <block wx:elif="{{match}}">
+    <view wx:if="{{!canScheduleMeetup}}" class="sm-muted group-notice">房源已停止公开，无法新增、确认或改期。</view>
     <scroll-view class="messages" scroll-y scroll-into-view="{{scrollInto}}" scroll-with-animation enhanced>
-      <view wx:if="{{!messages.length && !meetups.length}}" class="group-empty sm-muted">
+      <view wx:if="{{canScheduleMeetup && !messages.length && !meetups.length}}" class="group-empty sm-muted">
         {{mode === 'direct' ? '买卖直聊已开通，可直接沟通房源细节，或点左下角发起实地看房确认。' : '三方沟通已开通，可以直接沟通房源细节，或点左下角发起见面/看房确认。'}}
       </view>
 
@@ -49,7 +51,7 @@
       <view wx:if="{{meetups.length && cardsExpanded}}" class="meetup-section">
         <view class="meetup-section-head">
           <text class="sm-caption">见面与看房确认（{{meetups.length}}）</text>
-          <button class="sm-button sm-text-button sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">
+          <button wx:if="{{canScheduleMeetup}}" class="sm-button sm-text-button sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">
             <sm-icon name="plus" size="14"/>新增见面
           </button>
         </view>
@@ -84,12 +86,12 @@
           </view>
           <view class="meetup-actions">
             <button wx:if="{{item.canConfirm}}" class="sm-button sm-button-primary sm-small" data-id="{{item.id}}" data-decision="confirm" bindtap="replyMeetup" disabled="{{busy}}">确认见面</button>
-            <button wx:if="{{item.canReply}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" bindtap="openReschedule" disabled="{{busy}}">改期</button>
+            <button wx:if="{{canScheduleMeetup && item.canReply}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" bindtap="openReschedule" disabled="{{busy}}">改期</button>
             <button wx:if="{{item.isConfirmed}}" class="sm-button sm-outline sm-small" data-id="{{item.id}}" bindtap="addCalendar" disabled="{{busy}}">
               <sm-icon name="calendar-days" size="14"/>加入日历
             </button>
             <button wx:if="{{item.canReply}}" class="sm-button sm-text-button sm-small sm-danger" data-id="{{item.id}}" data-decision="{{item.alreadyConfirmed ? 'cancel' : 'decline'}}" bindtap="replyMeetup" disabled="{{busy}}">{{item.alreadyConfirmed ? '取消' : '婉拒'}}</button>
-            <button wx:if="{{item.isEnded}}" class="sm-button sm-outline sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">重新发起见面</button>
+            <button wx:if="{{canScheduleMeetup && item.isEnded}}" class="sm-button sm-outline sm-small" bindtap="openCreateMeetup" disabled="{{busy}}">重新发起见面</button>
           </view>
         </view>
       </view>
@@ -131,7 +133,7 @@
         </view>
       </view>
       <view class="composer">
-        <button class="sm-button sm-icon-button sm-secondary" bindtap="openCreateMeetup" disabled="{{busy}}" aria-label="发起见面确认" hover-class="sm-pressed">
+        <button wx:if="{{canScheduleMeetup}}" class="sm-button sm-icon-button sm-secondary" bindtap="openCreateMeetup" disabled="{{busy}}" aria-label="发起见面确认" hover-class="sm-pressed">
           <sm-icon name="calendar-days" size="19"/>
         </button>
         <textarea value="{{text}}" focus="{{editDraft}}" bindblur="blurDraft" bindinput="inputText" bindkeyboardheightchange="keyboard" placeholder="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" aria-label="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" maxlength="1000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
@@ -182,7 +184,7 @@
             <sm-icon name="file-text" size="16"/>看房视频（{{match.listing.videoCount}}）
           </button>
           <button wx:if="{{canReportDeal && !dealView}}" class="sm-button sm-outline" bindtap="openDealSheet" disabled="{{busy}}">登记签约成交</button>
-          <button class="sm-button sm-button-primary" bindtap="openCreateMeetup" disabled="{{busy}}">
+          <button wx:if="{{canScheduleMeetup}}" class="sm-button sm-button-primary" bindtap="openCreateMeetup" disabled="{{busy}}">
             <sm-icon name="calendar-days" tone="inverse" size="16"/>发起见面确认
           </button>
         </view>
@@ -230,7 +232,11 @@
           <label class="sm-field-label">备注（选填）</label>
           <textarea class="sm-textarea" value="{{formNote}}" data-key="formNote" bindinput="inputField" placeholder="例如：提前十分钟在南门碰头" maxlength="240" auto-height disabled="{{busy}}"/>
         </view>
-        <button class="sm-button sm-button-primary full-submit" bindtap="submitMeetup" disabled="{{busy}}" hover-class="sm-pressed">
+        <block wx:if="{{rescheduleChanged}}">
+          <view class="sm-muted">有人更新了看房安排。这次改期尚未发送，请先核对最新确认单。</view>
+          <button class="sm-button sm-button-primary full-submit" bindtap="reviewMeetupChange" disabled="{{busy}}" hover-class="sm-pressed">核对最新安排</button>
+        </block>
+        <button wx:else class="sm-button sm-button-primary full-submit" bindtap="submitMeetup" disabled="{{busy}}" hover-class="sm-pressed">
           <sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>
           {{rescheduleId ? '发送改期确认单' : '发送见面确认单'}}
         </button>

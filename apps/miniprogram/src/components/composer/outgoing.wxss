@@ -1,0 +1,19 @@
+.send-error {
+  margin: -10px 0 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.send-error > view {
+  width: 100%;
+  color: var(--sm-danger);
+  text-align: right;
+  font-size: 12px;
+  word-break: break-word;
+}
+.new-reply {
+  align-self: center;
+  flex: none;
+}

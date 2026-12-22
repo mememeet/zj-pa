@@ -20,11 +20,13 @@ import {
   listingText,
   meetupParticipantSummary,
   meetupStatusLabel,
+  meetupSummary,
   openMeetupLocation,
   openPublicListingMedia,
   pickMeetupLocation,
   roleSpeakerLabel,
 } from "../../lib/broker-match";
+import { followAccount } from "../../lib/changes";
 import { beijingTime } from "../../lib/detail-values";
 import type { DirectChatState, DirectConnectCard } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
@@ -90,8 +92,10 @@ Page({
     })[],
     infoOpen: false,
     meetupSheetOpen: false,
+    canScheduleMeetup: false,
     rescheduleId: "",
     rescheduleRevision: 0,
+    rescheduleChanged: false,
     comboOptions: [] as { value: MeetupCombination; label: string }[],
     comboIndex: 0,
     formDate: "",
@@ -134,6 +138,8 @@ Page({
     this.setData({ appearance: appearance() });
     void this.refresh();
     void this.loadPaymentMode();
+    this._stopChanges?.();
+    this._stopChanges = followAccount(() => this.refresh(true));
   },
   async loadPaymentMode() {
     try {
@@ -147,10 +153,14 @@ Page({
     }
   },
   onHide() {
+    this._stopChanges?.();
+    this._stopChanges = undefined;
+    this._read = undefined;
     clearNotice(this);
     this.setData({ keyboard: 0 });
   },
   onUnload() {
+    this._stopChanges?.();
     this._alive = false;
     clearNotice(this, true);
   },
@@ -194,9 +204,11 @@ Page({
     });
   },
   applyState(state: GroupState | DirectChatState, scrollBottom = false) {
+    this._read = undefined;
     const isDirect = this.data.mode === "direct" || "connect" in state;
     const record = "connect" in state ? state.connect : state.match;
     const myRole = record.myRole;
+    const canScheduleMeetup = state.canScheduleMeetup !== false;
     const brokerName = "broker" in record ? record.broker?.name : "";
     const comboOptions = isDirect
       ? [{ value: "buyer_seller" as MeetupCombination, label: "买卖双方实地看房" }]
@@ -213,7 +225,16 @@ Page({
     const meetups = (state.meetups || [])
       .slice()
       .reverse()
-      .map((item) => {
+      .map((stored) => {
+        // During a rolling upgrade an earlier service can still report a
+        // confirmation even though the broker did not agree to the new time.
+        const item: MeetupItem =
+          stored.status === "confirmed" &&
+          stored.combination === "all_three" &&
+          Date.parse(stored.scheduledAt) > Date.now() &&
+          !(stored.brokerConfirmed && stored.buyerConfirmed && stored.sellerConfirmed)
+            ? { ...stored, status: "proposed" }
+            : stored;
         const canReply = !item.followup && canReplyMeetup(item, myRole);
         const attended =
           myRole === "buyer" &&
@@ -245,7 +266,8 @@ Page({
             (item.followup === "pause" || item.followup === "finish"),
           response: item.resumedAt ? "已恢复找房" : response,
           alreadyConfirmed: confirmedByMe,
-          canConfirm: canReply && !confirmedByMe && item.status !== "confirmed",
+          canConfirm:
+            canScheduleMeetup && canReply && !confirmedByMe && item.status !== "confirmed",
           isConfirmed: item.status === "confirmed",
           isEnded: item.status === "declined" || item.status === "canceled",
         };
@@ -260,15 +282,8 @@ Page({
       (myRole === "buyer" || myRole === "seller") &&
       record.status === "open" &&
       (dealView ? dealView.canReport : !!record.billingLocked && !!record.myBillingMode);
-    const confirmedMeetups = meetups.filter((m) => m.isConfirmed).length;
     const summaryParts: string[] = [];
-    if (meetups.length) {
-      summaryParts.push(
-        confirmedMeetups
-          ? `看房已确认 ${confirmedMeetups}/${meetups.length}`
-          : `看房待确认 ${meetups.length}`,
-      );
-    }
+    if (meetups.length) summaryParts.push(meetupSummary(meetups));
     if (dealView) summaryParts.push(`${dealView.dealPriceWan} 万 · ${dealView.badgeText}`);
     else if (canReportDeal) summaryParts.push(billingSummaryLine);
     const cardsSummary = summaryParts.join(" · ");
@@ -281,6 +296,8 @@ Page({
         loading: false,
         error: "",
         match: record,
+        canScheduleMeetup,
+        meetupSheetOpen: canScheduleMeetup && this.data.meetupSheetOpen,
         summaryLine,
         listingLine: listingText(record.listing),
         demandLine: demandText(record.demand?.summary),
@@ -292,6 +309,11 @@ Page({
         dealView,
         messages,
         meetups,
+        rescheduleChanged:
+          !!this.data.rescheduleId &&
+          !meetups.some(
+            (m) => m.id === this.data.rescheduleId && m.revision === this.data.rescheduleRevision,
+          ),
         comboOptions,
         scrollInto: "",
       },
@@ -300,7 +322,10 @@ Page({
       },
     );
   },
-  async refresh() {
+  async refresh(background = false) {
+    const read = {};
+    this._read = read;
+    const access = background === true ? "background" : "interactive";
     const isDirect = this.data.mode === "direct";
     const targetId = isDirect ? this.data.connectId : this.data.matchId;
     if (!this.data.assistantId || !targetId) {
@@ -312,21 +337,33 @@ Page({
     }
     try {
       const state = isDirect
-        ? await call<DirectChatState>("directConnect", {
-            assistantId: this.data.assistantId,
-            action: "chatState",
-            connectId: this.data.connectId,
-          })
-        : await call<GroupState>("brokerMatch", {
-            assistantId: this.data.assistantId,
-            action: "groupState",
-            matchId: this.data.matchId,
-          });
-      if (!this._alive) return;
+        ? await call<DirectChatState>(
+            "directConnect",
+            {
+              assistantId: this.data.assistantId,
+              action: "chatState",
+              connectId: this.data.connectId,
+            },
+            undefined,
+            undefined,
+            access,
+          )
+        : await call<GroupState>(
+            "brokerMatch",
+            {
+              assistantId: this.data.assistantId,
+              action: "groupState",
+              matchId: this.data.matchId,
+            },
+            undefined,
+            undefined,
+            access,
+          );
+      if (!this._alive || this._read !== read) return;
       const first = !this.data.match;
       this.applyState(state, first);
     } catch (err) {
-      if (!this._alive) return;
+      if (!this._alive || this._read !== read) return;
       this.setData({
         loading: false,
         error:
@@ -398,6 +435,7 @@ Page({
     }
   },
   openCreateMeetup() {
+    if (!this.data.canScheduleMeetup) return;
     const defaults = defaultDateParts();
     const listing = this.data.match?.listing;
     this.setData({
@@ -405,6 +443,7 @@ Page({
       meetupSheetOpen: true,
       rescheduleId: "",
       rescheduleRevision: 0,
+      rescheduleChanged: false,
       comboIndex: 0,
       formDate: defaults.date,
       formTime: defaults.time,
@@ -417,6 +456,7 @@ Page({
     });
   },
   openReschedule(e: WechatMiniprogram.CustomEvent) {
+    if (!this.data.canScheduleMeetup) return;
     const id = e.currentTarget.dataset.id as string;
     const item = (this.data.meetups as MeetupItem[]).find((m) => m.id === id);
     if (!item) return;
@@ -425,6 +465,7 @@ Page({
       meetupSheetOpen: true,
       rescheduleId: item.id,
       rescheduleRevision: item.revision,
+      rescheduleChanged: false,
       formDate: parts[0] || defaultDateParts().date,
       formTime: (parts[1] || "14:00").slice(0, 5),
       formPlace: item.place,
@@ -433,6 +474,15 @@ Page({
       formLng: item.longitude ?? null,
       formTitle: item.title,
       formNote: item.note || "",
+    });
+  },
+  reviewMeetupChange() {
+    this._userToggledCards = true;
+    this.setData({
+      meetupSheetOpen: false,
+      rescheduleId: "",
+      rescheduleChanged: false,
+      cardsExpanded: true,
     });
   },
   closeMeetupSheet() {
@@ -465,7 +515,18 @@ Page({
     });
   },
   async submitMeetup() {
+    if (!this.data.canScheduleMeetup) return;
     if (this.data.busy) return;
+    const { rescheduleId, rescheduleRevision, meetups } = this.data;
+    if (
+      rescheduleId &&
+      !meetups.some(
+        (item: MeetupItem) => item.id === rescheduleId && item.revision === rescheduleRevision,
+      )
+    ) {
+      showNotice(this, "看房安排已更新，请核对最新时间后再改期");
+      return;
+    }
     const scheduledAt = toBeijingIso(this.data.formDate, this.data.formTime);
     const place = (this.data.formPlace || "").trim();
     if (!scheduledAt || Date.parse(scheduledAt) <= Date.now()) {
@@ -534,6 +595,7 @@ Page({
     if (this.data.busy) return;
     const id = e.currentTarget.dataset.id as string;
     const decision = e.currentTarget.dataset.decision as "confirm" | "decline" | "cancel";
+    if (!this.data.canScheduleMeetup && decision === "confirm") return;
     const item = (this.data.meetups as MeetupItem[]).find((m) => m.id === id);
     if (!item) return;
     if (decision === "decline" || decision === "cancel") {
@@ -543,6 +605,13 @@ Page({
         confirmText: decision === "decline" ? "确认婉拒" : "确认取消",
       });
       if (!modal.confirm) return;
+      if (!this._alive || this.data.busy) return;
+      if (
+        !this.data.meetups.some((m: MeetupItem) => m.id === item.id && m.revision === item.revision)
+      ) {
+        showNotice(this, "看房安排已更新，请重新核对");
+        return;
+      }
     }
     this.setData({ busy: true });
     try {

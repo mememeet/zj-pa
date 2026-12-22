@@ -725,6 +725,33 @@ async function detailSheet() {
   return { sheet, events, writes, thread, listing, action, tap };
 }
 
+test("an open progress sheet updates the case without replacing another user's view or a form", async () => {
+  const { sheet, writes } = await detailSheet();
+  await sheet.open("progress");
+  const row = {
+    id: "c",
+    side: "buyer",
+    title: "房屋咨询",
+    status: "consulting",
+    revision: 1,
+    messages: [],
+    data: {},
+  };
+  const closed = { ...row, status: "closed", revision: 2 };
+  sheet.syncCases("buyer", [row]);
+  assert.ok(sheet.data.rows.some((r) => r.label?.includes("房屋咨询 · 咨询中")));
+  sheet.syncCases("other", [closed]);
+  assert.equal(sheet._view.thread.journeys.cases[0].revision, 1);
+  sheet.data.form = {};
+  sheet.syncCases("buyer", [closed]);
+  assert.equal(sheet._view.thread.journeys.cases[0].revision, 1);
+  sheet.data.form = null;
+  sheet.syncCases("buyer", [closed]);
+  sheet.syncCases("buyer", [row]);
+  assert.ok(sheet.data.rows.some((r) => r.label?.includes("房屋咨询 · 已结束")));
+  assert.deepEqual(writes, []);
+});
+
 test("a comparison emits the displayed subset and selecting a column keeps its stable key and revision", async () => {
   const { sheet, events, writes, tap, action } = await detailSheet();
   await sheet.open("properties");
@@ -787,6 +814,21 @@ test("a starting price needs an explicit total and switching records clears prev
   input("rate", "0");
   assert.equal(sheet.data.monthly, "5555.56");
   assert.equal(writes.length, 0);
+});
+
+test("selecting from an old open detail rechecks a withdrawn listing before emitting a choice", async () => {
+  const { sheet, events, listing, action, writes } = await detailSheet();
+  await sheet.open("listing", "published:l");
+  const select = action("选定这套");
+  listing.status = "withdrawn";
+  await select.run({});
+  assert.equal(
+    events.some((event) => event.name === "chooseproperty"),
+    false,
+  );
+  assert.equal(action("联系卖家"), undefined);
+  assert.match(JSON.stringify(sheet.data.rows), /已更新或暂不可见/);
+  assert.deepEqual(writes, []);
 });
 
 test("seller contact rechecks the listing and sends only the confirmed demand version and question", async () => {

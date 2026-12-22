@@ -49,6 +49,128 @@ test("transport retries retain an operation id until a result arrives", async ()
   await api.call("send", { assistantId: "fixture", text: "hello" });
   assert.notEqual(requests[1].data.requestId, requests[2].data.requestId);
 });
+
+test("simultaneous sends share the pending id, transport failure and retry, even before random bytes arrive", async () => {
+  const first = Promise.withResolvers();
+  const requests = [];
+  let serial = 0;
+  const api = await load("lib/api.ts", {
+    wx: {
+      async getRandomValues() {
+        const bytes = new Uint8Array(16).fill(++serial);
+        await first.promise;
+        return { randomValues: bytes.buffer };
+      },
+      cloud: {
+        async callFunction({ data }) {
+          requests.push(structuredClone(data));
+          if (requests.length === 1) throw Error("timeout");
+          return { result: { data: { ok: true } } };
+        },
+      },
+    },
+  });
+  const input = { assistantId: "bot", text: "正文", assets: ["file"] };
+  const both = Promise.allSettled([
+    api.call("send", input),
+    api.call("send", { assets: ["file"], text: "正文", assistantId: "bot" }),
+  ]);
+  const original = structuredClone(input);
+  input.assets.push("next");
+  first.resolve();
+  assert.deepEqual(
+    (await both).map((item) => item.status),
+    ["rejected", "rejected"],
+  );
+  assert.equal(serial, 1);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].input, original);
+  await Promise.all([api.call("send", original), api.call("send", original)]);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], requests[0]);
+  await Promise.all([
+    api.call("send", original),
+    api.call("send", { ...original, assistantId: "other" }),
+    api.call("send", { ...original, assets: [] }),
+  ]);
+  assert.equal(new Set(requests.map((r) => r.requestId)).size, 4);
+});
+
+test("the same persisted request is sent once, independent explicit submissions stay separate", async () => {
+  const requests = [];
+  const api = await load("lib/api.ts", {
+    wx: {
+      cloud: {
+        async callFunction({ data }) {
+          requests.push(data.requestId);
+          return { result: { data: data.requestId } };
+        },
+      },
+    },
+  });
+  const input = { assistantId: "bot", text: "正文", assets: [] };
+  const send = (id) => api.call("send", input, id);
+  assert.deepEqual(await Promise.all([send("a"), send("b"), send("a")]), ["a", "b", "a"]);
+  assert.deepEqual(requests, ["a", "b"]);
+});
+
+test("reset during request id allocation prevents dispatch and cannot evict a new session's retry", async () => {
+  const random = Promise.withResolvers();
+  const calls = [];
+  let serial = 0;
+  const api = await load("lib/api.ts", {
+    wx: {
+      async getRandomValues() {
+        const bytes = new Uint8Array(16).fill(++serial);
+        if (serial === 1) await random.promise;
+        return { randomValues: bytes.buffer };
+      },
+      cloud: {
+        async callFunction({ data }) {
+          calls.push(data.requestId);
+          if (calls.length === 1) throw Error("offline");
+          return { result: { data: {} } };
+        },
+      },
+    },
+  });
+  const send = () => api.call("overviewSend", { text: "问题" });
+  const old = send();
+  api.reset();
+  await assert.rejects(send());
+  random.resolve();
+  await assert.rejects(old, /登录状态已变化/);
+  await send();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], calls[0]);
+});
+
+test("an acknowledged cancellation ends only that run's uncertain retry", async () => {
+  const calls = [];
+  let serial = 0;
+  const api = await load("lib/api.ts", {
+    wx: {
+      getRandomValues: async () => ({ randomValues: new Uint8Array(16).fill(++serial).buffer }),
+      cloud: {
+        async callFunction({ data }) {
+          calls.push(data);
+          if (calls.length < 3) throw Error("timeout");
+          const status = data.op === "cancelRun" ? "cancelled" : "running";
+          return { result: { data: { runs: [{ id: data.input.runId, status }] } } };
+        },
+      },
+    },
+  });
+  const a = { assistantId: "bot", runId: "a" };
+  const b = { ...a, runId: "b" };
+  await assert.rejects(api.call("retryRun", a));
+  await assert.rejects(api.call("retryRun", b));
+  await api.call("cancelRun", a);
+  await api.call("retryRun", a);
+  await api.call("retryRun", b);
+  assert.notEqual(calls[0].requestId, calls[3].requestId);
+  assert.equal(calls[1].requestId, calls[4].requestId);
+});
 test("property pagination retains filters and a failed page can be retried without skipping", async () => {
   const { Details } = await load("lib/details.ts");
   const calls = [];

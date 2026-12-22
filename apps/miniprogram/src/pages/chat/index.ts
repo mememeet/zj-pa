@@ -1,3 +1,6 @@
+import type { Outgoing } from "../../components/composer/outgoing";
+import { accepted, composer, sendState } from "../../components/composer/outgoing";
+import { reading, replyAnchor } from "../../components/composer/reading";
 import type { Asset, Thread } from "../../lib/api";
 import {
   acknowledgeSend,
@@ -6,8 +9,11 @@ import {
   bootstrap,
   call,
   observe,
+  requestId,
   reset,
+  sessionVersion,
   toast,
+  UnconfirmedSend,
 } from "../../lib/api";
 import { confirmedSummary, roleName } from "../../lib/assistant-summary";
 import type {
@@ -17,6 +23,7 @@ import type {
   subscriptionView,
 } from "../../lib/billing";
 import type { MatchCard, MatchOverview, MatchSuggestion } from "../../lib/broker-match";
+import { followAccount } from "../../lib/changes";
 import type { UploadFile } from "../../lib/chat-files";
 import type {
   BuyerListingReport,
@@ -38,6 +45,7 @@ import { shellStyle } from "../../lib/theme";
 import { billingActions } from "./billing";
 import { matchActions } from "./broker-match";
 import { directActions } from "./direct-connect";
+import { businessLabel, eventBody } from "./history";
 import { messageActions } from "./message-actions";
 
 const threads = new Map<string, Thread>();
@@ -97,7 +105,7 @@ const initialData = {
   uploadCount: "",
   uploadError: "",
   openingAsset: "",
-  sendingText: "",
+  ...sendState,
   partialReply: "",
   handoffError: "",
   systemUnread: 0,
@@ -113,6 +121,7 @@ const initialData = {
   matchLeads: null as {
     listings: NonNullable<MatchOverview["listings"]>;
     demands: NonNullable<MatchOverview["demands"]>;
+    notice?: string;
     summary: string;
   } | null,
   matchSuggestions: [] as (MatchSuggestion & {
@@ -120,6 +129,7 @@ const initialData = {
     demandLine: string;
     reasonsText: string;
   })[],
+  caseGroups: {} as Record<string, string>,
   matchCards: [] as (MatchCard &
     ReturnType<typeof planActions> & {
       listingLine: string;
@@ -223,6 +233,8 @@ export interface ChatPage {
   data: typeof initialData;
   _alive: boolean;
   _generation: number;
+  _matchesRead?: object;
+  _directRead?: object;
   _uploadFiles?: UploadFile[];
   setData(patch: Partial<Record<keyof typeof initialData, unknown>>): void;
   update(thread: Thread): void;
@@ -238,8 +250,11 @@ export interface ChatPage {
 
 Page({
   data: initialData,
+  ...composer,
+  ...reading,
   onResize() {
     this.setData({ shellStyle: shellStyle() });
+    this.bottom();
   },
   onLoad(query: { id?: string; returning?: string; ref?: string }) {
     this._discovery = query.ref;
@@ -251,6 +266,7 @@ Page({
     this.setData({
       id,
       returning: query.returning === "1",
+      appearance: appearance(),
       shellStyle: shellStyle(),
       scrollTop: this._scrollTop,
     });
@@ -262,9 +278,18 @@ Page({
   },
   onShow() {
     this.setData({ appearance: appearance() });
-    void this.refresh();
+    this.resumeReading();
+    this._stopChanges?.();
+    this._stopChanges = followAccount(async () => {
+      if (!this.data.thread || this.data.switching) return;
+      await Promise.all([this.loadMatches(), this.loadDirectConnect(), this.refreshCases()]);
+    });
+    if (this.data.operation !== "send") void this.refresh();
   },
   onHide() {
+    this._stopChanges?.();
+    this._stopChanges = undefined;
+    this._visible = false;
     this.closeVoice();
     clearNotice(this);
     this.setData({ focusInput: false, keyboard: 0 });
@@ -272,6 +297,7 @@ Page({
     this.saveDraft();
   },
   onUnload() {
+    this._stopChanges?.();
     this._alive = false;
     clearNotice(this, true);
     this._generation++;
@@ -294,20 +320,43 @@ Page({
       }).catch(() => {});
     }
   },
+  async refreshCases() {
+    const { id, thread, operation, switching } = this.data;
+    if (!thread || operation || switching || !this._visible || thread.assistant.id !== id) return;
+    const generation = this._generation,
+      version = this._sendVersion;
+    const latest = await call("state", { assistantId: id }, undefined, undefined, "background");
+    if (
+      !this._alive ||
+      !this._visible ||
+      this._generation !== generation ||
+      this._sendVersion !== version ||
+      this.data.thread !== thread ||
+      this.data.id !== id ||
+      this.data.operation ||
+      this.data.switching
+    )
+      return;
+    const cases = latest.journeys.cases;
+    if (JSON.stringify(cases) !== JSON.stringify(thread.journeys.cases)) {
+      this.update({ ...thread, journeys: { ...thread.journeys, cases } });
+      if (this.data.sheet) this.selectComponent("#details")?.syncCases(id, cases);
+    }
+  },
   async refresh() {
-    if (!this.data.id) return;
+    if (!this.data.id || this.data.operation === "send") return;
     this.setData({ error: "" });
     const generation = ++this._generation,
+      sendVersion = this._sendVersion,
       id = this.data.id;
     try {
-      await bootstrap();
+      const [, thread] = await Promise.all([bootstrap(), call("state", { assistantId: id })]);
       void overviewState().catch(() => undefined);
-      const thread = await call("state", { assistantId: id });
-      if (!this._alive || generation !== this._generation) return;
+      if (!this._alive || generation !== this._generation || sendVersion !== this._sendVersion)
+        return;
       const first = !this.data.thread;
       this.update(thread, first && !this._scrollTop);
       this.setData({
-        text: wx.getStorageSync(`soulmate:draft:${this.data.id}`) ?? thread.assistant.draft ?? "",
         loading: false,
         appearance: appearance(),
       });
@@ -327,7 +376,7 @@ Page({
       void this.loadMatches(id, generation);
       void this.loadDirectConnect(id, generation);
     } catch (e) {
-      if (this._alive)
+      if (this._alive && generation === this._generation && sendVersion === this._sendVersion)
         this.setData({
           loading: false,
           error: e instanceof Error ? e.message : "暂时无法打开对话。",
@@ -356,6 +405,21 @@ Page({
     );
     const id = thread.assistant.id;
     const same = previous?.assistant.id === id;
+    const draftKey = `soulmate:draft:${id}`;
+    if (!same) {
+      this._aim = undefined;
+      patch = {
+        text: wx.getStorageSync?.(draftKey) ?? thread.assistant.draft ?? "",
+        ...this.restoreSend(draftKey),
+        ...patch,
+      };
+    }
+    const pending = (same ? this.data.outgoing : patch.outgoing) as Outgoing | null;
+    if (pending && !this.data.busy && accepted(thread, pending)) {
+      acknowledgeSend({ assistantId: id, text: pending.text, assets: pending.assets });
+      this.forgetSend();
+      patch = { ...patch, outgoing: null, sendError: "", unreadAnchor: "" };
+    }
     if (!same || previous?.propertyCards?.messageId !== thread.propertyCards?.messageId)
       this._comparison = undefined;
     if (!same) {
@@ -388,7 +452,7 @@ Page({
         thread.messages.length === 1 &&
         /哪个城市|我们可以先从你的期待|先把房子的情况聊清楚|我们一起整理客户的授权/.test(m.body)
           ? greetings[intake.role]
-          : m.body,
+          : eventBody(m, thread),
       anchor: `message-${m.id}`,
       focus: replies.get(m.id) || null,
       metro: m.kind === "assistant" && m.id === metroReply?.id ? deck?.metroTarget : "",
@@ -438,32 +502,49 @@ Page({
       cards.push({
         kind: "case",
         id: c.id,
-        label: c.status === "completed" ? "已完成" : "安家事项",
+        label: c.status === "completed" ? "已完成" : c.status === "closed" ? "已结束" : "安家事项",
         title: c.title,
         note: c.messages.slice(-1)[0]?.body.slice(0, 140),
       });
     const seller = thread.assistant.role === "seller";
     const runs = (seller ? thread.runs.slice(0, 1) : thread.runs || [])
       .filter((r) => ["failed", "cancelled", "queued", "pending", "running"].includes(r.status))
-      .map((r) => ({
-        ...r,
-        job: false,
-        canRetry:
-          ["failed", "cancelled"].includes(r.status) ||
-          (!!r.lease_until && Date.parse(r.lease_until) < Date.now()),
-        label: ["failed", "cancelled"].includes(r.status)
-          ? r.error || "上次回复暂未完成"
-          : "小安正在整理这次事项",
-      }));
+      .map((r) => {
+        const failed = ["failed", "cancelled"].includes(r.status);
+        const earlier = failed && r.id !== thread.runs[0]?.id;
+        const question =
+          earlier && "message_id" in r
+            ? thread.messages.find((m) => m.kind === "user" && m.id === r.message_id)?.body.trim()
+            : undefined;
+        const prefix = !earlier
+          ? ""
+          : question
+            ? `较早的提问「${question.slice(0, 18)}${question.length > 18 ? "…" : ""}」\n`
+            : "较早的提问\n";
+        return {
+          ...r,
+          job: false,
+          canRetry: failed || (!!r.lease_until && Date.parse(r.lease_until) < Date.now()),
+          label: failed ? prefix + (r.error || "回复暂未完成") : "已发送，正在等待回复",
+        };
+      });
     const jobs = (thread.jobs || [])
       .filter((j) => j.kind !== "chat" && j.status === "failed")
       .map((j) => ({
         ...j,
         job: true,
         canRetry: true,
-        label: j.error || "事项整理暂未完成",
+        label: j.error ? `后台整理未完成 · ${j.error}` : "事项整理暂未完成",
       }));
     const sysMsg = thread.system_messages || boot()?.system_messages;
+    const lastUser = thread.messages.filter((m) => m.kind === "user").pop();
+    const turn = thread.runs.find((r) => "message_id" in r && r.message_id === lastUser?.id);
+    const newTurn = same && lastUser && !previous.messages.some((m) => m.id === lastUser.id);
+    const earlier = new Set(
+      (newTurn ? previous.proposals : same ? this.data.proposals : [])
+        ?.filter((p: { earlier?: boolean }) => newTurn || p.earlier)
+        .map((p: { id: string }) => p.id),
+    );
     this.setData({
       ...patch,
       thread,
@@ -495,6 +576,8 @@ Page({
         )
         .map((p) => ({
           ...p,
+          earlier: "job_id" in p && turn ? p.job_id !== turn.id : earlier.has(p.id),
+          label: businessLabel(p.label, p.action),
           statusLabel: {
             pending: "请你核对",
             confirmed: "已确认",
@@ -502,7 +585,8 @@ Page({
             expired: "已过期",
           }[p.status],
           preview: p.status === "pending" ? p.summary.slice(0, 2) : [],
-        })),
+        }))
+        .sort((a, b) => Number(a.earlier) - Number(b.earlier)),
       jobs: [...runs, ...jobs],
       activity:
         active && !(seller && active.kind === "chat")
@@ -520,8 +604,9 @@ Page({
         ? `有 ${thread.journeys.cases.length} 件事项可以继续查看`
         : "从上次的对话继续",
     });
-    if (forceScroll || (previous && messages.length > previous.messages.length && this._nearBottom))
-      this.bottom();
+    const anchor = replyAnchor(messages, same ? previous.messages : undefined);
+    if (same && anchor) this.reveal(anchor, true);
+    else if (forceScroll) this.bottom();
   },
   toggleIntake() {
     this._intakeOpen = !this.data.intakeOpen;
@@ -582,25 +667,8 @@ Page({
   },
   bottom() {
     if (this.data.intakeOpen && this.data.intake?.fresh && !this.data.busy) return;
-    const last = this.data.messages.slice(-1)[0] as
-      | { properties?: { photos?: unknown[] }[]; anchor: string }
-      | undefined;
-    if (!last) return;
-    this.setData({ scrollInto: "" });
-    wx.nextTick(() => {
-      if (this._alive)
-        this.setData({
-          scrollInto:
-            last.properties?.length && last.properties[0].photos?.length
-              ? last.anchor
-              : "thread-bottom",
-        });
-    });
-  },
-  scroll(e: WechatMiniprogram.ScrollViewScroll) {
-    this._scrollTop = e.detail.scrollTop;
-    const height = wx.getSystemInfoSync().windowHeight - this.data.keyboard - 210;
-    this._nearBottom = e.detail.scrollHeight - e.detail.scrollTop - height < 120;
+    if (this.data.outgoing) this.reveal(this.data.partialReply ? "reply-preview" : "sending-turn");
+    else this.reveal(replyAnchor(this.data.messages));
   },
   input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
     this.editDraft(e.detail.value);
@@ -648,32 +716,36 @@ Page({
       keyboard: this.data.voiceOpen ? 0 : e.detail.height || 0,
       ...(!e.detail.height ? { focusInput: false } : {}),
     });
-    if (this._nearBottom) this.bottom();
+    this.bottom();
   },
   previewFor(id: string) {
     const generation = this._generation;
+    const sendVersion = this._sendVersion;
     return (partialReply: string) => {
       if (
         !this._alive ||
         this.data.id !== id ||
         this._generation !== generation ||
+        this._sendVersion !== sendVersion ||
         this.data.operation !== "send"
       )
         return;
       this.setData({ partialReply });
-      if (this._nearBottom) this.bottom();
+      if (this._aim?.anchor !== "reply-preview" && this.data.scrollInto !== "reply-preview")
+        this.reveal("reply-preview");
     };
   },
-  async send(formText?: string | WechatMiniprogram.BaseEvent) {
+  send(formText?: string | WechatMiniprogram.BaseEvent) {
     const fromForm = typeof formText === "string";
     if (
       this.data.busy ||
+      this.data.switching ||
+      this.data.outgoing ||
       this.data.voiceOpen ||
       (!fromForm && !this.data.text.trim() && !this.data.attachments.length)
     )
       return;
     const previous = this.data.thread as Thread | null;
-    const id = this.data.id;
     const text = fromForm ? formText : this.data.text,
       assets = this.data.attachments.map((a: Asset) => a.id);
     if (!fromForm && !assets.length) {
@@ -694,39 +766,84 @@ Page({
         return;
       }
     }
+    return this.dispatchSend({
+      text,
+      assets,
+      form: fromForm,
+      after: previous?.messages.slice(-1)[0]?.id || "",
+    });
+  },
+  beginSend(id: string) {
+    const session = sessionVersion();
+    const version = (this._sendVersion || 0) + 1;
+    this._sendVersion = version;
+    const owns = () => this._alive && this.data.id === id && this._sendVersion === version;
+    return {
+      current: () => owns() && sessionVersion() === session,
+      finish: (handoff = false) => {
+        if (!owns()) return;
+        this.setData({
+          busy: false,
+          operation: "",
+          partialReply: "",
+          ...(handoff || sessionVersion() !== session ? { outgoing: null } : {}),
+        });
+      },
+    };
+  },
+  async dispatchSend(turn: Outgoing, retry = false) {
+    const { text, assets, form: fromForm } = turn;
+    const id = this.data.id;
+    const previous = this.data.thread as Thread | null;
+    if (
+      !this._alive ||
+      !id ||
+      this.data.busy ||
+      this.data.switching ||
+      (previous && previous.assistant.id !== id)
+    )
+      return;
     const input = { assistantId: id, text, assets };
+    const draftKey = `soulmate:draft:${id}`;
+    const { current, finish } = this.beginSend(id);
     this.setData({
       busy: true,
       operation: "send",
       error: "",
-      sendingText: text,
+      outgoing: turn,
+      sendError: "",
+      ...(!retry && !fromForm ? { text: "" } : {}),
+      ...(!retry ? { attachments: [] } : {}),
     });
-    this.bottom();
     try {
+      // Save text and file references before clearing the draft or awaiting a new id.
+      if (!retry && this._draftKey) wx.setStorageSync?.(`${draftKey}:sending`, turn);
+      if (!retry && !fromForm) wx.setStorageSync?.(draftKey, "");
+      this.bottom();
+      if (!turn.requestId && !this._editing) {
+        turn.requestId = await requestId();
+        if (!current()) return;
+      }
+      const key = await this.trackSend(turn);
+      if (!current()) return;
       let thread: Thread;
       try {
-        thread = await call("send", input, undefined, this.previewFor(id));
+        thread = await call("send", input, key, this.previewFor(id));
       } catch (err) {
-        if (!this._alive || this.data.id !== id) return;
-        const latest = await call("state", { assistantId: id });
-        // A timeout may arrive after the server accepted this exact turn.
-        const accepted = latest.messages.some(
-          (m) =>
-            m.kind === "user" &&
-            m.body === text &&
-            m.parts.length === assets.length &&
-            assets.every((v: string) => m.parts.includes(v)) &&
-            !previous?.messages.some((old) => old.id === m.id),
-        );
-        if (!accepted) {
+        if (!current()) return;
+        if (!(err instanceof UnconfirmedSend)) throw err;
+        const latest = await call("state", { assistantId: id }).catch(() => undefined);
+        if (!current()) return;
+        if (!latest || latest.assistant?.id !== id) throw err;
+        if (!accepted(latest, turn)) {
           this.update(latest);
-          if (!latest.runs.some((r) => ["running", "pending"].includes(r.status))) toast(err);
-          return;
+          throw err;
         }
-        acknowledgeSend(input);
+        acknowledgeSend(input, key);
         thread = latest;
       }
-      if (!this._alive || this.data.id !== id) return;
+      if (!current()) return;
+      if (thread.assistant?.id !== id) throw new UnconfirmedSend();
       const failed = thread.runs.some(
         (r) => r.status === "failed" && !previous?.runs.some((old) => old.id === r.id),
       );
@@ -735,31 +852,18 @@ Page({
         wx.removeStorageSync(`soulmate:form:${id}`);
       }
       this._intakeOpen = fromForm && failed;
-      this.update(thread, true, { partialReply: "", sendingText: "" });
-      this.setData({
-        ...(!fromForm && this.data.text === text ? { text: "" } : {}),
-        attachments: [],
-      });
-      if (this.data.text === "") {
-        wx.removeStorageSync(`soulmate:draft:${id}`);
-        this._savedDraft = "";
-      }
+      this.forgetSend();
+      this._savedDraft = "";
+      this.update(thread, true, { partialReply: "", outgoing: null });
       if (fromForm && !failed) {
         void this.loadMatches(id);
         void this.loadDirectConnect(id);
       }
       return !failed;
-    } catch {
-      if (this._alive && this.data.id === id)
-        this.setData({ error: "暂时无法核对发送结果，请重新加载。" });
+    } catch (e) {
+      if (current()) this.failSend(turn, e);
     } finally {
-      if (this._alive)
-        this.setData({
-          busy: false,
-          operation: "",
-          sendingText: "",
-          partialReply: "",
-        });
+      finish();
     }
   },
   ...messageActions,
@@ -882,7 +986,15 @@ Page({
     const generation = ++this._generation;
     this.setData({ switching: true, error: "" });
     try {
-      const thread = threads.get(id) || (await call<Thread>("state", { assistantId: id }));
+      const cached = threads.get(id);
+      const summary = boot()?.assistants?.find((assistant) => assistant.id === id);
+      const thread =
+        cached &&
+        summary &&
+        cached.assistant.updated_at === summary.updated_at &&
+        cached.assistant.name === summary.name
+          ? cached
+          : await call<Thread>("state", { assistantId: id });
       if (!this._alive || generation !== this._generation) return;
       this._scrollTop = Number(wx.getStorageSync(`soulmate:scroll:${id}`) || 0);
       this._nearBottom = !this._scrollTop;
@@ -890,6 +1002,10 @@ Page({
       this.update(thread, false, {
         id,
         returning: false,
+        matchCards: [],
+        matchLeads: null,
+        matchSuggestions: [],
+        caseGroups: {},
         selectedProposal: null,
         sheet: "",
         sheetId: "",
@@ -918,39 +1034,65 @@ Page({
       if (this._alive && generation === this._generation) this.setData({ switching: false });
     }
   },
-  async receiveHandoff() {
+  async receiveHandoff(event?: WechatMiniprogram.BaseEvent) {
     const id = this.data.id,
-      pending = wx.getStorageSync(`soulmate:handoff:${id}`);
-    if (!pending?.text || this.data.busy) return;
+      key = `soulmate:handoff:${id}`,
+      pending = wx.getStorageSync(key);
+    if (
+      !this._alive ||
+      !id ||
+      !pending?.text ||
+      (this.data.thread && this.data.thread.assistant.id !== id) ||
+      this.data.busy ||
+      this.data.switching ||
+      this.data.outgoing
+    )
+      return;
+    if (pending.manual && !event) {
+      this.setData({ handoffError: "消息还没发送成功，请重试。" });
+      return;
+    }
+    const { current, finish } = this.beginSend(id);
     this.setData({
       busy: true,
       operation: "send",
-      sendingText: pending.text,
+      outgoing: { text: pending.text, assets: [] },
       handoffError: "",
     });
+    this.bottom();
     try {
+      if (!pending.requestId) {
+        const generated = await requestId();
+        if (!current()) return;
+        const stored = wx.getStorageSync(key);
+        if (stored?.text !== pending.text) return;
+        pending.requestId = stored.requestId || generated;
+        wx.setStorageSync(key, pending);
+      }
       const thread = await call(
         "send",
         { assistantId: id, text: pending.text, assets: [] },
         pending.requestId,
         this.previewFor(id),
       );
-      if (this._alive && this.data.id === id)
-        this.update(thread, true, { partialReply: "", sendingText: "" });
-      wx.removeStorageSync(`soulmate:handoff:${id}`);
+      if (!current()) return;
+      if (thread.assistant?.id !== id) throw new UnconfirmedSend();
+      this.update(thread, true, { partialReply: "", outgoing: null });
+      if (wx.getStorageSync(key)?.requestId === pending.requestId) wx.removeStorageSync(key);
     } catch (e) {
-      if (this._alive)
-        this.setData({
-          handoffError: e instanceof Error ? e.message : "消息还没发送成功，请重试。",
-        });
+      if (!current()) return;
+      this.setData({
+        handoffError: e instanceof Error ? e.message : "消息还没发送成功，请重试。",
+      });
+      // A later refresh must not resubmit a declined action after permissions change.
+      if (
+        !(e instanceof UnconfirmedSend) &&
+        pending.requestId &&
+        wx.getStorageSync(key)?.requestId === pending.requestId
+      )
+        wx.setStorageSync(key, { ...pending, manual: true });
     } finally {
-      if (this._alive)
-        this.setData({
-          busy: false,
-          operation: "",
-          sendingText: "",
-          partialReply: "",
-        });
+      finish(true);
     }
   },
   total() {

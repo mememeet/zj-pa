@@ -1,6 +1,6 @@
 import { boot, bootstrap, call, openAsset, submitContactFeedback, toast } from "../../lib/api";
 import { chooseBrokerDocument } from "../../lib/broker-intake";
-import { buyerView, propertyChoice } from "../../lib/buyer-details";
+import { buyerView, propertyChoice, sharePreview } from "../../lib/buyer-details";
 import type { Action, Field, Row } from "../../lib/details";
 import { Details } from "../../lib/details";
 import { feedback } from "../../lib/feedback";
@@ -24,6 +24,7 @@ Component({
     recordId: { type: String, value: "" },
     assistantId: { type: String, value: "" },
     brokerSeed: { type: Object, value: null },
+    caseGroups: { type: Object, value: {} },
     canEditIntake: { type: Boolean, value: false },
     viewingNote: { type: String, value: "" },
   },
@@ -32,6 +33,7 @@ Component({
     transition: "",
     rows: [],
     currentKind: "",
+    currentCase: "",
     newHomeItem: "",
     newHomeInbox: false,
     loading: false,
@@ -100,6 +102,29 @@ Component({
     },
   },
   methods: {
+    syncCases(id: string, cases: import("../../lib/api").Thread["journeys"]["cases"]) {
+      const view: Details | undefined = this._view;
+      if (
+        !view?.thread ||
+        view.thread.assistant.id !== id ||
+        this.properties.assistantId !== id ||
+        this.data.loading ||
+        this.data.busy ||
+        this.data.form ||
+        !["progress", "seller", "broker", "case"].includes(view.kind)
+      )
+        return;
+      const old = view.thread.journeys.cases;
+      if (
+        cases.some((item) =>
+          old.some((prior) => prior.id === item.id && prior.revision > item.revision),
+        )
+      )
+        return;
+      view.thread = { ...view.thread, journeys: { ...view.thread.journeys, cases } };
+      view.render();
+      this.paint();
+    },
     async open(kind: string, id = "") {
       const generation = (this._generation || 0) + 1;
       this._generation = generation;
@@ -177,7 +202,9 @@ Component({
             this.triggerEvent("chooseproperty", property);
         };
         if (
-          ["properties", "propertyMap", "album", "listing", "compare"].includes(kind) ||
+          // A fresh progress sheet starts from the saved demand, even when
+          // the last chat search and its temporary filters haven't changed.
+          ["progress", "properties", "propertyMap", "album", "listing", "compare"].includes(kind) ||
           view.thread?.lastSearch?.messageId !== t?.lastSearch?.messageId ||
           view.thread?.business.demand?.revision !== t?.business.demand?.revision
         ) {
@@ -229,16 +256,6 @@ Component({
         focused: "",
       });
       try {
-        if (
-          kind === "properties" &&
-          !view.filters &&
-          id !== "chat" &&
-          !view.thread?.business.demand &&
-          !view.thread?.assistant.facts?.city
-        ) {
-          const saved = wx.getStorageSync(`soulmate:filter:${this.properties.assistantId}`);
-          if (saved?.city) await view.search(saved);
-        }
         await view.load(kind === "album" ? "listing" : kind, id);
         if (generation !== this._generation || view !== this._view) return;
         this.paint();
@@ -310,6 +327,13 @@ Component({
         photoGroup: "全部",
         rows,
         currentKind: view.kind,
+        currentCase:
+          view.kind === "case" &&
+          (view as Details).thread?.journeys.cases.some(
+            (c) => c.id === view.id && c.status === "connected" && c.data.conversation_open,
+          )
+            ? view.id
+            : "",
         newHomeItem:
           ["listing", "selected", "verify"].includes(view.kind) &&
           view.detail?.kind === "new_home_product"
@@ -318,7 +342,7 @@ Component({
         newHomeInbox:
           (view.kind === "broker" && view.thread?.business.broker?.status === "approved") ||
           (["demand", "properties"].includes(view.kind) && view.thread?.assistant.role === "buyer"),
-        canShare: !!view.shareText(),
+        canShare: !!sharePreview(view),
         loading: false,
         canBack: !!this._stack.length,
         filtersOpen: !view.filters?.city,
@@ -365,8 +389,8 @@ Component({
           { label: "户型", values: items.map((x) => x.rooms) },
           { label: "位置", values: items.map((x) => x.address || "待核实") },
           {
-            label: "交通参考",
-            values: items.map((x) => x.station || "待核实"),
+            label: "地铁参考",
+            values: items.map((x) => x.metro),
           },
           {
             label: "类型",
@@ -755,25 +779,29 @@ Component({
     },
     share() {
       if (this.data.form || this.data.busy) return;
+      const shareText = sharePreview(this._view);
+      if (!shareText) return;
       this._positions[this.pageKey()] = this._scroll;
       this.setData({
         transition: "slide-in",
         sharing: true,
-        shareText: this._view.shareText(),
+        shareText,
         copied: false,
         scrollTop: 0,
       });
     },
     copyShare() {
+      if (!this.data.sharing || !this.data.shareText) return;
       wx.setClipboardData({
-        data: this._view.shareText(),
+        data: this.data.shareText,
         success: () => this.setData({ copied: true }),
       });
     },
     async exportShare() {
+      if (!this.data.sharing || !this.data.shareText) return;
       try {
         const filePath = `${wx.env.USER_DATA_PATH}/soulmate-share-${Date.now()}.txt`;
-        wx.getFileSystemManager().writeFileSync(filePath, this._view.shareText(), "utf8");
+        wx.getFileSystemManager().writeFileSync(filePath, this.data.shareText, "utf8");
         await wx.shareFileMessage({ filePath, fileName: "安家详情.txt" });
       } catch (e) {
         if (!String((e as { errMsg?: string }).errMsg || "").includes("cancel"))
@@ -885,11 +913,6 @@ Component({
           : {}),
       };
       this.setData({ filter, filterError: "" });
-      wx.setStorageSync(`soulmate:filter:${this.properties.assistantId}`, {
-        city: filter.city,
-        district: filter.district,
-        query: filter.query,
-      });
     },
     async filterSubmit() {
       if (this.data.busy) return;

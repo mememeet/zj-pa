@@ -64,6 +64,27 @@ test("043 polish: buyer_fit_published uses profile area/transit, listing change 
       [sAcct[0].id],
     );
     const listingId = listRows[0].id;
+    // Exercise the deployed listing projection as well as the scorer above.
+    const lookup = async () => {
+      const { rows } = await db.query(
+        `select anjia.read_business(soulmate_web.principal($1),'listings',$2::jsonb) as items`,
+        [
+          buyerOwner,
+          JSON.stringify({
+            city: "上海",
+            _match: { _tiered: true, target_area_sqm: 100, approx_area: true },
+          }),
+        ],
+      );
+      return rows[0].items.list.find((l) => l.id === listingId)?.fit;
+    };
+    assert.equal((await lookup()).tier, "pending");
+    await db.query(`update anjia.listing set profile='{"unit":{"grossAreaSqm":108}}' where id=$1`, [
+      listingId,
+    ]);
+    const measured = await lookup();
+    assert.equal(measured.area, 108);
+    assert.equal(measured.tier, "similar");
     const demRes = await rpc(buyerOwner, "business", {
       assistantId: buyerBot,
       channel: "business",

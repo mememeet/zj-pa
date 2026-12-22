@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { historicalOrder } from "./billing-legacy.mjs";
@@ -10,6 +11,46 @@ const brokerMatch = require("../functions/soulmate/broker-match");
 const wechatPay = require("../functions/soulmate/wechat-pay");
 const sellerMarket = require("../functions/soulmate/seller-market");
 const { createService } = require("../functions/soulmate/service");
+
+test("missing public area explains an empty match and only an explicit listing area enables it", async () => {
+  const listing = {
+    id: "a",
+    city: "上海",
+    area: "宝山",
+    rooms: "三房",
+    price: 480,
+    title: "宝山三房",
+  };
+  const demand = {
+    demandId: "b",
+    summary: {
+      city: "上海",
+      area: "宝山",
+      rooms: "至少三房",
+      budget: "最多500万",
+      size: "100平左右",
+    },
+  };
+  const overview = () =>
+    brokerMatch.dispatch(
+      "broker",
+      "brokerMatch",
+      { assistantId: crypto.randomUUID(), action: "overview" },
+      crypto.randomUUID(),
+      async (_, op) =>
+        op === "billing"
+          ? {}
+          : { approved: true, listings: [listing], demands: [demand], matches: [] },
+    );
+  const missing = await overview();
+  assert.equal(missing.suggestions.length, 0);
+  assert.match(missing.matchNotice, /缺少面积/);
+  listing.title += " 105㎡";
+  const matched = await overview();
+  assert.equal(matched.suggestions.length, 1);
+  assert.equal(matched.matchNotice, undefined);
+  assert.ok(matched.suggestions[0].reasons.some((r) => r.includes("105㎡")));
+});
 
 function makeWxEnv() {
   const mchKeys = crypto.generateKeyPairSync("rsa", {
@@ -219,14 +260,15 @@ async function seedThreeParties(t) {
     label: "保存找房条件",
     input: {
       _fingerprint: "fp-buyer-create-1",
-      text: "想在上海奉贤买一套100平左右的三房，预算460万左右",
+      text: "想在上海奉贤买一套100平左右的房子，至少三房，预算460万左右",
       fields: {
         city: "上海",
         area: "奉贤",
-        rooms: "三房",
+        rooms: "至少三房",
         size: "100平",
         budget: "460万左右",
-        commute: "",
+        commute: "PRIVATE-WORK",
+        preferences: "PRIVATE-NOTES",
       },
     },
   });
@@ -274,6 +316,44 @@ async function seedThreeParties(t) {
   };
 }
 
+test("revoking a shared lead advances the broker signal without exposing other users' changes", async (t) => {
+  const { db, rpc, buyer, seller, broker, listingId, demandId } = await seedThreeParties(t);
+  const { signalKey } = await rpc(broker.owner, "bootstrap");
+  const revision = async () => {
+    const { rows } = await db.query(
+      "SELECT revision FROM public.soulmate_web_signal WHERE key=$1",
+      [signalKey],
+    );
+    assert.equal(rows.length, 1);
+    return Number(rows[0].revision);
+  };
+  for (const [user, source] of [
+    [buyer, demandId],
+    [seller, listingId],
+  ]) {
+    const before = await revision();
+    const input = {
+      action: "recommendations",
+      assistantId: user.bot,
+      source,
+      revision: 1,
+      recommendationVersion: 2,
+      enabled: false,
+      agreed: true,
+    };
+    const id = crypto.randomUUID();
+    await rpc(user.owner, "mandates", input, id);
+    const after = await revision();
+    assert.ok(after > before);
+    await rpc(user.owner, "mandates", input, id);
+    assert.equal(await revision(), after);
+  }
+  await db.query("select set_config('request.jwt.sub',$1,false)", [broker.owner]);
+  await db.exec("SET ROLE authenticated");
+  const { rows } = await db.query("select key from public.soulmate_web_signal");
+  assert.deepEqual(rows, [{ key: signalKey }]);
+});
+
 test("public seller videos work for buyers and same-city authorized brokers", async (t) => {
   const { rpc, buyer, seller, broker, listingId } = await seedThreeParties(t);
   const sellerHome = await rpc(seller.owner, "businessRead", {
@@ -303,6 +383,37 @@ test("public seller videos work for buyers and same-city authorized brokers", as
     rpc,
   );
   assert.equal(brokerVideo.bucket, "soulmate-web-assets");
+});
+
+test("inbox questions read the broker's authorized counts without a proposal or a model", async (t) => {
+  const { rpc, broker } = await seedThreeParties(t);
+  const { secretBox } = require("../functions/soulmate/provider.js");
+  const box = secretBox(Buffer.alloc(32, 9).toString("base64"));
+  await rpc(broker.owner, "saveConnection", {
+    label: "offline",
+    settings: { execution: "cloud", baseUrl: "https://example.com/v1", model: "fixture" },
+    secret: box.seal("fixture"),
+    assistantIds: [broker.bot],
+  });
+  const service = createService({
+    rpc,
+    box,
+    complete: () => assert.fail("inbox needs no model"),
+    runtime: () => import("../.build/function/agent-runtime.mjs"),
+  });
+  const receipt = await service.dispatch(broker.owner, {
+    op: "send",
+    requestId: crypto.randomUUID(),
+    input: {
+      assistantId: broker.bot,
+      text: "看看同城线索收件箱，有没有已向经纪人开放的买家需求？只查现有记录和授权范围，不代办、不联系。",
+      assets: [],
+    },
+  });
+  assert.equal(receipt.messages.at(-1).kind, "assistant");
+  assert.match(receipt.messages.at(-1).body, /买家需求 1 条.*卖家房源 1 套/);
+  assert.deepEqual(receipt.proposals, []);
+  assert.ok(!receipt.steps.some((s) => s.tool_name === "propose_action"));
 });
 
 test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> legacy WeChat orders -> 3-party chat -> multi-combination meetups", async (t) => {
@@ -607,10 +718,70 @@ test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> l
     rpc,
     { env: wx.env },
   );
-  const confirmedAllThree = afterSellerConfirm.meetups.find((x) => x.id === mAllThree.id);
+  let confirmedAllThree = afterSellerConfirm.meetups.find((x) => x.id === mAllThree.id);
   assert.equal(confirmedAllThree.status, "confirmed");
   assert.equal(confirmedAllThree.latitude, 30.9179);
   assert.equal(confirmedAllThree.longitude, 121.4741);
+
+  const reply = async (party, revision, patch = {}) => {
+    const group = await brokerMatch.dispatch(
+      party.owner,
+      "brokerMatch",
+      {
+        assistantId: party.bot,
+        action: "replyMeetup",
+        matchId,
+        meetupId: mAllThree.id,
+        revision,
+        decision: "confirm",
+        ...patch,
+      },
+      crypto.randomUUID(),
+      rpc,
+      { env: wx.env },
+    );
+    return group.meetups.find((m) => m.id === mAllThree.id);
+  };
+  const changed = await reply(seller, confirmedAllThree.revision, {
+    decision: "counter",
+    scheduledAt: new Date(Date.now() + 86400000).toISOString(),
+    place: "南门",
+  });
+  assert.equal(changed.brokerConfirmed, false);
+  assert.equal(changed.buyerConfirmed, false);
+  const waiting = await reply(buyer, changed.revision);
+  assert.equal(waiting.status, "countered");
+  assert.equal(waiting.sellerConfirmed, true);
+  assert.equal(waiting.buyerConfirmed, true);
+  assert.equal(waiting.brokerConfirmed, false);
+  await assert.rejects(reply(broker, changed.revision), /更新/);
+  // The previous service could mark the new time confirmed before the broker agreed.
+  await ctx.db.query("UPDATE soulmate_web.group_meetup SET status='confirmed' WHERE id=$1", [
+    mAllThree.id,
+  ]);
+  const migration = await readFile(
+    new URL("../migrations/062_all_three_confirmations.sql", import.meta.url),
+    "utf8",
+  );
+  await ctx.db.exec(migration);
+  await ctx.db.exec(migration);
+  const {
+    rows: [repaired],
+  } = await ctx.db.query(
+    "SELECT revision,status,buyer_confirmed,seller_confirmed,broker_confirmed FROM soulmate_web.group_meetup WHERE id=$1",
+    [mAllThree.id],
+  );
+  assert.deepEqual(repaired, {
+    revision: waiting.revision + 1,
+    status: "proposed",
+    buyer_confirmed: true,
+    seller_confirmed: true,
+    broker_confirmed: false,
+  });
+  await assert.rejects(reply(broker, waiting.revision), /更新/);
+  confirmedAllThree = await reply(broker, repaired.revision);
+  assert.equal(confirmedAllThree.status, "confirmed");
+  assert.equal(confirmedAllThree.brokerConfirmed, true);
 
   await ctx.db.query(
     "UPDATE soulmate_web.group_meetup SET scheduled_at=now()-interval '1 hour' WHERE id=$1",
@@ -651,6 +822,77 @@ test("full C-A-A-C flow: broker Agent fuzzy match -> invite -> free preview -> l
   assert.equal(svcOverview.matches.length, 1);
   assert.equal(svcOverview.matches[0].status, "open");
   assert.equal(svcOverview.matches[0].meetupsCount, 2);
+  const groupSummary = async () => {
+    const state = await rpc(broker.owner, "state", { assistantId: broker.bot });
+    const group = state.journeys.cases.find((c) => c.id === sellerVerify.caseId);
+    return group.grants.find((g) => g.side === "buyer").fields.summary;
+  };
+  assert.equal(overview.demands[0].summary.rooms, "至少三房");
+  assert.deepEqual(await groupSummary(), overview.demands[0].summary);
+  const { rows } = await ctx.db.query(
+    "SELECT fields FROM anjia.journey_grant WHERE case_id=$1 AND side='buyer'",
+    [sellerVerify.caseId],
+  );
+  assert.deepEqual(rows[0].fields.summary, overview.demands[0].summary);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+  await rpc(buyer.owner, "mandates", {
+    action: "recommendations",
+    assistantId: buyer.bot,
+    source: demandId,
+    revision: demandRev,
+    recommendationVersion: 2,
+    enabled: false,
+    agreed: true,
+  });
+  assert.deepEqual(await groupSummary(), {});
+
+  // Closing visibility and unlisting each notify the same open group exactly once.
+  const revoke = {
+    assistantId: seller.bot,
+    action: "visibility",
+    listing: listingId,
+    revision: 1,
+    brokerVisible: false,
+    consentVersion: 1,
+  };
+  const requestId = crypto.randomUUID();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await rpc(seller.owner, "sellerMarket", revoke, requestId);
+    assert.equal(result.brokerVisible, false);
+  }
+  await rpc(seller.owner, "business", {
+    assistantId: seller.bot,
+    channel: "business",
+    action: "unlist",
+    input: { listing: listingId, revision: 1, _fingerprint: "fp-seller-unlist" },
+    label: "下架房屋",
+  });
+  const after = await rpc(buyer.owner, "brokerMatch", {
+    assistantId: buyer.bot,
+    action: "groupState",
+    matchId,
+  });
+  assert.equal(after.canScheduleMeetup, false);
+  await assert.rejects(
+    rpc(seller.owner, "brokerMatch", {
+      assistantId: seller.bot,
+      action: "createMeetup",
+      matchId,
+      combination: "all_three",
+      place: "南门",
+      scheduledAt: new Date(Date.now() + 86400000).toISOString(),
+    }),
+    /停止公开/,
+  );
+  const notices = after.messages.filter((x) => /撤回经纪人可见授权|已下架/.test(x.body));
+  assert.equal(notices.length, 2);
+  assert.ok(notices.every((x) => x.senderRole === "seller" && x.kind === "meetup_notice"));
+  const sent = await ctx.db.query(
+    `SELECT count(*)::int AS n,count(distinct account_id)::int AS recipients
+     FROM anjia.system_message WHERE event_code='listing_changed' AND meta->>'match_id'=$1`,
+    [matchId],
+  );
+  assert.deepEqual(sent.rows, [{ n: 4, recipients: 2 }]);
 });
 
 test("declining an invitation after peer paid queues peer payment for refund_review", async (t) => {

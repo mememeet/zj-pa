@@ -228,6 +228,50 @@ test("only the joint delegate may suggest, and both principals decide before sha
   assert.equal(await current("broker"), undefined);
 });
 
+test("cached seller-side candidates use the buyer's approved room constraint and recheck withdrawal", async (t) => {
+  const { db, owner, actor, act, connect, bot, rpc, open } = await setup(t);
+  await db.query("UPDATE anjia_workbench.demand_version SET fields=$2 WHERE demand_id=$1", [
+    open.demand,
+    JSON.stringify({ city: "上海", rooms: "至少三房", preferences: "PRIVATE" }),
+  ]);
+  await connect();
+  await rpc(owner("buyer"), "business", {
+    assistantId: bot.buyer,
+    channel: "business",
+    action: "confirm",
+    label: "共享找房需求",
+    input: {
+      demand: open.demand,
+      revision: 1,
+      city: "上海",
+      audience: "approved_city_brokers",
+      _fingerprint: "share",
+    },
+  });
+  const opt = (enabled, recommendationVersion) =>
+    rpc(owner("buyer"), "mandates", {
+      assistantId: bot.buyer,
+      action: "recommendations",
+      agreed: true,
+      source: open.demand,
+      revision: 1,
+      enabled,
+      recommendationVersion,
+    });
+  await opt(true, 1);
+  await act("seller", "delegate", { broker: actor.broker, consent: true });
+  const [job] = (
+    await db.query("SELECT id FROM soulmate_web.agent_job WHERE kind='broker_handoff'")
+  ).rows;
+  const scope = { assistantId: bot.broker, jobId: job.id, attemptId: randomUUID() };
+  await rpc(owner("broker"), "jobClaim", scope);
+  const candidates = async () =>
+    (await rpc(owner("broker"), "jobContext", scope)).job.authorizedContext.candidates;
+  assert.deepEqual((await candidates())[0].summary, { city: "上海", rooms: "至少三房" });
+  await opt(false, 2);
+  assert.deepEqual(await candidates(), []);
+});
+
 test("retracting joint consent invalidates the broker time, protects messages and preserves direct access", async (t) => {
   const { db, owner, actor, act, current, connect, write, bot, rpc } = await setup(t);
   await connect();

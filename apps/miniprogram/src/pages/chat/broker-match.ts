@@ -1,4 +1,4 @@
-import { call, toast } from "../../lib/api";
+import { call, readChatOverview, toast } from "../../lib/api";
 import { planActions } from "../../lib/billing";
 import type { MatchCard, MatchOverview, MatchSuggestion } from "../../lib/broker-match";
 import {
@@ -10,19 +10,33 @@ import {
 import { feedback } from "../../lib/feedback";
 import type { ChatPage } from "./index";
 
+function groupUrl(assistantId: string, matchId: string) {
+  return `/pages/group/index?assistantId=${encodeURIComponent(assistantId)}&matchId=${encodeURIComponent(matchId)}`;
+}
+
 export const matchActions = {
   async loadMatches(
     this: ChatPage,
     assistantId: string = this.data.id,
     generation: number = this._generation,
+    manual = false,
   ) {
     if (!assistantId) return;
+    const read = {};
+    this._matchesRead = read;
     try {
-      const overview = await call<MatchOverview>("brokerMatch", {
-        assistantId,
-        action: "overview",
-      });
-      if (!this._alive || this.data.id !== assistantId || generation !== this._generation) return;
+      const overview = await readChatOverview<MatchOverview>("brokerMatch", assistantId, manual);
+      if (
+        !this._alive ||
+        this._matchesRead !== read ||
+        this.data.id !== assistantId ||
+        generation !== this._generation
+      )
+        return;
+      if (!overview) {
+        this.setData({ matchLeads: null, matchSuggestions: [], matchCards: [], caseGroups: {} });
+        return;
+      }
       const listings = overview.listings || [];
       const demands = overview.demands || [];
       const matchLeads =
@@ -31,6 +45,7 @@ export const matchActions = {
               listings,
               demands,
               summary: `同城卖家房源 ${listings.length} 套 · 同城买家需求 ${demands.length} 条`,
+              notice: overview.matchNotice,
             }
           : null;
       const matchSuggestions = (overview.suggestions || []).map((item) => ({
@@ -70,13 +85,27 @@ export const matchActions = {
             canViewMedia: m.myRole !== "seller" && !!(m.listing.photoCount || m.listing.videoCount),
           };
         });
+      const caseGroups: Record<string, string> = {};
+      for (const card of matchCards) {
+        if (card.canOpenGroup && card.caseId)
+          caseGroups[card.caseId] = groupUrl(assistantId, card.id);
+      }
       this.setData({
+        caseGroups,
         matchLeads,
         matchSuggestions,
         matchCards,
       });
-    } catch {
-      // Optional matching deck must never interrupt the primary chat thread.
+      if (manual) feedback("已更新撮合状态", "info");
+    } catch (error) {
+      if (
+        manual &&
+        this._matchesRead === read &&
+        this._alive &&
+        this.data.id === assistantId &&
+        generation === this._generation
+      )
+        toast(error);
     }
   },
   openInviteSheet(this: ChatPage, e: WechatMiniprogram.CustomEvent) {
@@ -140,8 +169,7 @@ export const matchActions = {
     if (this.data.busy) return;
     this.setData({ busy: true });
     try {
-      await this.loadMatches();
-      feedback("已更新撮合状态", "info");
+      await matchActions.loadMatches.call(this, this.data.id, this._generation, true);
     } finally {
       if (this._alive) this.setData({ busy: false });
     }
@@ -149,7 +177,7 @@ export const matchActions = {
   openGroupChat(this: ChatPage, e: WechatMiniprogram.CustomEvent) {
     const id = e.currentTarget.dataset.id as string;
     if (!id) return;
-    wx.navigateTo({ url: `/pages/group/index?assistantId=${this.data.id}&matchId=${id}` });
+    wx.navigateTo({ url: groupUrl(this.data.id, id) });
   },
   async openMatchMedia(this: ChatPage, e: WechatMiniprogram.CustomEvent) {
     if (this.data.busy) return;

@@ -1,1 +1,4 @@
-{ "light": {}, "dark": {} }
+{
+  "light": { "paper": "#ffffff", "navigationText": "black" },
+  "dark": { "paper": "#18191e", "navigationText": "white" }
+}

@@ -20,6 +20,9 @@ const definitions = {
   __SOULMATE_ENV__: JSON.stringify(config.env),
   __SOULMATE_FUNCTION__: JSON.stringify(config.functionName),
   __SOULMATE_REPLY_STREAM__: JSON.stringify(config.replyStream === true),
+  __SOULMATE_REALTIME__: JSON.stringify(
+    config.realtime === true && httpAuth && !process.argv.includes("--review"),
+  ),
   __SOULMATE_HTTP_AUTH__: JSON.stringify(httpAuth && !process.argv.includes("--review")),
   __SOULMATE_REGION__: JSON.stringify(config.region || "ap-shanghai"),
   __SOULMATE_ACCESS_KEY__: JSON.stringify(config.accessKey || ""),

@@ -14,6 +14,13 @@ const source = {
 async function view(kind, data) {
   const result = await build({
     entryPoints: [new URL("../src/lib/mandates.ts", import.meta.url).pathname],
+    // Resolve the contract under test even in a worktree with linked dependencies.
+    alias: {
+      "@rakazo/contracts/soulmate-client": new URL(
+        "../../../packages/contracts/src/soulmate/client.ts",
+        import.meta.url,
+      ).pathname,
+    },
     bundle: true,
     write: false,
     format: "esm",
@@ -88,6 +95,54 @@ test("buyer grant is scoped to the saved version, picker choices and summary are
   });
   assert.equal(calls[2].arg.action, "list");
   assert.equal((await view("demand", { sources: [{ ...source, revision: 2 }] })).actions.size, 0);
+});
+
+test("buyer consent uses only the saved public summary for each scope, including older grants", async () => {
+  const previous = { city: "上海", budget: "500万" };
+  for (const room of ["至少三房", "只要三房", undefined]) {
+    const summary = room ? { ...previous, rooms: room } : previous;
+    const { actions } = await view("demand", {
+      sources: [{ ...source, summary, recommendationVersion: 1 }],
+    });
+    const [grant, recommendations] = [...actions.values()];
+    assert.deepEqual(
+      grant.fields[1].options.map((option) => option.value),
+      ["prepare", "post"],
+    );
+    for (const action of [grant, recommendations])
+      assert.ok(action.consent.includes(room ? `上海，${room}，500万` : "上海，500万"));
+  }
+  const { actions, rows } = await view("demand", {
+    sources: [
+      {
+        ...source,
+        summary: previous,
+        assignment: { id: "prior", name: "经纪人甲", status: "prepared", scope: "prepare" },
+        recommendationSummary: { ...previous, rooms: "至少三房" },
+        recommendationVersion: 3,
+      },
+    ],
+  });
+  assert.equal(rows[0].body, "上海，500万");
+  assert.equal(rows[0].label, "经纪推荐与委托");
+  assert.match(rows[0].caption, /未开启接收推荐/);
+  const consent = (label) => [...actions.values()].find((action) => action.label === label).consent;
+  assert.doesNotMatch(consent("确认代发"), /三房/);
+  assert.match(consent("接收经纪推荐"), /至少三房/);
+});
+
+test("opting into recommendations does not imply a buyer shared the saved demand", async () => {
+  const { panel, rows, renderMandates, calls } = await view("demand", {
+    sources: [{ ...source, recommendations: true, recommendationVersion: 2 }],
+  });
+  assert.match(rows[0].caption, /已开启接收推荐.*尚未共享/);
+  assert.equal(calls.length, 1);
+  panel.thread.business.demand.handoff = { id: "confirmed", city: "上海" };
+  rows.length = 0;
+  renderMandates(panel);
+  assert.match(rows[0].caption, /已开启接收推荐/);
+  assert.doesNotMatch(rows[0].caption, /尚未共享/);
+  assert.equal(calls.length, 1);
 });
 
 test("broker groups agency by client, scope controls post and visible rows omit raw identifiers", async () => {
@@ -220,6 +275,47 @@ test("buyer replies and broker work remain accessible outside ordinary search an
   assert.ok(!broker.rows.some((r) => r.label === "暂时没有可跟进的授权需求。"));
 });
 
+test("a successful offer is pending until chosen and the same board row cannot apply again", async () => {
+  const Details = await loadDetails();
+  const thread = {
+    assistant: { id: "broker", role: "broker", facts: {} },
+    business: { broker: { city: "上海", status: "approved" } },
+    assets: [],
+    journeys: { drafts: [], cases: [] },
+  };
+  const card = { id: "a", summary: { city: "上海" }, offered: false, assigned: false };
+  const calls = [];
+  const panel = new Details(
+    {
+      async call(op, arg) {
+        if (op === "mandates") return { sources: [], work: [], requests: [] };
+        if (op === "businessRead") return { result: [{ ...card }] };
+        calls.push(arg.action);
+        return { state: thread, result: {} };
+      },
+    },
+    {},
+    thread,
+    () => {},
+  );
+  await panel.load("broker");
+  const row = () => panel.rows.find((x) => x.key === "board-a");
+  const action = panel.actions.get(row().actions[0].key);
+  assert.match(action.consent, /不会发出房源推荐/);
+  await action.run({});
+  panel.render();
+  assert.deepEqual(calls, ["offer"]);
+  assert.match(row().badge, /已申请/);
+  assert.equal(row().actions.length, 0);
+  card.offered = true;
+  await panel.load("broker");
+  assert.match(row().badge, /等买家选择/);
+  card.assigned = true;
+  await panel.load("broker");
+  assert.equal(row().badge, "已接手");
+  assert.equal(row().actions.length, 0);
+});
+
 test("the detail sheet keeps grant and revoke on the original listing when the seller confirms a draft", async () => {
   const Details = await loadDetails();
   const listing = {
@@ -282,6 +378,7 @@ test("seller visibility without a mandate is read-only", async () => {
     market: [{ city: "上海", area: "宝山", title: "测试花园", price: 450 }],
   });
   assert.equal(rows.at(-1).badge, "仅供查看");
+  assert.match(rows.at(-1).caption, /匹配建议/);
   assert.match(rows.at(-1).label, /测试花园/);
   assert.equal(actions.size, 0);
 });
@@ -317,6 +414,19 @@ test("exclusive confirmation is separate from posting and scoped to the saved ro
     exclusiveVersion: 2,
   });
   assert.equal(calls[2].arg.action, "list");
+});
+
+test("only a server-confirmed review group gets the private audience notice", async () => {
+  const { actions, panel, rows, renderMandates } = await view("seller", {
+    sources: [{ ...source, kind: "seller", consentVersion: 2 }],
+  });
+  const consent = () => [...actions.values()].find((item) => item.label === "委托代卖").consent;
+  assert.doesNotMatch(consent(), /隔离联调组/);
+  actions.clear();
+  rows[0].actions = [];
+  panel.boot = { review: { seat: "seller", isolated: true } };
+  renderMandates(panel);
+  assert.match(consent(), /仅限当前隔离联调组，组外不可见.*查看此挂牌的买家/);
 });
 
 test("pending acceptance, active time range, release and explicit renewal stay on the same detail row", async () => {

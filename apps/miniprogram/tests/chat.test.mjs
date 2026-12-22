@@ -189,6 +189,10 @@ test("dismissing native confirmation performs no write", async () => {
 });
 test("background job retry uses the job identifier rather than a chat run identifier", async () => {
   const { instance, writes } = await page();
+  const state = thread();
+  state.jobs = [{ id: "job", kind: "journey", status: "failed", error: "连接超时" }];
+  instance.update(state);
+  assert.match(instance.data.jobs[0].label, /后台整理未完成.*连接超时/);
   await instance.runAction({
     currentTarget: { dataset: { action: "retryJob", id: "job" } },
   });
@@ -265,6 +269,24 @@ test("the chat picker honours each bot's local settings without uploading on can
   await instance.attach();
   assert.deepEqual(menus, ["拍照,微信文件", "相册,拍照"]);
   assert.equal(writes.length, 0);
+});
+
+test("a previous failure identifies the source question after a new answer arrives", async () => {
+  const { instance } = await page();
+  const state = thread();
+  state.assistant.role = "broker";
+  state.messages = [
+    { id: "old", kind: "user", body: "能把清单存到哪里？", parts: [] },
+    { id: "new", kind: "user", body: "有线索吗？", parts: [] },
+  ];
+  state.runs = [
+    { id: "recent", message_id: "new", status: "completed" },
+    { id: "retry", message_id: "old", status: "failed", error: "暂未完成" },
+  ];
+  instance.update(state);
+  assert.equal(instance.data.jobs[0].id, "retry");
+  assert.match(instance.data.jobs[0].label, /较早的提问「能把清单存到哪里？」/);
+  assert.doesNotMatch(instance.data.jobs[0].label, /有线索/);
 });
 
 test("seller shows only meaningful private information and replaces it after submission", async () => {

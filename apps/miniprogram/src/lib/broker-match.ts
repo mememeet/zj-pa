@@ -77,6 +77,7 @@ export interface MatchOverview {
   listings?: MatchListing[];
   demands?: MatchDemandLead[];
   suggestions?: MatchSuggestion[];
+  matchNotice?: string;
   matches: MatchCard[];
   subscription?: RoleSubscription | null;
   subscriptionFeeCents?: number | null;
@@ -116,6 +117,7 @@ export interface MeetupItem {
 }
 
 export interface GroupState {
+  canScheduleMeetup?: boolean;
   match: MatchCard;
   messages: GroupMessage[];
   meetups: MeetupItem[];
@@ -167,6 +169,15 @@ export function combinationLabel(combo: MeetupCombination): string {
 
 export function combinationOptionsForRole(role: MatchRole) {
   return COMBINATION_OPTIONS.filter((item) => item.roles.includes(role));
+}
+
+export function meetupSummary(items: Pick<MeetupItem, "status">[]) {
+  const pending = items.filter((x) => x.status === "proposed" || x.status === "countered").length;
+  const confirmed = items.filter((x) => x.status === "confirmed").length;
+  if (!pending && !confirmed) return items.length ? "历史看房 " + items.length : "";
+  return [pending && "看房待确认 " + pending, confirmed && "已确认 " + confirmed]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function meetupStatusLabel(status: MeetupItem["status"], endedBy?: string | null): string {

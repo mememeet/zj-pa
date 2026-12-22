@@ -1,0 +1,15 @@
+<template name="outgoing">
+  <view wx:if="{{outgoing}}" id="sending-turn">
+    <view class="{{overview ? 'overview-message is-user' : 'message message-user'}}">
+      <text wx:if="{{outgoing.text}}" selectable>{{outgoing.text}}</text>
+      <view wx:if="{{outgoing.assets.length}}" class="sm-muted">附件 {{outgoing.assets.length}} 份</view>
+    </view>
+    <view wx:if="{{sendError}}" id="send-error" class="send-error" role="alert">
+      <view>{{sendError}}</view>
+      <button class="sm-button sm-outline sm-small" bindtap="retrySend" disabled="{{busy}}">重试发送</button>
+      <button wx:if="{{!outgoing.form}}" class="sm-button sm-text-button sm-small" bindtap="editSend" disabled="{{busy || text || (attachments && attachments.length)}}">重新编辑</button>
+      <button class="sm-button sm-text-button sm-small" bindtap="discardSend" disabled="{{busy}}" aria-label="移除本地未送达消息">移除</button>
+    </view>
+    <sm-state wx:elif="{{!partialReply}}" compact label="正在等待回复"/>
+  </view>
+</template>

@@ -1,4 +1,5 @@
 type CloudModule = {
+  watchChanges: typeof import("./cloud-http").watchChanges;
   invoke: typeof import("./cloud-http").invoke;
   uploadObject: typeof import("./cloud-http").uploadObject;
   transcribe: typeof import("./cloud-http").transcribe;

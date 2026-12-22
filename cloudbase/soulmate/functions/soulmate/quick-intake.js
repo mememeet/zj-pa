@@ -3,6 +3,7 @@ const { guideAnswer, resolveGuide } = require("./project-guide");
 const { displayedItems, pickProperty } = require("./property-visuals");
 const { privateForm, profilePatch, lookupReady } = require("./intake");
 const { homes, sellerReply } = require("./seller-home");
+const { receiptTurn, readOnlyReceipt, walkingQuestion } = require("./chat-receipts");
 
 const { locationPrefix, knownBlock } = require("./intake-location");
 const layout = /^[一二两三四五六七八九1-9][房室](?:[零一二两三四0-4]厅)?(?:[一二两三四1-4]卫)?$/u;
@@ -138,13 +139,20 @@ function nextQuestion(role, f) {
 function lookupText(result) {
   const text = describeResults(result);
   if (!result?.search || result.ok === false || result.notice) return text;
-  const { fields, districts, kind } = result.search;
-  const region = fields.area || districts.join("、") || fields.city + "全市";
+  const { fields, districts, kind, temporary, restored } = result.search;
+  const region = fields.area || districts.join("、");
+  const location = temporary || restored || !region ? fields.city + (region || "全市") : region;
   const type = kind === "new_home_product" ? "新房" : kind === "resale_listing" ? "二手房" : "";
-  const summary = [region + type, fields.rooms, fields.size, fields.budget]
+  const summary = [
+    location + type,
+    fields.rooms || (temporary && "户型不限"),
+    fields.size,
+    fields.budget || (temporary && "预算不限"),
+  ]
     .filter(Boolean)
     .join("，");
-  return `本次查找：${summary}。
+  const scope = temporary ? "临时查找 · " : restored ? "已按原条件查找 · " : "本次查找：";
+  return `${scope}${summary}。
 ${text}`;
 }
 function describeResults(result) {
@@ -262,10 +270,18 @@ function quickIntake({ job, context }) {
       payload: form.profilePatch ? { profile: form.profilePatch } : {},
       answer: { reply: form.text, summaryTopic: role === "broker" ? "service" : "requirements" },
     };
+  const receiptInput = receiptTurn(state, job.id);
+  if (receiptInput.broker && receiptInput.readOnly)
+    return { direct: true, payload: {}, leads: true, answer: {} };
+  const turn = role === "buyer" ? parseTurn(state, job.id) : null;
+  if (turn?.search.restored) return searchPlan(turn, text);
   if (role === "buyer" && /^找房条件\r?\n/.test(text) && text.endsWith("保存到我的需求并找房")) {
-    const turn = parseTurn(state, job.id);
     if (turn) return searchPlan(turn, text);
     return { direct: true, payload: {}, answer: { reply: "请核对城市和找房条件，再确认找房。" } };
+  }
+  if (role === "buyer" && business.demand?.fields?.city && !state.assets?.length && !receiptInput.topic) {
+    const walking = walkingQuestion(text);
+    if (walking) return { direct: true, payload: {}, walking, answer: {} };
   }
   if (
     journeys?.cases?.length ||
@@ -273,6 +289,8 @@ function quickIntake({ job, context }) {
     state.proposals?.some((p) => p.status === "pending")
   )
     return null;
+  const receipt = readOnlyReceipt(state, receiptInput, turn);
+  if (receipt) return { direct: true, payload: {}, answer: { reply: receipt } };
   if (role === "buyer") {
     const place = locationPrefix(text.replace(/[。！]$/u, ""));
     if (place && !place.area) {
@@ -366,7 +384,6 @@ function quickIntake({ job, context }) {
       readKey: visualKey,
       answer: { reply: "" },
     };
-  const turn = role === "buyer" && parseTurn(state, job.id);
   if (turn) return searchPlan(turn, text);
   if (text.length > 120 || /\d{7}|[{}<>@]/u.test(text)) return null;
   const old =

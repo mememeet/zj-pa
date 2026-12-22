@@ -4,12 +4,16 @@ import type { SellerDetailKey } from "@rakazo/contracts/soulmate-property";
 import {
   canonicalFromSellerHome,
   computePropertyCompleteness,
+  deleteAtPath,
   extractSellerStructuredPatch,
   formatPropertySections,
 } from "@rakazo/contracts/soulmate-property";
 import { fields, status } from "./detail-values";
 import type { Action, Details, Field, Row } from "./details";
+import { hasContact } from "./intake-form";
 import { loadMandates } from "./mandates";
+
+const showingPath = "transaction.transactionTermsAndShowing.showingAvailability";
 
 const SELLER_DETAIL_FORM_FIELDS: Array<{ key: SellerDetailKey; label: string }> = [
   { key: "orientation", label: "朝向与通透（如南北通透、三开间朝南）" },
@@ -27,7 +31,7 @@ const SELLER_DETAIL_FORM_FIELDS: Array<{ key: SellerDetailKey; label: string }> 
   { key: "propertyFee", label: "物业公司与物业费" },
   { key: "ownership", label: "产权性质与满二/满五唯一" },
   { key: "hukouSchool", label: "户口与学区名额情况" },
-  { key: "showingTime", label: "可预约看房时段" },
+  { key: "showingTime", label: "授权咨询时可见的看房时段（选填）" },
 ];
 
 function prices({ body: b }: SellerHome) {
@@ -41,6 +45,7 @@ function prices({ body: b }: SellerHome) {
     .join(" · ");
 }
 export function sellerCard(t: Thread) {
+  if (t.assistant.role !== "seller") return;
   const homes = privateHomes(t.journeys.drafts).filter((d) => homeSummary(d).visible);
   const history = (t.business.list || []).filter((l: MarketListing) => !l.corrected);
   const current = history.filter((l) => l.status !== "withdrawn");
@@ -85,7 +90,6 @@ type MarketListing = Listing & {
   review_note?: string;
   photoCount?: number;
   videoCount?: number;
-  brokerPosted?: boolean;
 };
 
 const photoKey = (id: string) => `photo-${id}`;
@@ -113,7 +117,32 @@ export function sellerPreview(action: Action | undefined, values: Record<string,
     .join("\n");
 }
 
+function privateViewingTime(view: Details, home: SellerHome) {
+  const value = home.body.viewingTime || "";
+  if (value) view.row("fact", "可看时间 · 仅自己可见", value);
+  const key = view.action(
+    value ? "修改可看时间" : "填写可看时间",
+    async ({ viewingTime }) => {
+      const time = viewingTime.trim();
+      if (time.length > 400) throw Error("可看时间请控制在 400 字以内");
+      if (hasContact(time)) throw Error("请勿填写证件号码或联系方式");
+      if (value === time) return;
+      await view.business(
+        "journey",
+        "draftSave",
+        { draft: home.id, revision: home.revision, data: { viewingTime: time } },
+        "更新可看时间",
+      );
+    },
+    [{ key: "viewingTime", type: "textarea", label: "可看时间与约看要求（仅自己可见）", value }],
+  );
+  const action = view.actions.get(key)!;
+  action.formId = `${home.id}-${home.revision}-viewing`;
+  action.submitLabel = "保存可看时间";
+}
+
 export function renderPrivateHomes(view: Details, t: Thread) {
+  if (t.assistant.role !== "seller") return;
   const homes = privateHomes(t.journeys.drafts);
   if (!homes.length && !t.business.list?.length && !t.business.questions?.length)
     view.text("告诉小安你想卖的房子在哪里，房屋信息会保存在这里。");
@@ -128,28 +157,33 @@ export function renderPrivateHomes(view: Details, t: Thread) {
       price: prices(home),
       body: [b.features, b.facts, b.plan].filter(Boolean).join(" · "),
     });
-    const features = [
-      b.orientation,
-      b.floor,
-      b.decoration,
-      b.transport,
-      b.surroundings,
-      b.viewingTime && `可看时间 ${b.viewingTime}`,
-    ].filter(Boolean);
+    privateViewingTime(view, home);
+    const features = [b.orientation, b.floor, b.decoration, b.transport, b.surroundings].filter(
+      Boolean,
+    );
     if (features.length) view.text(features.join(" · "));
     const canonical = canonicalFromSellerHome(home);
+    const showingTime = canonical.transaction?.transactionTermsAndShowing?.showingAvailability;
     const sections = formatPropertySections(canonical, "private");
     for (const section of sections) {
       view.heading(section.title);
-      for (const item of section.rows) view.row("fact", item.label, item.value);
+      for (const item of section.rows)
+        view.row(
+          "fact",
+          section.key === "transaction" && item.label === "可看房时段"
+            ? "授权咨询可见的时段"
+            : item.label,
+          item.value,
+        );
     }
     const comp = computePropertyCompleteness(canonical);
-    if (comp.missingR1Fields.length || comp.missingR2Fields.length) {
+    if (comp.missingR1Fields.length || comp.missingR2Fields.length || showingTime) {
       const enrichFields: Field[] = SELLER_DETAIL_FORM_FIELDS.map((f) => ({
         key: f.key,
         label: f.label,
         required: false,
-        value: "",
+        type: f.key === "showingTime" ? "textarea" : "text",
+        value: f.key === "showingTime" ? showingTime : "",
       }));
       const enrichKey = view.button(
         "完善房屋细节",
@@ -157,15 +191,21 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           const quotes: Partial<Record<SellerDetailKey, string>> = {};
           for (const f of SELLER_DETAIL_FORM_FIELDS) {
             const v = values[f.key]?.trim();
+            if (f.key === "showingTime" && v === showingTime) continue;
             if (v) quotes[f.key] = v;
           }
-          if (!Object.keys(quotes).length) return;
+          if (quotes.showingTime && hasContact(quotes.showingTime))
+            throw Error("请移除看房时段中的联系方式");
+          const clearTime = showingTime && values.showingTime?.trim() === "";
           const merged = extractSellerStructuredPatch(
             quotes,
             b.profile as Record<string, unknown> | undefined,
             b.fieldMeta,
           );
-          if (!merged.changedPaths.length) return;
+          if (clearTime) {
+            deleteAtPath(merged.profile, showingPath);
+            delete merged.fieldMeta[showingPath];
+          } else if (!merged.changedPaths.length) return;
           await view.business(
             "journey",
             "draftSave",
@@ -278,7 +318,8 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         );
       },
       form,
-      "我确认本人身份、房屋发布权及预览内容，已检查所选照片与视频不含私人信息，同意提交审核。",
+      (showingTime ? `我同意在授权咨询中展示看房时段「${showingTime}」。` : "") +
+        "我确认本人身份、房屋发布权及预览内容，已检查所选照片与视频不含私人信息，同意提交审核。",
       undefined,
       "outline",
     );
@@ -366,7 +407,6 @@ function renderComparison(
 }
 
 export function renderListingPhotos(view: Details, l: MarketListing) {
-  if (l.brokerPosted) view.text("经纪人代发");
   const count = l.photoCount || 0;
   const videoCount = l.videoCount || 0;
   const t = view.thread;
@@ -524,6 +564,8 @@ function listingRow(view: Details, t: Thread, l: MarketListing, changed?: (state
       .join("\n"),
     actions,
   });
+  const time = t.journeys.drafts?.find((d) => d.listing_id === l.id)?.body.viewingTime;
+  if (time) view.row("fact", "可看时间 · 仅自己可见", time);
   if (active || pending) renderComparison(view, t, target);
 }
 

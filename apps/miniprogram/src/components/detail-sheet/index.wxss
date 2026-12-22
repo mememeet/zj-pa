@@ -59,7 +59,12 @@
 .detail-content .sm-button{min-height:44px;text-align:center;}
 .form>.sm-button,.detail-content .sm-button-primary{display:flex;width:100%;}
 .detail-content .sm-button>.grow{flex:0 1 auto;}
+.detail-content .case-group{box-sizing:border-box;margin-bottom:12px;}
 .search{margin:14px 0;gap:12px;}
+.record-title,.sm-fact .value,.share-preview>text,.form .sm-textarea{overflow-wrap:anywhere;word-break:break-word;}
+.sm-fact .value,.form .sm-textarea{white-space:pre-wrap;line-height:1.6;}
+.form .sm-textarea{min-width:0;max-width:100%;}
+.form .sm-consent text{min-width:0;overflow-wrap:anywhere;}
 .compare{max-height:58vh;margin-top:6px;}
 .compare-table{table-layout:fixed;border-spacing:0;}
 .compare-row:first-child .compare-cell.compare-label:not(:first-child){vertical-align:top;}

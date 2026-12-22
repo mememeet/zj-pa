@@ -7,7 +7,7 @@ export const greetings = {
   broker: "你好，我是小安。请告诉我你的服务范围和从业信息，我会帮你准备审核资料。",
 };
 const labels = {
-  buyer: ["找房条件", "确认并找房", "更多偏好", "保存到我的需求并找房"],
+  buyer: ["找房条件", "确认保存并找房", "私人偏好（仅自己可见）", "保存到我的需求并找房"],
   seller: ["房屋信息", "保存到我的房屋", "更多房屋情况", "保存到我的房屋"],
   broker: ["服务资料", "下一步，核对服务资料", "", "保存服务资料草稿"],
 };
@@ -29,6 +29,7 @@ const basic: Record<Role, Field[]> = {
     ["rooms", "户型", "如三房两厅两卫"],
     ["askingWan", "挂牌价", "对外报价（万）"],
     ["netWan", "到手价", "个人预期（万）"],
+    ["viewingTime", "可看时间", "如周末下午，每次需提前一天确认", true],
   ],
   broker: [
     ["city", "服务城市", "如上海"],
@@ -54,27 +55,48 @@ const optional: Record<Role, Field[]> = {
     ["decoration", "装修", "如简装"],
     ["transport", "交通", "如步行到地铁"],
     ["surroundings", "周边", "如近公园"],
-    ["viewingTime", "可看时间", "如周末下午"],
   ],
   broker: [],
 };
 const allFields = (role: Role) => [...basic[role], ...optional[role]];
+const notes = {
+  buyer: "确认后保存到我的需求。共享基本条件前会另行确认，私人偏好仅自己可见。",
+  seller: "保存后仅自己可见。看房需另行逐次确认。",
+  broker: "证件照片在审核页单独上传，请勿在聊天中发送。",
+};
+
+export function hasContact(value: string) {
+  const withoutDates = value.replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, " ");
+  return /[@＠]|https?:\/\/|(?:微信号?|wx|v信|qq)\s*[:：]?\s*[a-z0-9_-]+|身份证号|(?:[0-9０-９][ \t()（）-]*){7}/i.test(
+    withoutDates,
+  );
+}
+
+export function buyerSummaryFields(values: Values) {
+  const summary: Values = {};
+  for (const [key] of basic.buyer) {
+    const value = values[key]?.trim();
+    if (value && !hasContact(value)) summary[key] = value;
+  }
+  return summary;
+}
+
 export function intakeForm(t: Thread, edits: Values = {}) {
   const { role } = t.assistant;
   const info = intakeSummary(t);
   const homes = privateHomes(t.journeys.drafts);
+  const hasMessages = t.messages.some((m) => m.kind === "user");
+  const personal = t.assistant.buyer_private;
   const source: Record<string, unknown> =
     role === "buyer"
-      ? {
-          ...info.fields,
-          ...(t.assistant.buyer_private?.id &&
-          t.assistant.buyer_private.id === t.business.demand?.id
-            ? t.assistant.buyer_private.fields
-            : {}),
-        }
+      ? { ...info.fields }
       : role === "broker"
         ? { ...t.business.brokerDraft, ...info.service }
-        : { ...t.assistant.facts, ...homes[0]?.body };
+        : homes[0]?.body || (hasMessages ? t.assistant.facts : {});
+  if (role === "buyer") {
+    const saved = personal?.id && personal.id === t.business.demand?.id ? personal.fields : {};
+    for (const [key] of optional.buyer) source[key] = saved[key] ?? t.business.demand?.fields[key];
+  }
   const values: Values = {};
   for (const [key] of allFields(role)) {
     const saved = String(source[key] ?? "");
@@ -92,7 +114,7 @@ export function intakeForm(t: Thread, edits: Values = {}) {
         : true;
   const fresh =
     available &&
-    !t.messages.some((m) => m.kind === "user") &&
+    !hasMessages &&
     !t.journeys.cases.length &&
     !homes.length &&
     !t.business.demand &&
@@ -103,6 +125,10 @@ export function intakeForm(t: Thread, edits: Values = {}) {
     title,
     action,
     more,
+    note:
+      role === "seller" && homes[0]?.body.viewingTime
+        ? "仅自己可见，预约需逐次确认。要清空时段，请到「我的房屋」修改。"
+        : notes[role],
     available,
     fresh,
     values,
@@ -151,7 +177,9 @@ export function prepareIntake(role: Role, values: Values, count: number) {
     )
   )
     return invalid("挂牌价和到手价请按万元填写正数");
-  if (/\d{7,}/.test(text)) return invalid("请勿填写证件号码或联系方式");
+  if (role === "seller" && (values.viewingTime?.trim().length || 0) > 400)
+    return invalid("可看时间请控制在 400 字以内");
+  if (hasContact(text)) return invalid("请勿填写证件号码或联系方式");
   if (!text) return invalid("填一项就可以开始，也可以直接和小安聊");
   if (role === "broker" && count) return invalid("请移除附件，在审核页上传证件照片");
 

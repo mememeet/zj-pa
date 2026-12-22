@@ -1,8 +1,10 @@
+import type { Outgoing } from "../../components/composer/outgoing";
+import { composer, sendState } from "../../components/composer/outgoing";
+import { reading, replyAnchor } from "../../components/composer/reading";
 import { appearance, call, reset, toast } from "../../lib/api";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import type { OverviewPrivate, OverviewResult, OverviewState } from "../../lib/overview";
 import {
-  askOverview,
   clearOverview,
   describeSources,
   incomingOverview,
@@ -33,6 +35,7 @@ Page({
     focusInput: false,
     keyboardHeight: 0,
     scrollInto: "",
+    scrollTop: 0,
     permission: null,
     scopes: [],
     allowMessages: false,
@@ -41,10 +44,14 @@ Page({
     grantError: "",
     privateResult: null,
     durations: ["仅本次查看", "本次小程序会话"],
-    sendingText: "",
+    ...sendState,
+    routeError: false,
   },
+  ...reading,
+  ...composer,
   onResize() {
     this.setData({ shellStyle: shellStyle() });
+    this.bottom();
   },
   onLoad() {
     this._alive = true;
@@ -57,9 +64,10 @@ Page({
     if (incoming?.kind === "permission") this.showPermission(incoming);
   },
   onShow() {
-    this._visible = true;
+    this.resumeReading();
     this.setData({ appearance: appearance() });
-    void this.refresh();
+    if (this._route && !this.data.routeError) void this.continueRoute();
+    else if (!this.data.busy) void this.refresh();
   },
   onHide() {
     clearNotice(this);
@@ -76,33 +84,66 @@ Page({
   onUnload() {
     clearNotice(this, true);
     this._alive = false;
+    if (this._draftKey) {
+      const key = `${this._draftKey}:scroll`;
+      const last = this.data.messages.slice(-1)[0];
+      if (last && this._nearBottom === false)
+        wx.setStorageSync(key, { top: this._scrollTop || 0, id: last.id });
+      else wx.removeStorageSync(key);
+    }
   },
   paint(state: OverviewState) {
     const draftKey = state.draftScope ? "soulmate:overview:draft:" + state.draftScope : "";
+    let previous = this.data.messages;
     if (draftKey !== this._draftKey) {
-      this._draftKey = draftKey;
-      this.setData({ text: draftKey ? wx.getStorageSync(draftKey) || "" : "" });
+      const position = draftKey && wx.getStorageSync(`${draftKey}:scroll`);
+      this._aim = undefined;
+      this._nearBottom = !position;
+      this._scrollTop = position?.top || 0;
+      previous = position ? [position] : [];
+      this._route = undefined;
+      this.setData({
+        ...this.restoreSend(draftKey),
+        routeError: false,
+        scrollTop: this._scrollTop,
+        scrollInto: "",
+        text: draftKey ? wx.getStorageSync(draftKey) || "" : "",
+      });
     }
     this.setData({
       name: state.name,
       nameRequired: !state.name,
       loading: false,
-      messages: state.messages.map((m) => ({
+    });
+    this.paintMessages(state.messages, previous);
+  },
+  paintMessages(messages: OverviewState["messages"], previous = this.data.messages) {
+    const pending = this.data.outgoing;
+    const received =
+      pending?.requestId && messages.some((m) => m.payload.turnId === pending.requestId);
+    if (received) this.forgetSend();
+    this.setData({
+      ...(received ? { outgoing: null, sendError: "" } : {}),
+      messages: messages.map((m) => ({
         ...m,
         sources: describeSources(m.payload.sources || []),
         choices: describeSources(m.payload.choices || []),
       })),
     });
+    const anchor = replyAnchor(messages, previous);
+    if (anchor) this.reveal(anchor, true);
   },
   async refresh() {
+    const read = {};
+    this._read = read;
     try {
       const state = await overviewState();
-      if (this._alive) {
+      if (this._alive && this._read === read) {
         this.paint(state);
         this.setData({ error: "" });
       }
     } catch (e) {
-      if (this._alive)
+      if (this._alive && this._read === read)
         this.setData({
           loading: false,
           error: e instanceof Error ? e.message : "暂时无法加载，请重试。",
@@ -122,35 +163,77 @@ Page({
       keyboardHeight: e.detail.height || 0,
       ...(!e.detail.height ? { focusInput: false } : {}),
     });
+    this.bottom();
+  },
+  bottom() {
+    this.reveal(this.data.outgoing ? "sending-turn" : replyAnchor(this.data.messages));
   },
   async submit() {
-    clearNotice(this);
     const text = this.data.text.trim();
-    if (!text || this.data.busy || !this.data.name) return;
-    this.setData({ busy: true, mood: "thinking", error: "", sendingText: text });
+    if (!text || this.data.outgoing) return;
+    return this.dispatchSend({ text, assets: [], after: "", form: false });
+  },
+  async dispatchSend(turn: Outgoing, keepDraft = false) {
+    if (this.data.busy || !this.data.name || this.data.voiceOpen) return;
+    clearNotice(this);
+    this._read = undefined;
+    this.setData({
+      busy: true,
+      mood: "thinking",
+      error: "",
+      sendError: "",
+      outgoing: turn,
+      ...(!keepDraft ? { text: "" } : {}),
+    });
+    if (!keepDraft && this._draftKey) wx.removeStorageSync(this._draftKey);
+    this.bottom();
     try {
-      const result = await askOverview(text);
+      const key = await this.trackSend(turn);
+      const result = await call<OverviewResult>("overviewSend", { text: turn.text }, key);
       if (!this._alive) return;
-      this.setData({ text: "" });
-      if (this._draftKey) wx.removeStorageSync(this._draftKey);
+      if (result.kind === "route") this.forgetSend();
       await this.resolve(result);
-    } catch (e) {
-      if (this._alive) {
-        this.setData({ text, error: e instanceof Error ? e.message : "暂时没能完成，请重试。" });
-        if (this._draftKey) wx.setStorageSync(this._draftKey, text);
+      if (!this._alive || !this.data.outgoing) return;
+      this.setData({ outgoing: null });
+      if (result.kind !== "route") {
+        this.forgetSend();
+        // The send succeeded even if reading back the history failed.
+        this.paintMessages([
+          ...this.data.messages,
+          { id: `${key}-user`, kind: "user", body: turn.text, payload: {} },
+          { id: `${key}-answer`, kind: "assistant", body: result.reply || "", payload: result },
+        ]);
       }
+    } catch (e) {
+      if (!this._alive) return;
+      const state = await overviewState().catch(() => undefined);
+      if (!this._alive) return;
+      if (state) this.paint(state);
+      if (this.data.outgoing) this.failSend(turn, e);
     } finally {
-      if (this._alive) this.setData({ busy: false, mood: "idle", sendingText: "" });
+      if (this._alive) this.setData({ busy: false, mood: "idle" });
     }
   },
   async resolve(result: OverviewResult) {
     if (result.kind === "route") {
-      this.setData({ mood: "transfer" });
-      await routeOverview(result, true);
+      this._route = result;
+      if (this._visible) await this.continueRoute();
     } else {
       await this.refresh();
       if (result.kind === "notice" && this._visible) showNotice(this, result.reply || "暂未开通");
-      this.setData({ scrollInto: "overview-bottom" });
+    }
+  },
+  async continueRoute() {
+    if (!this._route || this._navigating) return;
+    this._navigating = true;
+    this.setData({ mood: "transfer", routeError: false });
+    try {
+      await routeOverview(this._route, true);
+      this._route = undefined;
+    } catch {
+      if (this._alive) this.setData({ routeError: true, mood: "idle" });
+    } finally {
+      this._navigating = false;
     }
   },
   async choose(e: WechatMiniprogram.BaseEvent) {
@@ -234,8 +317,11 @@ Page({
     this.setData({ privateResult: null });
   },
   summary() {
-    this.setData({ text: "看看各位知己的进展" });
-    void this.submit();
+    if (!this.data.outgoing)
+      return this.dispatchSend(
+        { text: "看看各位知己的进展", assets: [], after: "", form: false },
+        true,
+      );
   },
   menu() {
     clearNotice(this);
@@ -279,6 +365,7 @@ Page({
     this.setData({ appearance: appearance(e.detail.value) });
   },
   logout() {
+    this._draftKey = "";
     reset();
     clearOverview();
     wx.removeStorageSync("soulmate:entered");

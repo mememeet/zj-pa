@@ -23,7 +23,7 @@ const size =
 const rooms =
   /[一二两三四五六七八九1-9](?:房|室|居)?(?:或者|或|、|和|\/|到|至)[一二两三四五六七八九1-9](?:房|室|居)(?:[一二两三123]厅)?|[一二两三四五六七八九1-9](?:房|室|居)(?:[一二两三123]厅)?/u;
 const roomConstraint = new RegExp(
-  "(?:只要|只看|仅限|必须(?:是)?|至少)?(?:" + rooms.source + ")(?:以上|及以上)?",
+  `(?:只要|只看|仅限|必须(?:是)?|至少|最少|不少于|不低于)?(?:${rooms.source})(?:及?以上|起步?)?`,
   "u",
 );
 const lowerBound = /至少|以上|起步|起$|不小于|不低于|最低/;
@@ -125,6 +125,9 @@ function buyerForm(text) {
     if (value) to[key] = value;
   }
   if (!profile.city || (profile.kind && !/^(新房|二手房|不限)$/.test(profile.kind))) return null;
+  return { search: profileSearch(profile, privateFields), profile, privateFields };
+}
+function profileSearch(profile, privateFields) {
   const { kind, ...fields } = profile;
   const search = {
     fields,
@@ -144,7 +147,7 @@ function buyerForm(text) {
     const scope = area.match(/(?:内环|中环|外环)(?:以)?[内外]/);
     if (scope) fields.scope = scope[0];
   }
-  return { search, profile, privateFields };
+  return search;
 }
 function saveBuyerForm(reply, state, runId) {
   if (state.assistant.role !== "buyer") return reply;
@@ -165,6 +168,17 @@ const clears = {
     /不限(?:通勤|地铁|公交|交通)|(?:通勤|地铁|公交|交通要求)(?:距离)?不限|不(?:再)?考虑(?:通勤|地铁|公交|交通)|不用靠近(?:地铁|公交)/,
   preferences: /不(?:再)?考虑学区|学区不限|不限学区/,
 };
+function normalizeOptOut(text) {
+  const normalized = text
+    .replace(/(?:去掉|取消|清除|清空|不要再限制)(?:对)?/g, "不限")
+    .replace(/(?:临时|暂时|先)?(?:都|均)?不限(?:制)?/g, "不限");
+  // Apply a shared “不限” to every field in a list, in either word order.
+  return normalized.replace(
+    /(不限)?((?:户型|房型|预算|价格|总价|面积)(?:[、和及与](?:户型|房型|预算|价格|总价|面积))+)(不限)?/g,
+    (list, before, keys, after) =>
+      before || after ? keys.replace(/[^、和及与]+/g, "$&不限") : list,
+  );
+}
 function previousFields(state) {
   const saved = state.business?.demand;
   const changes = state.assistant.buyer_changes;
@@ -199,6 +213,23 @@ function readLocation(text, oldCity) {
     .find((b) => place.includes(b));
   return { city, areas, block };
 }
+const restore =
+  /(?:^|[，,。；;！!？?\s])(?:我|请|麻烦|帮我|现在|还是|继续|再|想|要|那|就|这次|重新)*(?:恢复到?|切回|改回|换回|回到|沿用|用回|按(?:照)?)(?:我(?:的)?)?(?:原来|原先|原本|之前|以前|最初|原|已保存|保存|长期)的?(?:(?:买房|购房|找房|筛选|搜索)?(?:条件|需求|要求)|(?=找|查|搜|看))/u;
+const revisit =
+  /^(?:请|帮我)?(?:回看|再看|查看|重查|再查)(?:一下|看)?(?:上次|刚才|之前)?的?临时(?:查询|查找|搜索|放宽)?的?(?:房源|结果)?[吧。！]?$/u;
+function savedTurn(state) {
+  const fields = previousFields(state);
+  if (!fields.city) return null;
+  const search = profileSearch(fields, savedPrivate(state.assistant, state.business?.demand));
+  search.restored = true;
+  // Keep only the last temporary criteria. Recheck availability on a revisit.
+  const prior = state.lastSearch;
+  if (prior?.temporary) {
+    const { messageId, hasPublished, ...snapshot } = prior;
+    search.lastTemporary = snapshot;
+  } else if (prior?.lastTemporary) search.lastTemporary = prior.lastTemporary;
+  return { search, profile: { temporary: true } };
+}
 function parseTurn(state, runId) {
   const id = state.runs?.find((r) => r.id === runId)?.message_id;
   if (!id) return null;
@@ -213,12 +244,24 @@ function parseTurn(state, runId) {
   if (
     !text ||
     text.length > 600 ||
-    /不要查|先不查|不用查|别查|别搜|不找了|暂不|不搜|暂停|办理|流程|政策|手续|资格|材料|如何|怎么|为什么|配套有哪些|共享|委托|提交|预约|交易|税费|首付|贷款|注意什么|有什么区别|推荐理由|这里面|这几[个套项]|这[些套]|这批|第[一二三123][个套]|对比|对口哪|图片|户型图|哪[个里]近|通勤到/.test(
+    /(?:不要|先不|不用|别|暂不|不必)(?:再|重新)?(?:查|搜|找)|不找了|不搜|暂停/.test(text)
+  )
+    return null;
+  const prior = state.lastSearch;
+  if (revisit.test(text) && prior?.lastTemporary)
+    return { search: { ...prior.lastTemporary }, profile: { temporary: true } };
+  // Resolve an explicit return before interpreting rejected homes or follow-up questions.
+  if (
+    restore.test(text) ||
+    (prior?.restored && /^(?:再查|重查|再搜|重新查|重新搜)(?:一次|一下)?[吧。！]?$/.test(text))
+  )
+    return savedTurn(state);
+  if (
+    /暂不|办理|流程|政策|手续|资格|材料|如何|怎么|为什么|配套有哪些|共享|委托|提交|预约|交易|税费|首付|贷款|注意什么|有什么区别|推荐理由|这里面|这几[个套项]|这[些套]|这批|第[一二三123][个套]|对比|对口哪|图片|户型图|哪[个里]近|通勤到/.test(
       text,
     )
   )
     return null;
-  const prior = state.lastSearch;
   const old = { ...(prior?.fields ?? previousFields(state)) };
   const savedKind = propertyKind(old.kind);
   delete old.kind;
@@ -267,7 +310,7 @@ function parseTurn(state, runId) {
     /房子|新房|二手房|楼盘|房源|有哪些[一二两三四1-4][房室居]/.test(text) &&
     !explicit &&
     !broad;
-  const normalized = text.replace(/(?:去掉|取消|清除|清空|不要再限制)(?:对)?/g, "不限");
+  const normalized = normalizeOptOut(text);
   const clearScope = /不限(?:外环|环线)|不考虑环线|环线不限/.test(normalized);
   const removed = Object.keys(clears).filter((k) => clears[k].test(normalized));
   const hasCriteria =
@@ -332,7 +375,7 @@ function parseTurn(state, runId) {
   }
   if (block && !districtsList.length) fields.area = block;
   if (broad && !areas.length && !block) {
-    if (/预算|面积|地铁|公交|通勤/.test(text)) {
+    if (/预算|面积|地铁|公交|通勤/.test(text) || removed.includes("rooms")) {
       if (/预算/.test(text) && !patch.budget) {
         const { min_price_wan: min, max_price_wan: max } = criteria(old);
         // Allow lower-priced homes without silently exceeding a ceiling.
@@ -400,13 +443,16 @@ function parseTurn(state, runId) {
     /以后|今后|长期|更新我的需求|保存到我的需求/.test(original) ||
     /^(?:我的)?(?:预算|面积|户型)?改(?:成|到|为)[^，。]*?(?:万|平|房)[。！]?$/.test(original) ||
     (!prior && patch.budget && optOut && !browse);
-  const exploratory = /如果|假设|假如|暂时|本次|这次|先看看|朋友|同事|客户/.test(original);
+  const exploratory = /如果|假设|假如|临时|暂时|本次|这次|比价|先看看|朋友|同事|客户/.test(
+    original,
+  );
   if (permanent && !exploratory) {
     for (const key of removed) if (!patch[key]) patch[key] = original.match(clears[key])?.[0];
   }
   const temporary =
     exploratory ||
     (!permanent && (prior || state.business?.demand?.id || changed || text !== original));
+  if (temporary) search.temporary = true;
   return { search, profile: temporary ? { temporary: true } : patch };
 }
 function recommendationRules(fields, search) {
@@ -419,8 +465,8 @@ function recommendationRules(fields, search) {
   if (lowerBound.test(fields.budget) || upperBound.test(fields.budget)) rules.fixed_price = true;
   if (lowerBound.test(fields.size) || upperBound.test(fields.size)) rules.fixed_area = true;
   if (/左右|上下|约/.test(fields.size)) rules.approx_area = true;
-  if (/只要|必须|仅限|只看/.test(fields.rooms)) rules.fixed_rooms = true;
-  if (/至少|以上/.test(fields.rooms)) rules.min_rooms = true;
+  if (/至少|最少|不少于|不低于|以上|起步?$/.test(fields.rooms)) rules.min_rooms = true;
+  else if (/只要|必须|仅限|只看/.test(fields.rooms)) rules.fixed_rooms = true;
   const traffic = fields.commute && !/不限|不考虑/.test(fields.commute) ? fields.commute : "";
   const transport = [];
   for (const [mode, key] of [

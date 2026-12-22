@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { scoreCandidate } from "../functions/soulmate/broker-match.js";
+import { prepareMigration } from "../scripts/prepare-migration.mjs";
 import { database } from "./fixture.mjs";
 
 const summary = { city: "上海", area: "宝山", rooms: "三居", budget: "500万以内" };
 
-async function setup(t, group = null) {
-  const { db, rpc } = await database();
+async function setup(t, group = null, { rooms = summary.rooms, until } = {}) {
+  const { db, rpc } = await database({ until });
   t.after(() => db.close());
   const ns = group ? "anjia_workbench" : "anjia";
   const person = async (owner, role, room = group) => {
@@ -51,8 +54,13 @@ async function setup(t, group = null) {
     source,
     JSON.stringify({
       ...summary,
+      rooms,
       preferences: "PRIVATE-FAMILY",
       commute: "PRIVATE-WORK",
+      dealBreakers: "PRIVATE-REQUIREMENT",
+      kitchenPref: "PRIVATE-KITCHEN",
+      orientationPref: "PRIVATE-ORIENTATION",
+      communityPref: "PRIVATE-COMMUNITY",
       size: "13900000000",
     }),
   ]);
@@ -358,8 +366,8 @@ test("legacy free text buyer creation keeps an explicit city for the same-city m
   assert.equal(fields("上海，杭州").city, undefined);
 });
 
-async function recommendationFixture(t, group = null) {
-  const f = await setup(t, group);
+async function recommendationFixture(t, group = null, options) {
+  const f = await setup(t, group, options);
   const { db, rpc, buyer, seller, addBroker, grant, listing } = f;
   const peer = await addBroker("second-broker");
   const business = (p, action, input = {}) =>
@@ -431,8 +439,170 @@ async function recommendationFixture(t, group = null) {
     assert.equal(Number(row.seconds), offset);
     return row.allowed;
   };
-  return { ...f, peer, opt, visibility, matches, invite, board, offer, assign, atBoundary, direct };
+  return {
+    ...f,
+    peer,
+    opt,
+    visibility,
+    matches,
+    invite,
+    board,
+    offer,
+    assign,
+    atBoundary,
+    direct,
+    business,
+  };
 }
+
+for (const rooms of ["至少三房", "只要三房", "不限"]) {
+  test(`buyer room constraint ${rooms}: preview, recommendations, draft and post share only the approved summary`, async (t) => {
+    const { buyer, broker, peer, seller, opt, matches, board, grant, visibility, invite, rpc } =
+      await recommendationFixture(t, rooms === "只要三房" ? "rooms-review" : null, { rooms });
+    const expected = { ...summary, rooms };
+    if (rooms === "不限") delete expected.rooms;
+    const [source] = (await buyer.call()).sources;
+    assert.deepEqual(source.summary, expected);
+    const overview = await rpc(buyer.owner, "directConnect", {
+      assistantId: buyer.bot,
+      action: "overview",
+    });
+    assert.deepEqual(overview.demandSummary, expected);
+    const inspection = await rpc(buyer.owner, "directConnect", {
+      assistantId: buyer.bot,
+      action: "inspectListingData",
+      listingId: invite.listingId,
+    });
+    assert.deepEqual(inspection.demandSummary, expected);
+    assert.deepEqual((await matches(broker)).demands, []);
+    assert.deepEqual(await board(broker), []);
+    await opt(buyer, true, source.recommendationVersion);
+    assert.deepEqual((await broker.call()).work, []);
+    assert.deepEqual((await board(broker))[0].summary, expected);
+    const [demand] = (await matches(broker)).demands;
+    assert.deepEqual(demand.summary, expected);
+    const fits = (layout) =>
+      !!scoreCandidate({ city: "上海", area: "宝山", price: 490, rooms: layout }, demand);
+    assert.equal(fits("两房"), rooms === "不限");
+    assert.equal(fits("三房"), true);
+    assert.equal(fits("四房"), rooms !== "只要三房");
+    await visibility(true, 0);
+    await opt(seller, true);
+    assert.deepEqual((await matches(broker, invite)).match.demand.summary, expected);
+    assert.equal((await matches(seller)).matches[0].demand.summary.rooms, undefined);
+    await opt(buyer, false, 2);
+    assert.deepEqual(await board(broker), []);
+    const withdrawn = await matches(broker);
+    assert.deepEqual(withdrawn.demands, []);
+    assert.deepEqual(withdrawn.matches[0].demand.summary, {});
+
+    for (const scope of ["prepare", "post"]) {
+      const { id } = await buyer.call("grant", { ...grant, scope });
+      const ref = { id, revision: source.revision };
+      assert.deepEqual((await broker.call()).work[0].summary, expected);
+      assert.deepEqual((await peer.call()).work, []);
+      assert.deepEqual((await matches(peer)).demands, []);
+      if (!expected.rooms) await assert.rejects(broker.call("prepare", { ...ref, focus: "rooms" }));
+      await broker.call("prepare", { ...ref, focus: expected.rooms ? "rooms" : "city" });
+      assert.deepEqual((await buyer.call()).sources[0].summary, expected);
+      assert.deepEqual((await seller.call()).requests, []);
+      if (scope === "prepare") {
+        await assert.rejects(broker.call("post", ref));
+        await buyer.call("confirm", ref);
+      } else await broker.call("post", ref);
+      assert.deepEqual((await seller.call()).requests[0].summary, expected);
+      await buyer.call("revoke", ref);
+      assert.deepEqual((await broker.call()).work, []);
+      assert.deepEqual((await seller.call()).requests, []);
+    }
+  });
+}
+
+test("only a complete layout can extend a broker preview", async (t) => {
+  const { db, buyer, grant } = await setup(t);
+  for (const [value, expected] of [
+    ["至少 4 室 2 厅", "至少4室2厅"],
+    ["不少于两居", "不少于两居"],
+    ["四房起步", "四房起步"],
+    ["两房及以上", "两房及以上"],
+    ["必须是二居", "必须是二居"],
+    ["只看四房", "只看四房"],
+    ["户型不限", undefined],
+    ["待确认", undefined],
+    ["至少三房，PRIVATE-FAMILY", undefined],
+    ["只要三房带书房", undefined],
+    ["至少12345678房", undefined],
+  ]) {
+    await db.query(
+      "UPDATE anjia.demand_version SET fields=jsonb_set(fields,'{rooms}',to_jsonb($2::text)) WHERE demand_id=$1",
+      [grant.source, value],
+    );
+    assert.equal((await buyer.call()).sources[0].summary.rooms, expected, value);
+  }
+});
+
+test("a new demand revision needs fresh room consent, even when the old handoff is replaced", async (t) => {
+  const { buyer, broker, grant, business, invite, opt, matches, board } =
+    await recommendationFixture(t, null, { rooms: "至少三房" });
+  const { id } = await buyer.call("grant", grant);
+  await opt(buyer, true);
+  const ref = { demand: grant.source, revision: 1 };
+  await business(buyer, "withdraw", { ...ref, handoff: invite.handoffId });
+  assert.deepEqual((await matches(broker)).demands, []);
+  await business(buyer, "save", { ...ref, fields: { ...summary, rooms: "只要四房" } });
+  await business(buyer, "confirm", {
+    ...ref,
+    revision: 2,
+    city: "上海",
+    audience: "approved_city_brokers",
+  });
+  const [next] = (await buyer.call()).sources;
+  assert.equal(next.summary.rooms, "只要四房");
+  assert.equal(next.recommendations, false);
+  assert.deepEqual((await broker.call()).work, []);
+  assert.deepEqual((await matches(broker)).demands, []);
+  assert.deepEqual(await board(broker), []);
+  await assert.rejects(buyer.call("grant", grant));
+  await assert.rejects(opt(buyer, true, 2));
+  await assert.rejects(broker.call("prepare", { id, revision: 1, focus: "rooms" }));
+});
+
+test("056 leaves previous grants, recommendations and independent direct visibility at their original scope", async (t) => {
+  const { db, rpc, broker, buyer, seller, opt, matches, board, grant } =
+    await recommendationFixture(t, null, { rooms: "至少三房", until: "055" });
+  const [prior] = (await buyer.call()).sources;
+  assert.equal(prior.summary.rooms, undefined);
+  await opt(buyer, true);
+  const { id } = await buyer.call("grant", grant);
+  await rpc(buyer.owner, "directConnect", {
+    assistantId: buyer.bot,
+    action: "toggleSellerShare",
+    sellerVisible: true,
+  });
+  await db.exec(
+    await prepareMigration(
+      fileURLToPath(new URL("../migrations/056_mandate_rooms.sql", import.meta.url)),
+    ),
+  );
+  assert.deepEqual((await broker.call()).work[0].summary, prior.summary);
+  assert.deepEqual((await board(broker))[0].summary, prior.summary);
+  assert.deepEqual((await matches(broker)).demands[0].summary, prior.summary);
+  assert.deepEqual((await buyer.call()).sources[0].recommendationSummary, prior.summary);
+  await opt(buyer, false, 2);
+  const [mixed] = (await buyer.call()).sources;
+  assert.deepEqual(mixed.summary, prior.summary);
+  assert.equal(mixed.recommendationSummary.rooms, "至少三房");
+  await opt(buyer, true, 3);
+  assert.equal((await matches(broker)).demands[0].summary.rooms, "至少三房");
+  assert.deepEqual((await broker.call()).work[0].summary, prior.summary);
+  await buyer.call("revoke", { id, revision: 1 });
+  assert.equal((await buyer.call()).sources[0].summary.rooms, "至少三房");
+  const direct = await rpc(seller.owner, "directConnect", {
+    assistantId: seller.bot,
+    action: "overview",
+  });
+  assert.deepEqual(direct.buyerLeads[0].summary, prior.summary);
+});
 
 test("two signatures on one version, idempotent requests, broker-first and principal-first renewal", async (t) => {
   const { buyer, broker, addBroker, grant, db } = await setup(t);

@@ -11,9 +11,9 @@
   "window": {
     "navigationStyle": "custom",
     "navigationBarTitleText": "知己",
-    "navigationBarBackgroundColor": "#ffffff",
-    "navigationBarTextStyle": "black",
-    "backgroundColor": "#ffffff"
+    "navigationBarBackgroundColor": "@paper",
+    "navigationBarTextStyle": "@navigationText",
+    "backgroundColor": "@paper"
   },
   "darkmode": true,
   "themeLocation": "theme.json",

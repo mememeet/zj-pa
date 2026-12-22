@@ -1,4 +1,4 @@
-import { call, toast } from "../../lib/api";
+import { call, readChatOverview, toast } from "../../lib/api";
 import { planActions } from "../../lib/billing";
 import { demandText, listingText, openPublicListingMedia } from "../../lib/broker-match";
 import type {
@@ -12,34 +12,50 @@ import { directStatusLabel } from "../../lib/direct-connect";
 import { feedback } from "../../lib/feedback";
 import type { ChatPage } from "./index";
 
+function clearDirect(page: ChatPage) {
+  page.setData({
+    directRole: "",
+    directHasDemand: false,
+    directPaused: false,
+    directDemandId: "",
+    directDemandRevision: 0,
+    directSellerVisible: false,
+    directExact: [],
+    directRelaxed: [],
+    directRelaxAdvice: [],
+    directSellerPrimary: null,
+    directBuyerLeads: [],
+    directCards: [],
+  });
+}
+
 export const directActions = {
   async loadDirectConnect(
     this: ChatPage,
     assistantId: string = this.data.id,
     generation: number = this._generation,
+    manual = false,
   ) {
     if (!assistantId) return;
+    const read = {};
+    this._directRead = read;
     const role = this.data.thread?.assistant?.role;
     if (role && role !== "buyer" && role !== "seller") {
-      this.setData({
-        directRole: "",
-        accountPlan: null,
-        directExact: [],
-        directRelaxed: [],
-        directRelaxAdvice: [],
-        directSellerPrimary: null,
-        directBuyerLeads: [],
-        directCards: [],
-      });
+      this.setData({ accountPlan: null });
+      clearDirect(this);
       return;
     }
     void this.loadBillingStatus(assistantId, generation);
     try {
-      const overview = await call<DirectOverview>("directConnect", {
-        assistantId,
-        action: "overview",
-      });
-      if (!this._alive || this.data.id !== assistantId || generation !== this._generation) return;
+      const overview = await readChatOverview<DirectOverview>("directConnect", assistantId, manual);
+      if (
+        !this._alive ||
+        this._directRead !== read ||
+        this.data.id !== assistantId ||
+        generation !== this._generation
+      )
+        return;
+      if (!overview) return clearDirect(this);
       const formatListing = (item: DirectListingItem) => ({
         ...item,
         listingLine: listingText(item),
@@ -105,8 +121,16 @@ export const directActions = {
         directBuyerLeads,
         directCards,
       });
-    } catch {
-      // Optional direct-connect deck must never interrupt primary chat.
+      if (manual) feedback("已更新直连状态", "info");
+    } catch (error) {
+      if (
+        manual &&
+        this._directRead === read &&
+        this._alive &&
+        this.data.id === assistantId &&
+        generation === this._generation
+      )
+        toast(error);
     }
   },
   toggleDirectRelaxed(this: ChatPage) {
@@ -341,8 +365,7 @@ export const directActions = {
     if (this.data.busy) return;
     this.setData({ busy: true });
     try {
-      await this.loadDirectConnect();
-      feedback("已更新直连状态", "info");
+      await directActions.loadDirectConnect.call(this, this.data.id, this._generation, true);
     } finally {
       if (this._alive) this.setData({ busy: false });
     }

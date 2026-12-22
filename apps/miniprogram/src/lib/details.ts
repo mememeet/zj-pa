@@ -781,9 +781,29 @@ export class Details {
       } else if (t.assistant.role === "seller") {
         if (sellerCard(t)) this.link("我的房屋", "seller");
       } else this.link("经纪服务", "broker");
-      if (t.journeys.cases.length) this.heading("事项进展");
-      for (const c of t.journeys.cases) this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
-      if (!t.journeys.cases.length) this.text("新的安家进展会整理在这里。");
+      const cases = t.journeys.cases;
+      for (const archived of [false, true]) {
+        const group = cases.filter((c) => ["completed", "closed"].includes(c.status) === archived);
+        if (!group.length) continue;
+        this.heading(archived ? "已结束的事项" : "进行中的事项");
+        for (const c of group) this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
+      }
+      if (!cases.length)
+        this.text(
+          t.assistant.role === "broker"
+            ? "还没有已接手的事项。查看经纪服务，核对客户授权。"
+            : "新的安家进展会整理在这里。",
+        );
+      this.button(
+        "另开买房或卖房事项",
+        async () => {
+          await wx.navigateTo({ url: "/pages/create/index" });
+        },
+        [],
+        undefined,
+        "plus",
+        "outline",
+      );
       return;
     }
     if (this.kind === "propertyMap") return;
@@ -862,15 +882,24 @@ export class Details {
         if (broker.submission_count && broker.submission_count > 1)
           facts["提交轮次"] = `第 ${broker.submission_count} 次提交`;
         if (Object.keys(facts).length) this.facts(facts);
-        if (broker.status === "approved")
+        if (broker.status === "approved") {
+          const empty = !this.board.length && !hasMandateWork(this);
+          const howToAssign =
+            "买家可从找房条件中选择「委托代买」，卖家可从在售房源中选择「委托代卖」，再指定你并确认委托范围。";
           this.rows.push({
             kind: "checklist",
             key: "service-check",
             label: "接待与带看核对单",
-            body: "先问预算上限、可接受板块和不可妥协的条件。\n\n对齐项目、分期、楼栋和房号。分清参考起价与单套报价、样板间与合同交标、规划与现状。\n\n核对客户授权和时间，记录待确认事项及下次反馈日期。",
+            body: [
+              "先核对客户授权、预算上限、意向区域和必要条件。授权撤回后，停止相应的分享和代办。",
+              "二手房带看\n核对小区、具体房源、挂牌总价和实际房况，向业主核实产权、抵押租赁情况和可入户时段。",
+              "新房接待\n核对报备授权、项目、分期、楼栋和房号。分清起价与单套报价、样板间与合同交付标准、规划与现状。",
+              "可用时段仅供协商。参加人确认时间和地点后，约看才成立。记下待核实事项和下次反馈日期。",
+              ...(empty ? [] : [howToAssign]),
+            ].join("\n\n"),
           });
-        if (broker.status === "approved" && !this.board.length && !hasMandateWork(this))
-          this.text("暂时没有可跟进的授权需求。");
+          if (empty) this.text(`暂时没有可跟进的授权需求。${howToAssign}`);
+        }
       } else if (info.started)
         this.text(
           [info.serviceLocation, info.service.name, info.service.organization]
@@ -898,20 +927,25 @@ export class Details {
       if (broker?.status === "approved") this.showMandates();
       if (broker?.status === "approved")
         for (const item of this.board) {
-          const apply = this.command(
-            "申请跟进需求",
-            async () => {
-              await this.business("business", "offer", { handoff: item.id }, "申请跟进需求");
-            },
-            [],
-            "我确认可在授权范围内为该需求提供服务。",
-          );
+          const badge = item.assigned ? "已接手" : item.offered ? "已申请，等买家选择" : "";
+          const apply = badge
+            ? undefined
+            : this.command(
+                "申请跟进需求",
+                async () => {
+                  await this.business("business", "offer", { handoff: item.id }, "申请跟进需求");
+                  item.offered = true;
+                },
+                [],
+                "我确认申请跟进这条需求，等待买家选择。申请不会发出房源推荐。",
+              );
           this.rows.push({
             key: `board-${item.id}`,
             kind: "record",
             label: "客户找房需求",
             body: Object.values(item.summary || {}).join(" · "),
-            actions: [{ key: apply, label: "申请跟进" }],
+            badge,
+            actions: apply ? [{ key: apply, label: "申请跟进" }] : [],
           });
         }
       if (broker?.status === "approved" && t.journeys.cases.length) {
