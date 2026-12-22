@@ -2,13 +2,13 @@ import type { Role, Thread } from "@rakazo/contracts/soulmate-client";
 import { intakeSummary, privateHomes } from "@rakazo/contracts/soulmate-client";
 
 export const greetings = {
-  buyer: "你好，我是小安，会陪你一起找房。请把你的需求告诉我。",
-  seller: "你好，我是小安，会陪你一起卖房。请把房屋信息告诉我。",
-  broker: "你好，我是小安。请告诉我你的服务范围和从业信息，我会帮你准备审核资料。",
+  buyer: "你好，我陪你一起找房。请把你的需求告诉我。",
+  seller: "你好，我陪你一起卖房。请把房屋信息告诉我。",
+  broker: "你好，请告诉我你的服务范围和从业信息，我会帮你准备审核资料。",
 };
 const labels = {
   buyer: ["找房条件", "确认保存并找房", "私人偏好（仅自己可见）", "保存到我的需求并找房"],
-  seller: ["房屋信息", "保存到我的房屋", "更多房屋情况", "保存到我的房屋"],
+  seller: ["房屋信息", "保存到我的房屋", "更多房屋情况（可稍后语音补充）", "保存到我的房屋"],
   broker: ["服务资料", "下一步，核对服务资料", "", "保存服务资料草稿"],
 };
 type Values = Record<string, string>;
@@ -24,12 +24,14 @@ const basic: Record<Role, Field[]> = {
     ["commute", "交通要求", "如地铁500米内、附近有公交", true],
   ],
   seller: [
+    ["city", "城市", "选择城市"],
+    ["area", "区域", "选择区域"],
     ["community", "小区或地址", "小区名或所在路段", true],
-    ["size", "面积", "如100平"],
+    ["size", "面积", "如120平"],
     ["rooms", "户型", "如三房两厅两卫"],
-    ["askingWan", "挂牌价", "对外报价（万）"],
-    ["netWan", "到手价", "个人预期（万）"],
-    ["viewingTime", "可看时间", "如周末下午，每次需提前一天确认", true],
+    ["floor", "楼层", "如8楼/共18层"],
+    ["askingWan", "对外挂牌价", "对外报价（万）"],
+    ["netWan", "期望到手价", "个人预期（万）"],
   ],
   broker: [
     ["city", "服务城市", "如上海"],
@@ -48,13 +50,11 @@ const optional: Record<Role, Field[]> = {
     ["preferences", "其他偏好", "如南北通透", true],
   ],
   seller: [
-    ["city", "城市", "如上海"],
-    ["area", "区域", "区或板块"],
-    ["orientation", "朝向", "如朝南"],
-    ["floor", "楼层", "如8楼，共18层"],
-    ["decoration", "装修", "如简装"],
+    ["orientation", "朝向", "选择朝向"],
+    ["decoration", "装修", "选择装修"],
+    ["viewingTime", "可看时间", "如周末下午，每次需提前一天确认", true],
     ["transport", "交通", "如步行到地铁"],
-    ["surroundings", "周边", "如近公园"],
+    ["surroundings", "周边", "如近公园/小学"],
   ],
   broker: [],
 };

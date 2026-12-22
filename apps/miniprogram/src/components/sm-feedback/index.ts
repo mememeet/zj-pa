@@ -1,4 +1,4 @@
-import { dismissFeedback, feedbackObserver } from "../../lib/feedback";
+import { dismissFeedback, feedbackObserver, triggerFeedbackAction } from "../../lib/feedback";
 
 Component({
   options: { styleIsolation: "apply-shared" },
@@ -12,6 +12,9 @@ Component({
     },
   },
   methods: {
+    action() {
+      triggerFeedbackAction();
+    },
     dismiss() {
       dismissFeedback();
     },

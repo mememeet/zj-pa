@@ -5,7 +5,6 @@ import type {
   CreditFeedback,
   CreditFeedbackResult,
   CreditProfile,
-  CreditSummary,
   Listing,
   OverviewState,
   SystemMessagesResponse,
@@ -17,17 +16,21 @@ import { brokerRoleLabel, certTypeLabel, returnFieldLabels } from "./broker-onbo
 import type { BuyerCard, propertyChoice } from "./buyer-details";
 import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
-import { COMMUNITY_CHARTER, creditAppealAction, formatCreditScore } from "./credit";
+import { creditAppealAction, formatCreditScore } from "./credit";
 import type { CaseSnapshot } from "./detail-case";
 import { caseStatus, renderCase, renderSellerCases } from "./detail-case";
+import type { DirectInfo, IdentityInfo } from "./detail-settings";
 import {
   createConnectionForm,
   renderAccount,
   renderAppearance,
+  renderCharterSection,
+  renderIdentity,
   renderMemories,
   renderModels,
   renderNotifications,
   renderOverviewPermissions,
+  renderProgressDirect,
 } from "./detail-settings";
 import { beijingTime, names, status, titles } from "./detail-values";
 import { intakeSummary } from "./intake";
@@ -102,6 +105,7 @@ export class Details {
   kind = "";
   id = "";
   rows: Row[] = [];
+  stickyAction: { key: string; label: string; icon?: string } | null = null;
   title = "";
   calendarAccess: boolean | undefined;
   actions = new Map<string, Action>();
@@ -121,6 +125,9 @@ export class Details {
   notice = "";
   overview: OverviewState | undefined;
   creditProfile: CreditProfile | undefined;
+  identityInfo: IdentityInfo | undefined;
+  directInfo?: DirectInfo;
+  onDirectChange?: (sellerVisible: boolean) => void;
   showCharter = false;
   showFeedback = false;
   feedbackMessage = "";
@@ -145,9 +152,9 @@ export class Details {
       ...(value ? { value } : {}),
     });
   }
-  action(label: string, run: Action["run"], form: Field[] = [], consent?: string) {
+  action(label: string, run: Action["run"], form: Field[] = [], consent?: string, icon?: string) {
     const key = this.command(label, run, form, consent);
-    this.rows.push({ key, kind: "action", label, variant: "row" });
+    this.rows.push({ key, kind: "action", label, ...(icon ? { icon } : {}), variant: "row" });
     return key;
   }
   command(label: string, run: Action["run"], form: Field[] = [], consent?: string) {
@@ -167,19 +174,24 @@ export class Details {
     this.rows.push({ key, kind: "action", label, icon, variant });
     return key;
   }
+  sticky(label: string, run: Action["run"], form: Field[] = [], consent?: string, icon?: string) {
+    const key = this.command(label, run, form, consent);
+    this.stickyAction = { key, label, icon };
+    return key;
+  }
   link(label: string, kind: string, id?: string) {
     const key = this.action(label, () => this.navigate(kind, id));
     const icons: Record<string, string> = {
       memories: "brain",
       appearance: "palette",
-      notifications: "bell",
+      notifications: "clock",
       connections: "grid-2x2",
       models: "plug",
-
       assets: "file-text",
       credit: "shield-check",
+      identity: "user-round",
       systemMessages: "bell",
-      overviewPermissions: "shield-check",
+      overviewPermissions: "check-check",
       demand: "house",
       properties: "grid-2x2",
       seller: "building-2",
@@ -233,6 +245,9 @@ export class Details {
   }
   async refreshBoot(op: string, input: Record<string, unknown>) {
     this.boot = await this.client.call<Bootstrap>(op, input);
+    this.changed(undefined, this.boot);
+  }
+  notifyBoot() {
     this.changed(undefined, this.boot);
   }
   connectionForm(id?: string) {
@@ -302,6 +317,13 @@ export class Details {
       this.creditProfile = await this.client.call<CreditProfile>("creditProfile");
       this.boot = { ...this.boot, credit: this.creditProfile.summary };
       this.changed(undefined, this.boot);
+    }
+    if (kind === "identity") {
+      this.identityInfo = await this.client.call<{
+        realName: string;
+        authorized?: boolean;
+        isolated?: boolean;
+      }>("identityStatus");
     }
     if (kind === "systemMessages") {
       this.setInbox(await this.client.call<SystemMessagesResponse>("systemMessages"));
@@ -422,6 +444,7 @@ export class Details {
   render() {
     this.rows = [];
     this.actions.clear();
+    this.stickyAction = null;
     this.title = titles[this.kind] || "详情";
     const t = this.thread,
       b = this.boot,
@@ -539,8 +562,13 @@ export class Details {
       }
       return;
     }
+    if (this.kind === "identity") {
+      renderIdentity(this);
+      return;
+    }
     if (this.kind === "credit") {
       const summary = this.creditProfile?.summary || b.credit;
+      const accepted = !!summary?.charter_accepted;
       const scoreText = summary ? summary.score_text : formatCreditScore(80);
       const tierLabel = summary?.tier_label || "信用良好";
       this.rows.push({
@@ -552,47 +580,13 @@ export class Details {
       });
       this.row("fact", "累计履约", `${summary?.fulfillment_count ?? 0} 次`);
       this.row("fact", "近 12 个月单方反悔", `${summary?.regret_count_12m ?? 0} 次`);
+      this.row("fact", "社区公约状态", accepted ? "已阅读并同意" : "尚未阅读并同意");
       if (summary?.status === "expelled") {
         this.text("账号已清退。仍可查账、退款或申请复核。");
       } else if (summary?.status === "restricted") {
         this.text("仅暂停新的收费对接。结清或纠错后解除，原有事项仍可办理。");
       }
-      this.heading(COMMUNITY_CHARTER.title);
-      if (summary && !summary.charter_accepted) this.text(COMMUNITY_CHARTER.shortText);
-      this.button(
-        this.showCharter ? "收起公约" : "查看完整公约",
-        async () => {
-          this.showCharter = !this.showCharter;
-          this.render();
-        },
-        [],
-        undefined,
-        "shield-check",
-        "outline",
-      );
-      if (this.showCharter) {
-        for (const rule of COMMUNITY_CHARTER.rules) {
-          this.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
-        }
-      }
-      if (summary && !summary.charter_accepted) {
-        this.button(
-          "我已阅读并同意",
-          async () => {
-            const res = await this.client.call<{ credit: CreditSummary }>("acceptCharter", {
-              version: COMMUNITY_CHARTER.version,
-              agreed: true,
-            });
-            this.boot = { ...this.boot, credit: res.credit };
-            this.creditProfile = await this.client.call<CreditProfile>("creditProfile");
-            this.changed(undefined, this.boot);
-          },
-          [],
-          "我已阅读并同意《知己社区公约》。",
-          "shield-check",
-          "primary",
-        );
-      }
+      renderCharterSection(this, accepted);
       const feedbackCases = (this.creditProfile?.feedback_cases || []).filter(
         (item) => !this.id || item.case_id === this.id,
       );
@@ -752,6 +746,7 @@ export class Details {
         if (summary) this.row("fact", "已确认条件", summary);
         if (summary || d) this.link("我的购房需求", "demand");
         this.link("查看房源", "properties");
+        renderProgressDirect(this);
       } else if (t.assistant.role === "seller") {
         if (sellerCard(t)) this.link("我的房屋", "seller");
       } else this.link("经纪服务", "broker");

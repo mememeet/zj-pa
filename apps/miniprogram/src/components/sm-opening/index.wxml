@@ -11,8 +11,8 @@
         </view>
       </view>
     </view>
+    <view class="welcome-bubble"><view class="welcome-text">欢迎进入</view><view class="welcome-tail"/></view>
     <view class="greeting">
-      <view class="welcome">欢迎进入</view>
       <view class="motto" aria-label="平权世界，真我空间"><text class="first">平权世界</text><text class="second">，真我空间</text></view>
     </view>
     <view wx:if="{{stalled}}" class="reconnect">连接时间较长<button bindtap="retry">重试</button></view>

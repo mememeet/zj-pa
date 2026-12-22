@@ -7,8 +7,7 @@ App({
     initialize();
     appearance();
     wx.onThemeChange(() => appearance());
-  },
-  onShow() {
     requestOpening();
   },
+  onShow() {},
 });

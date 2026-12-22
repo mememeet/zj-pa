@@ -127,6 +127,26 @@ function chat(role, { accepted = false, summary = true, storage = new Map() } = 
     Object.assign(page.data, patch);
     done?.();
   };
+  const originalConfirmCharter = page.confirmCharter.bind(page);
+  page.confirmCharter = async () => {
+    const promise = originalConfirmCharter();
+    menus.push({
+      mode: page.data.charterMode,
+      itemList: ["查看完整公约", "我已阅读并同意", "暂时返回"],
+    });
+    while (choices.length) {
+      const choice = choices.shift();
+      if (choice === 0) {
+        modals.push({ title: "知己社区公约", content: "12. 知己能替你做什么" });
+        continue;
+      }
+      if (choice === 1) page.agreeCharter();
+      else page.closeCharter();
+      return promise;
+    }
+    page.closeCharter();
+    return promise;
+  };
   return { page, state, calls, wx, menus, modals, choices, feedback, ...module.exports };
 }
 
@@ -304,10 +324,10 @@ test("cancelling the native menu leaves the broker invitation and seller pitch e
 });
 
 test("a charter choice made after logout cannot accept or replay under another account", async () => {
-  const { call, calls, reset, wx } = chat("buyer");
-  wx.showActionSheet = async () => {
+  const { page, call, calls, reset } = chat("buyer");
+  page.confirmCharter = async () => {
     reset();
-    return { tapIndex: 1 };
+    return true;
   };
   await assert.rejects(call("send", { assistantId: "buyer", text: "找房" }), /登录状态已变化/);
   assert.deepEqual(

@@ -122,7 +122,9 @@ const labels = {
   楼层: "floor",
   装修: "decoration",
   挂牌价: "askingWan",
+  对外挂牌价: "askingWan",
   到手价: "netWan",
+  期望到手价: "netWan",
   交通: "transport",
   周边: "surroundings",
   可看时间: "viewingTime",
@@ -200,7 +202,10 @@ function sellerForm(state, message) {
     return {
       text: draft ? "房屋信息没有变化，仍仅自己可见。" : "请填写一项房屋信息或添加房屋附件。",
     };
-  return { text: "已保存到「我的房屋」，仅自己可见。", sellerHome };
+  return {
+    text: "已保存到「我的房屋」（仅自己可见）。\n下一步可点击下方卡片：语音补充房屋细节、上传实拍，或提交产权证直接挂牌 / 指定经纪人代卖。",
+    sellerHome,
+  };
 }
 
 function reviewedHome(input) {

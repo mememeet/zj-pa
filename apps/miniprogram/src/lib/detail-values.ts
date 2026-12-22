@@ -53,6 +53,9 @@ export const names: Record<string, string> = {
   title: "房屋名称",
   facts: "已核实的房屋情况",
   name: "姓名",
+  phone: "联系电话",
+  visitTime: "方便看房时间",
+  inquiryNote: "想咨询的问题",
   organization: "所属机构",
   verificationRef: "核验资料凭据",
   question: "想向卖家核实什么？",
@@ -79,16 +82,31 @@ export const fields = (keys: string[], values: Record<string, unknown> = {}): Fi
     required: true,
     type: ["price", "fee"].includes(key)
       ? "number"
-      : key === "time"
-        ? "datetime"
-        : ["text", "conditions", "note", "facts", "answer", "question"].includes(key)
-          ? "textarea"
-          : "text",
+      : key === "city"
+        ? "city"
+        : key === "area"
+          ? "area"
+          : key === "phone"
+            ? "phone"
+            : key === "time"
+              ? "datetime"
+              : [
+                    "text",
+                    "conditions",
+                    "note",
+                    "facts",
+                    "answer",
+                    "question",
+                    "inquiryNote",
+                  ].includes(key)
+                ? "textarea"
+                : "text",
   }));
 
 export const titles: Record<string, string> = {
   my: "我的",
   credit: "我的信用分与社区公约",
+  identity: "实名核验状态",
   systemMessages: "系统消息",
   overviewPermissions: "数据与授权",
   memories: "我的记忆",
@@ -96,7 +114,7 @@ export const titles: Record<string, string> = {
   models: "模型服务",
   connector: "连接器",
   appearance: "外观",
-  notifications: "通知",
+  notifications: "通知偏好",
   progress: "安家事项",
   demand: "找房条件",
   properties: "匹配房源",

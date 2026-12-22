@@ -1,23 +1,40 @@
+export interface FeedbackAction {
+  label: string;
+  run: () => void;
+}
 export interface Feedback {
   id: number;
   message: string;
   tone: "error" | "success" | "info";
+  actionLabel?: string;
 }
 let id = 0;
 let current: Feedback | null = null;
+let currentAction: (() => void) | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<(value: Feedback | null) => void>();
-export function feedback(message: string, tone: Feedback["tone"] = "info") {
+export function feedback(
+  message: string,
+  tone: Feedback["tone"] = "info",
+  action?: FeedbackAction,
+) {
   if (timer) clearTimeout(timer);
-  current = { id: ++id, message, tone };
+  currentAction = action?.run;
+  current = { id: ++id, message, tone, ...(action ? { actionLabel: action.label } : {}) };
   listeners.forEach((fn) => {
     fn(current);
   });
-  if (tone !== "error") timer = setTimeout(dismissFeedback, 2800);
+  if (tone !== "error" && !action) timer = setTimeout(dismissFeedback, 2800);
+}
+export function triggerFeedbackAction() {
+  const run = currentAction;
+  dismissFeedback();
+  run?.();
 }
 export function dismissFeedback() {
   if (timer) clearTimeout(timer);
   current = null;
+  currentAction = undefined;
   listeners.forEach((fn) => {
     fn(null);
   });

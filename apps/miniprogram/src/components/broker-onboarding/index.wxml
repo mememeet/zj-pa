@@ -49,22 +49,31 @@
     </view>
     <view class="sm-field">
       <label class="sm-field-label">联系电话</label>
-      <input class="sm-input {{errors.phone?'sm-input-error':''}}" type="number" value="{{form.phone}}" data-key="phone" bindinput="onInput" placeholder="用于审核与业务联络" maxlength="20"/>
+      <view class="phone-field-row">
+        <input class="sm-input grow {{errors.phone?'sm-input-error':''}}" type="number" value="{{form.phone}}" data-key="phone" bindinput="onInput" placeholder="请输入 11 位手机号" maxlength="11"/>
+        <button class="sm-button sm-outline sm-small phone-quick-btn" open-type="getPhoneNumber" bindgetphonenumber="onWechatPhone" disabled="{{submitting || phoneLoading}}">{{phoneLoading?'获取中…':'微信填入'}}</button>
+      </view>
       <view wx:if="{{errors.phone}}" class="sm-field-error">{{errors.phone}}</view>
     </view>
     <view class="sm-field">
       <label class="sm-field-label">服务城市（限一座）</label>
       <view wx:if="{{previousCity}}" class="sm-caption">当前服务城市为{{previousCity}}。提交换城后原委托停止，需重新审核和授权。</view>
-      <input class="sm-input {{errors.city?'sm-input-error':''}}" value="{{form.city}}" data-key="city" bindinput="onInput" placeholder="例如：上海" maxlength="30"/>
+      <picker mode="region" bindchange="onPickRegion">
+        <view class="sm-picker {{errors.city?'sm-input-error':''}}">{{form.city || '请选择服务城市'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
+      </picker>
       <view wx:if="{{errors.city}}" class="sm-field-error">{{errors.city}}</view>
     </view>
     <view class="sm-field">
       <label class="sm-field-label">主营区域 / 商圈（选填）</label>
-      <input class="sm-input" value="{{form.serviceArea}}" data-key="serviceArea" bindinput="onInput" placeholder="例如：浦东新区 · 世纪公园" maxlength="60"/>
+      <picker range="{{areaOptions}}" bindchange="onPickArea">
+        <view class="sm-picker">{{form.serviceArea || '请选择主营区域'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
+      </picker>
     </view>
     <view class="sm-field">
       <label class="sm-field-label">从业年限（选填，年）</label>
-      <input class="sm-input {{errors.yearsExperience?'sm-input-error':''}}" type="number" value="{{form.yearsExperience}}" data-key="yearsExperience" bindinput="onInput" placeholder="例如：5" maxlength="2"/>
+      <picker range="{{yearsOptions}}" bindchange="onPickYears">
+        <view class="sm-picker {{errors.yearsExperience?'sm-input-error':''}}">{{form.yearsExperience ? form.yearsExperience + ' 年' : '请选择从业年限'}}<sm-icon name="chevron-right" tone="muted" size="16"/></view>
+      </picker>
       <view wx:if="{{errors.yearsExperience}}" class="sm-field-error">{{errors.yearsExperience}}</view>
     </view>
   </view>

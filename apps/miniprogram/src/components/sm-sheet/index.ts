@@ -100,6 +100,40 @@ Component({
       if (!this._closing)
         this.setData({ dragging: false, duration: motion.exit, offset: 0, maskOpacity: 1 });
     },
+    swipeStart(e: WechatMiniprogram.TouchEvent) {
+      if (!this.properties.canBack || this.properties.busy || this._closing || !e.touches.length) {
+        this._swipe = null;
+        return;
+      }
+      const p = e.touches[0];
+      // Ignore very-edge touches owned by the system back gesture and keep vertical scroll natural.
+      this._swipe =
+        p.clientX > 16
+          ? { x: p.clientX, y: p.clientY, dx: 0, dy: 0, time: Date.now(), locked: false }
+          : null;
+    },
+    swipeMove(e: WechatMiniprogram.TouchEvent) {
+      const s = this._swipe;
+      if (!s || !e.touches.length) return;
+      const p = e.touches[0];
+      s.dx = p.clientX - s.x;
+      s.dy = p.clientY - s.y;
+      if (!s.locked && Math.abs(s.dy) > 18 && Math.abs(s.dy) > Math.abs(s.dx)) {
+        this._swipe = null;
+        return;
+      }
+      if (s.dx > 20 && s.dx > Math.abs(s.dy) * 1.6) s.locked = true;
+    },
+    swipeEnd() {
+      const s = this._swipe;
+      this._swipe = null;
+      if (!s || !s.locked || !this.properties.canBack || this.properties.busy || this._closing)
+        return;
+      if (s.dx >= 64 && s.dx > Math.abs(s.dy) * 1.6 && Date.now() - s.time < 700) this.back();
+    },
+    swipeCancel() {
+      this._swipe = null;
+    },
     stop() {},
   },
 });

@@ -1,1 +1,1 @@
-<view class="bot-face mood-{{mood}}" style="width:{{size}}px;height:{{size}}px;" aria-hidden="true"><view class="eye left"/><view class="eye right"/><view class="star">✦</view></view>
+<view class="bot-face mood-{{mood}}" style="width:{{size}}px;height:{{size}}px;" aria-hidden="true"><image class="heart-body" src="/assets/opening-heart.png" mode="aspectFit"/><image class="heart-eyes" src="/assets/opening-eyes.png" mode="aspectFit"/></view>

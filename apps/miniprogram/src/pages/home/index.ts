@@ -27,6 +27,8 @@ Page({
     charter: COMMUNITY_CHARTER,
     charterMode: "",
     charterFull: false,
+    charterAccepted: false,
+    charterBusy: false,
     mapScale: 1,
     cameraX: 0,
     cameraY: 0,
@@ -79,11 +81,21 @@ Page({
     void this.refresh();
   },
   viewCharter() {
-    this.setData({ charterMode: "read", charterFull: true });
+    this.setData({
+      charterMode: "read",
+      charterFull: true,
+      charterAccepted: !!boot()?.credit?.charter_accepted,
+    });
   },
   confirmCharter() {
     if (!this._visible) return Promise.resolve(false);
-    this.setData({ charterMode: "confirm", charterFull: false, focusInput: false, status: "" });
+    this.setData({
+      charterMode: "confirm",
+      charterFull: false,
+      charterAccepted: false,
+      focusInput: false,
+      status: "",
+    });
     return new Promise<boolean>((resolve) => {
       this._resolveCharter = resolve;
     });
@@ -91,18 +103,53 @@ Page({
   expandCharter() {
     this.setData({ charterFull: true });
   },
-  agreeCharter() {
-    this._resolveCharter?.(true);
-    this._resolveCharter = undefined;
-    this.setData({ charterMode: "" });
+  async agreeCharter() {
+    if (this._resolveCharter) {
+      const resolve = this._resolveCharter;
+      this._resolveCharter = undefined;
+      this.setData({ charterMode: "", charterAccepted: true });
+      resolve(true);
+      return;
+    }
+    if (this.data.charterBusy) return;
+    this.setData({ charterBusy: true });
+    try {
+      await call("acceptCharter", { version: COMMUNITY_CHARTER.version, agreed: true });
+      wx.removeStorageSync("soulmate:charter:dismissed");
+      if (this._alive) this.setData({ charterMode: "", charterAccepted: true });
+    } catch (e) {
+      toast(e);
+    } finally {
+      if (this._alive) this.setData({ charterBusy: false });
+    }
   },
   closeCharter() {
+    const mode = this.data.charterMode;
     this._resolveCharter?.(false);
     this._resolveCharter = undefined;
-    if (this.data.charterMode) this.setData({ charterMode: "" });
+    if (mode === "welcome") {
+      wx.setStorageSync("soulmate:charter:dismissed", COMMUNITY_CHARTER.version);
+    }
+    if (mode) this.setData({ charterMode: "" });
+  },
+  maybePromptCharter() {
+    if (
+      !this._visible ||
+      this.data.loading ||
+      this.data.opening ||
+      this.data.nameRequired ||
+      this.data.charterMode ||
+      this.data.sheet
+    )
+      return;
+    const credit = boot()?.credit;
+    if (!credit || credit.charter_accepted) return;
+    if (wx.getStorageSync("soulmate:charter:dismissed") === COMMUNITY_CHARTER.version) return;
+    this.setData({ charterMode: "welcome", charterFull: true, charterAccepted: false });
   },
   openingVisibility(e: WechatMiniprogram.CustomEvent<{ visible: boolean }>) {
     this.setData({ opening: e.detail.visible });
+    if (!e.detail.visible) this.maybePromptCharter();
   },
   onHide() {
     this.closeCharter();
@@ -142,9 +189,11 @@ Page({
         entered: true,
         name: overview.name,
         nameRequired: !overview.name,
+        charterAccepted: !!boot()?.credit?.charter_accepted,
         appearance: appearance(),
         loading: false,
       });
+      this.maybePromptCharter();
     } catch (e) {
       if (this._alive && this._read === read)
         this.setData({
@@ -155,6 +204,7 @@ Page({
   },
   named(e: WechatMiniprogram.CustomEvent<{ name: string }>) {
     this.setData({ name: e.detail.name, nameRequired: false });
+    this.maybePromptCharter();
   },
   enter() {
     if (this.data.loading || this._dragged || this.data.busy) return;

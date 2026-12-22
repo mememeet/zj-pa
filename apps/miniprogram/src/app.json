@@ -30,6 +30,7 @@
     "sm-markdown": "/components/sm-markdown/index",
     "sm-bot-face": "/components/sm-bot-face/index",
     "sm-overview-name": "/components/sm-overview-name/index",
-    "sm-voice": "/components/sm-voice/index"
+    "sm-voice": "/components/sm-voice/index",
+    "sm-charter": "/components/sm-charter/index"
   }
 }

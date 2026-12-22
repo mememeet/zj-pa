@@ -29,9 +29,48 @@
 .companion { position: absolute; left: 123px; top: 259px; width: 144px; height: 144px; }
 .hop { transform-origin: 50% 91.6%; }
 .eyes { position: absolute; left: 45.9px; top: 51.66px; width: 52.2px; height: 28.8px; }
-.greeting { position: absolute; top: 431px; width: 100%; text-align: center; }
-.welcome { font-size: 17px; line-height: 32px; letter-spacing: 1.8px; font-weight: 450; }
-.motto { margin-top: 11px; font-size: 25px; line-height: 40px; letter-spacing: 2.1px; font-weight: 600; }
+.greeting { position: absolute; top: 438px; width: 100%; text-align: center; }
+.welcome-bubble {
+  position: absolute;
+  left: 242px;
+  top: 214px;
+  padding: 7px 14px;
+  border-radius: 18px 18px 18px 4px;
+  background: #f4f6fc;
+  border: 1px solid #d7e1f7;
+  box-shadow: 0 6px 20px rgba(25, 36, 64, 0.08);
+  transform-origin: 0 100%;
+}
+.theme-dark .welcome-bubble {
+  background: #232836;
+  border-color: #364059;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  .theme-system .welcome-bubble {
+    background: #232836;
+    border-color: #364059;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+}
+.welcome-text { font-size: 13px; line-height: 20px; letter-spacing: 1px; font-weight: 550; white-space: nowrap; }
+.welcome-tail {
+  position: absolute;
+  left: 2px;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  background: inherit;
+  border-left: 1px solid #d7e1f7;
+  border-bottom: 1px solid #d7e1f7;
+  transform: rotate(-28deg);
+  border-bottom-left-radius: 2px;
+}
+.theme-dark .welcome-tail { border-color: #364059; }
+@media (prefers-color-scheme: dark) {
+  .theme-system .welcome-tail { border-color: #364059; }
+}
+.motto { margin-top: 0; font-size: 25px; line-height: 40px; letter-spacing: 2.1px; font-weight: 600; }
 
 .reconnect {
   position: absolute;
@@ -46,7 +85,7 @@
 .reconnect button { margin: 0; padding: 0 15px; color: inherit; background: transparent; font-size: 14px; }
 
 /* Hold at frame 251 until the destination has painted its initial data. */
-.brand, .mark, .companion, .hop, .eyes, .welcome, .first, .second, .greeting, .curtain {
+.brand, .mark, .companion, .hop, .eyes, .welcome-bubble, .first, .second, .greeting, .curtain {
   animation-duration: 4183ms;
   animation-timing-function: cubic-bezier(.33333,0,.66667,1);
   animation-fill-mode: both;
@@ -56,7 +95,7 @@
 .companion { animation-name: travel; }
 .hop { animation-name: bounce; }
 .eyes { animation-name: look; }
-.welcome { animation-name: welcome; }
+.welcome-bubble { animation-name: welcome; }
 .first { animation-name: equality; }
 .second { animation-name: space; }
 
@@ -90,8 +129,8 @@
   95.219%, 100% { transform: translate(0px,0px) scaleY(1); }
 }
 @keyframes welcome {
-  0%, 72.112% { opacity: 0; }
-  76.096%, 100% { opacity: 1; }
+  0%, 71.5% { opacity: 0; transform: scale(.72) translate(-6px, 8px); }
+  76.5%, 100% { opacity: 1; transform: scale(1) translate(0, 0); }
 }
 @keyframes equality {
   0%, 75.299% { opacity: 0; }
@@ -103,11 +142,11 @@
 }
 
 /* Frames 251–330. The same face lands on the map or fades over the restored page. */
-.leaving .companion, .leaving .eyes, .leaving .greeting, .leaving .curtain { animation-duration: 1317ms; }
+.leaving .companion, .leaving .eyes, .leaving .greeting, .leaving .welcome-bubble, .leaving .curtain { animation-duration: 1317ms; }
 .leaving .companion { animation-name: land; }
 .leaving .in-place, .leaving .curtain { animation-name: uncover; }
 .leaving .eyes { animation-name: glance; }
-.leaving .greeting { animation-name: goodbye; }
+.leaving .greeting, .leaving .welcome-bubble { animation-name: goodbye; }
 @keyframes land {
   0%, 29.114% { transform: translate(0,0) scale(1); }
   69.62%, 100% { transform: translate(var(--land-x),var(--land-y)) scale(var(--land-scale)); }
@@ -132,11 +171,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .brand, .mark, .hop, .companion, .welcome, .first, .second { animation: none; }
+  .brand, .mark, .hop, .companion, .welcome-bubble, .first, .second { animation: none; }
   .brand .mark { display: none; }
   .eyes { animation: still 1ms both; }
   .leaving .eyes { animation: none; }
-  .leaving .curtain, .leaving .greeting, .leaving .companion { animation: fade 150ms linear both; }
+  .leaving .curtain, .leaving .greeting, .leaving .welcome-bubble, .leaving .companion { animation: fade 150ms linear both; }
 }
 @keyframes still { from { opacity: 1; } to { opacity: 1; } }
 @keyframes fade { from { opacity: 1; } to { opacity: 0; } }

@@ -12,7 +12,9 @@ if ((await readdir(new URL(".build/", root))).includes("metro.json"))
   await copyFile(diagram, packaged);
 else await rm(packaged, { force: true });
 const source = new URL("functions/soulmate/", root);
-const files = (await readdir(source)).filter((name) => !name.includes(".test."));
+const entries = await readdir(source, { withFileTypes: true });
+const files = entries.filter((e) => e.isFile() && !e.name.includes(".test.")).map((e) => e.name);
+const dirs = entries.filter((e) => e.isDirectory() && e.name !== "node_modules").map((e) => e.name);
 // A warm build must not ship obsolete modules from a previous release.
 for (const name of await readdir(out))
   if (/\.(js|ts)$/.test(name) && !files.includes(name)) await rm(new URL(name, out));
@@ -28,6 +30,16 @@ for (const name of files.filter((file) => file.endsWith(".prompt.ts")))
 for (const name of files)
   if (name.endsWith(".js") || ["package.json", "package-lock.json"].includes(name))
     await copyFile(new URL(name, source), new URL(name, out));
+for (const dir of dirs) {
+  const srcDir = new URL(`${dir}/`, source);
+  const dstDir = new URL(`${dir}/`, out);
+  await mkdir(dstDir, { recursive: true });
+  for (const item of await readdir(srcDir)) {
+    if (item.endsWith(".js") && !item.includes(".test.")) {
+      await copyFile(new URL(item, srcDir), new URL(item, dstDir));
+    }
+  }
+}
 await build({
   entryPoints: [fileURLToPath(new URL("runtime-entry.ts", root))],
   outfile: fileURLToPath(new URL("agent-runtime.mjs", out)),

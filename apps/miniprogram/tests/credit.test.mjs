@@ -238,12 +238,17 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
   assert.ok(view.rows.some((r) => r.label === "累计履约" && r.value === "7 次"));
   assert.ok(view.rows.some((r) => r.label.includes("单方反悔（0分）")));
   assert.ok(!action("完成公约学习"));
-  await action("查看完整公约").run({});
+  assert.ok(!action("查看完整公约"));
   assert.ok(view.rows.some((r) => r.label.startsWith("12.")));
   await action("我已阅读并同意").run({});
   assert.ok(
     calls.some((c) => c.op === "acceptCharter" && c.input.agreed && c.input.version === "v2"),
   );
+  profile.summary.charter_accepted = true;
+  await view.load("credit");
+  assert.ok(!action("我已阅读并同意"));
+  await action("查看完整公约").run({});
+  assert.ok(view.rows.some((r) => r.label.startsWith("12.")));
   await action("申请复核").run({ reason: "核对情况" });
   assert.equal(calls.at(-1).input.ledgerId, "led-1");
   assert.equal(calls.at(-1).input.newEvidence, false);

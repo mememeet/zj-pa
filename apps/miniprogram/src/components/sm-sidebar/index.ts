@@ -22,6 +22,8 @@ Component({
     overviewName: "",
     domains: [],
     unreadSystemMessages: 0,
+    creditScore: 80,
+    creditScoreText: "80分",
   },
   observers: {
     open(value: boolean) {
@@ -68,6 +70,8 @@ Component({
         overviewName: boot()?.overview?.name || overviewCache()?.name || "小知",
         domains: overviewCache()?.domains?.filter((d) => !d.available) || [],
         unreadSystemMessages: boot()?.system_messages?.unread_count || 0,
+        creditScore: boot()?.credit?.score ?? 80,
+        creditScoreText: boot()?.credit?.score_text || "80分",
       });
     },
     close() {

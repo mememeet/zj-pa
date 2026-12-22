@@ -22,7 +22,7 @@ import type { UploadFile } from "../../lib/chat-files";
 import type { DirectConnectCard } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { intakeCard } from "../../lib/intake";
-import { greetings, intakeForm, prepareIntake } from "../../lib/intake-form";
+import { greetings, intakeForm } from "../../lib/intake-form";
 import { motion } from "../../lib/motion";
 import { pageBootstrap } from "../../lib/opening";
 import { clearOverview, overviewState } from "../../lib/overview";
@@ -33,9 +33,11 @@ import { sellerCard } from "../../lib/seller-home";
 import { shellStyle } from "../../lib/theme";
 import { billingActions } from "./billing";
 import { matchActions } from "./broker-match";
+import { charterActions } from "./charter";
 import { directActions } from "./direct-connect";
 import { businessLabel, eventBody } from "./history";
 import { initialData } from "./initial-data";
+import { hasInquiryFor, intakeActions } from "./intake-actions";
 import { messageActions } from "./message-actions";
 
 const threads = new Map<string, Thread>();
@@ -78,6 +80,7 @@ Page({
   data: initialData,
   ...composer,
   ...reading,
+  ...charterActions,
   onResize() {
     this.setData({ shellStyle: shellStyle() });
     this.bottom();
@@ -113,6 +116,7 @@ Page({
     if (this.data.operation !== "send") void this.refresh();
   },
   onHide() {
+    this.closeCharter();
     this._stopChanges?.();
     this._stopChanges = undefined;
     this._visible = false;
@@ -123,6 +127,7 @@ Page({
     this.saveDraft();
   },
   onUnload() {
+    this.closeCharter();
     this._stopChanges?.();
     this._alive = false;
     clearNotice(this, true);
@@ -371,6 +376,9 @@ Page({
         ?.filter((p: { earlier?: boolean }) => newTurn || p.earlier)
         .map((p: { id: string }) => p.id),
     );
+    const nextChosen: Choice | null = same
+      ? this.data.chosen
+      : wx.getStorageSync?.(`soulmate:choice:${id}`) || null;
     this.setData({
       ...patch,
       thread,
@@ -379,7 +387,8 @@ Page({
       intakeOpen,
       extraFields: same && this.data.extraFields && intakeOpen,
       brokerSeed: null,
-      chosen: same ? this.data.chosen : wx.getStorageSync?.(`soulmate:choice:${id}`) || null,
+      chosen: nextChosen,
+      chosenInquired: hasInquiryFor(thread, nextChosen),
       viewingNote: same ? this.data.viewingNote : "",
       cards,
       confirmed,
@@ -434,63 +443,7 @@ Page({
     if (same && anchor) this.reveal(anchor, true);
     else if (forceScroll) this.bottom();
   },
-  toggleIntake() {
-    this._intakeOpen = !this.data.intakeOpen;
-    this.setData({ intakeOpen: this._intakeOpen, extraFields: false, scrollInto: "" }, () => {
-      if (this._intakeOpen) this.setData({ scrollInto: "intake-form" });
-    });
-  },
-  editIntake() {
-    this.close();
-    this._intakeOpen = true;
-    this.setData({ intakeOpen: true, scrollInto: "" }, () =>
-      this.setData({ scrollInto: "intake-form" }),
-    );
-  },
-  toggleExtras() {
-    this.setData({ extraFields: !this.data.extraFields });
-  },
-  fillIntake(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
-    const key = e.currentTarget.dataset.key;
-    const value = key === "kind" ? this.data.propertyTypes[Number(e.detail.value)] : e.detail.value;
-    this._intakeEdits[key] = value;
-    wx.setStorageSync(`soulmate:form:${this.data.id}`, this._intakeEdits);
-    this.setData({ [`intake.values.${key}`]: value });
-  },
-  async submitIntake() {
-    if (
-      this.data.busy ||
-      this.data.voiceOpen ||
-      this.data.switching ||
-      !this.data.intake?.available
-    )
-      return;
-    const { role, values } = this.data.intake;
-    const { text, error } = prepareIntake(role, values, this.data.attachments.length);
-    if (error) return showNotice(this, error);
-    if (this.data.uploadError) return showNotice(this, "请先重试上传，也可以取消本次上传");
-    const id = this.data.id;
-    const sent = await this.send(text);
-    if (!sent || !this._alive || id !== this.data.id) return;
-    if (role === "broker") this.setData({ sheet: "broker", sheetId: "", brokerSeed: values });
-  },
-  compareOrder(e: WechatMiniprogram.CustomEvent<{ items: Choice[] }>) {
-    this._comparison = e.detail.items;
-  },
-  rememberChoice(target: Choice, note = "") {
-    this.setData({ chosen: target, viewingNote: note });
-    wx.setStorageSync(`soulmate:choice:${this.data.id}`, target);
-  },
-  chooseProperty(e: WechatMiniprogram.CustomEvent<Choice>) {
-    this.rememberChoice(
-      e.detail,
-      this.data.chosen?.key === e.detail.key ? this.data.viewingNote : "",
-    );
-  },
-  clearChoice() {
-    this.setData({ chosen: null, viewingNote: "" });
-    wx.removeStorageSync(`soulmate:choice:${this.data.id}`);
-  },
+  ...intakeActions,
   bottom() {
     if (this.data.intakeOpen && this.data.intake?.fresh && !this.data.busy) return;
     if (this.data.outgoing) this.reveal(this.data.partialReply ? "reply-preview" : "sending-turn");

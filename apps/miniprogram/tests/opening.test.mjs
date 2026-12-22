@@ -32,7 +32,12 @@ function open(rect = card, waiting = false) {
     },
     wx: {
       getStorageSync: (key) => (key === "soulmate:opening" ? "v4" : undefined),
-      getSystemInfoSync: () => ({ windowWidth: 312, windowHeight: 730 }),
+      setStorageSync() {},
+      getSystemInfoSync: () => ({ windowWidth: 312, windowHeight: 730, theme: "light" }),
+      cloud: { init() {} },
+      onThemeChange() {},
+      setBackgroundColor() {},
+      setNavigationBarColor() {},
       createSelectorQuery: () => ({
         select(selector) {
           assert.equal(selector, ".map-mascot");
@@ -67,6 +72,7 @@ function open(rect = card, waiting = false) {
       events.push(detail?.visible ?? event);
     },
   };
+  app.onLaunch();
   app.onShow();
   instance.show();
   instance.ready();
@@ -82,7 +88,7 @@ function open(rect = card, waiting = false) {
   };
 }
 
-test("each app foreground plays once, even after an interruption, but returning from another page does not", () => {
+test("cold launch plays once, while returning from maps or background does not replay", () => {
   const { instance, app, events } = open();
   assert.match(instance.data.stage, /scale\(0.8\)/);
   assert.match(instance.data.stage, /--land-x:50px;--land-y:-9px;--land-scale:0.625;/);
@@ -96,8 +102,8 @@ test("each app foreground plays once, even after an interruption, but returning 
   instance.hide();
   app.onShow();
   instance.show();
-  assert.deepEqual(events, [true, false, true, false, true]);
-  assert.equal(instance.data.leaving, false);
+  assert.deepEqual(events, [true, false]);
+  assert.equal(instance.data.visible, false);
 });
 
 test("an early response does not skip the welcome and a slow response holds it until the page is ready", () => {

@@ -1,12 +1,15 @@
 import { boot, bootstrap, call, openAsset, submitContactFeedback, toast } from "../../lib/api";
 import { chooseBrokerDocument } from "../../lib/broker-intake";
-import { buyerView, propertyChoice, sharePreview } from "../../lib/buyer-details";
+import { buyerView, propertyChoice, shareDocument, sharePreview } from "../../lib/buyer-details";
 import type { Action, Field, Row } from "../../lib/details";
 import { Details } from "../../lib/details";
 import { feedback } from "../../lib/feedback";
 import { intakeSummary } from "../../lib/intake";
+import { districtsForCity, isValidMainlandPhone } from "../../lib/regions";
 import { sellerPreview } from "../../lib/seller-home";
+import { formPickerMethods } from "./form-pickers";
 import { calculateMortgage, loanAmount, mortgageFields } from "./mortgage";
+import { openOrSharePdf } from "./share-pdf";
 
 function galleryTabs(gallery: Row[]) {
   const groups = [...new Set(gallery.map((x) => x.group || "参考图"))];
@@ -27,11 +30,13 @@ Component({
     caseGroups: { type: Object, value: {} },
     canEditIntake: { type: Boolean, value: false },
     viewingNote: { type: String, value: "" },
+    directInfo: { type: Object, value: null },
   },
   data: {
     title: "",
     transition: "",
     rows: [],
+    stickyAction: null as { key: string; label: string; icon?: string } | null,
     currentKind: "",
     currentCase: "",
     newHomeItem: "",
@@ -52,6 +57,8 @@ Component({
     canShare: false,
     sharing: false,
     shareText: "",
+    shareDoc: null as ReturnType<typeof shareDocument>,
+    pdfBusy: false,
     copied: false,
     canBack: false,
     albumOpen: false,
@@ -62,6 +69,9 @@ Component({
     expandedChecklist: "",
     scrollTop: 0,
     filter: { city: "", district: "", query: "" },
+    filterAreas: districtsForCity("上海"),
+    formAreas: districtsForCity("上海"),
+    phoneLoading: false,
     filterError: "",
     filterSummary: "",
     filtersOpen: false,
@@ -102,6 +112,7 @@ Component({
     },
   },
   methods: {
+    ...formPickerMethods,
     syncCases(id: string, cases: import("../../lib/api").Thread["journeys"]["cases"]) {
       const view: Details | undefined = this._view;
       if (
@@ -201,6 +212,12 @@ Component({
           if (generation === this._generation && view === this._view)
             this.triggerEvent("chooseproperty", property);
         };
+        view.directInfo =
+          t?.assistant.role === "buyer" && this.properties.directInfo
+            ? { ...(this.properties.directInfo as NonNullable<Details["directInfo"]>) }
+            : undefined;
+        view.onDirectChange = (sellerVisible: boolean) =>
+          this.triggerEvent("directchange", { sellerVisible });
         if (
           // A fresh progress sheet starts from the saved demand, even when
           // the last chat search and its temporary filters haven't changed.
@@ -326,6 +343,7 @@ Component({
         photoTabs,
         photoGroup: "全部",
         rows,
+        stickyAction: (view as Details).stickyAction,
         currentKind: view.kind,
         currentCase:
           view.kind === "case" &&
@@ -370,6 +388,9 @@ Component({
           district: "",
           query: "",
         },
+        filterAreas: districtsForCity(
+          view.filters?.city || view.thread?.assistant.facts?.city || "上海",
+        ),
       });
       if (view.kind === "compare") {
         const items = (view as Details).compared().map(buyerView);
@@ -533,6 +554,9 @@ Component({
           consent: action.consent || "",
         },
         values,
+        formAreas: districtsForCity(
+          values.city || this._view.thread?.assistant.facts?.city || "上海",
+        ),
         consent: false,
         expandedChecklist: "",
         sharing: false,
@@ -691,6 +715,8 @@ Component({
           !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)
         )
           errors[field.key] = "请选择完整的日期和时间。";
+        else if (field.type === "phone" && value && !isValidMainlandPhone(value))
+          errors[field.key] = "请输入有效的 11 位手机号码。";
         values[field.key] =
           field.type === "brokerDocument" ? this._documents[field.key] || "" : value;
       }
@@ -779,34 +805,35 @@ Component({
     },
     share() {
       if (this.data.form || this.data.busy) return;
-      const shareText = sharePreview(this._view);
-      if (!shareText) return;
+      const shareDoc = shareDocument(this._view);
+      if (!shareDoc) return;
       this._positions[this.pageKey()] = this._scroll;
       this.setData({
         transition: "slide-in",
         sharing: true,
-        shareText,
+        shareText: shareDoc.text,
+        shareDoc,
+        pdfBusy: false,
         copied: false,
         scrollTop: 0,
       });
     },
-    copyShare() {
-      if (!this.data.sharing || !this.data.shareText) return;
-      wx.setClipboardData({
-        data: this.data.shareText,
-        success: () => this.setData({ copied: true }),
-      });
-    },
-    async exportShare() {
-      if (!this.data.sharing || !this.data.shareText) return;
+    async runPdf(mode: "share" | "preview") {
+      if (!this.data.sharing || this.data.pdfBusy || !this.data.shareDoc) return;
+      this.setData({ pdfBusy: true });
       try {
-        const filePath = `${wx.env.USER_DATA_PATH}/soulmate-share-${Date.now()}.txt`;
-        wx.getFileSystemManager().writeFileSync(filePath, this.data.shareText, "utf8");
-        await wx.shareFileMessage({ filePath, fileName: "安家详情.txt" });
+        await openOrSharePdf(this.data.shareDoc, mode);
       } catch (e) {
-        if (!String((e as { errMsg?: string }).errMsg || "").includes("cancel"))
-          toast(Error("暂时无法导出，请重试。"));
+        toast(e);
+      } finally {
+        this.setData({ pdfBusy: false });
       }
+    },
+    sharePdf() {
+      void this.runPdf("share");
+    },
+    previewPdf() {
+      void this.runPdf("preview");
     },
     sellerPhotos() {
       if (!this.data.busy && this._view.kind === "seller") this.triggerEvent("sellerphotos");

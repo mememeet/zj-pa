@@ -213,7 +213,8 @@ test("only available system and app integrations appear, with independent local 
   await view.load("connections");
   assert.equal(labels(), "手机系统,相册");
   await view.load("my");
-  assert.ok(labels().includes("通知,退出当前工作区"));
+  assert.ok(labels().includes("通知偏好,退出当前工作区"));
+  assert.ok(view.rows.every((r) => Boolean(r.icon)));
   assert.doesNotMatch(labels(), /连接器|模型服务/);
   await view.load("models");
   assert.equal(view.rows.find((r) => r.kind === "record").actions.length, 2);

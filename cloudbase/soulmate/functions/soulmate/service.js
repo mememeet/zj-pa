@@ -91,6 +91,7 @@ const publicOps = new Set([
   "systemMessages",
   "markSystemMessagesRead",
 ]);
+const extras = require("./extras");
 function requireValue(test, message) {
   if (!test) throw new PublicError(message);
 }
@@ -109,7 +110,7 @@ function normalizeEvent(event) {
       JSON.stringify(event).length < (event.op === "worker" ? 650000 : 40000),
     "请求内容过长。",
   );
-  requireValue(publicOps.has(event.op), "此操作当前不可用。");
+  requireValue(publicOps.has(event.op) || extras.isExtraOp(event.op), "此操作当前不可用。");
   const arg = event.input ?? {};
   requireValue(arg && typeof arg === "object" && !Array.isArray(arg), "输入内容格式有误。");
   if (arg.assistantId !== undefined) id(arg.assistantId);
@@ -721,6 +722,8 @@ function createService({
       requireValue(!Object.keys(arg).length, "请使用本人账号申请核验。");
       return call(op);
     }
+    if (extras.isExtraOp(op))
+      return extras.dispatchExtra(op, arg, { id, string, requireValue, call });
     if (op === "acceptCharter") {
       arg.version = string(arg.version || "", 20);
       requireValue(arg.agreed === true, "请先勾选同意《知己社区公约》。");

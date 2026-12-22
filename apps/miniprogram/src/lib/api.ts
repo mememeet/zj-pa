@@ -217,7 +217,12 @@ async function execute<T>(
   const value = payload.data as unknown as
     | (Partial<Bootstrap> & { assistant?: Thread["assistant"]; state?: Thread })
     | undefined;
-  if (op === "acceptCharter" && value?.credit && session) session.credit = value.credit;
+  if (op === "acceptCharter" && value?.credit && session) {
+    session.credit = value.credit;
+    observers.forEach((fn) => {
+      fn();
+    });
+  }
   if (op === "bootstrap" || (value?.assistants && value?.preferences)) {
     session = value as Bootstrap;
     observers.forEach((fn) => {
@@ -243,7 +248,21 @@ export async function bootstrap() {
   return call<Bootstrap>("bootstrap");
 }
 export function toast(error: unknown) {
-  feedback(error instanceof Error ? error.message : "暂时无法完成，请重试。", "error");
+  const message = error instanceof Error ? error.message : "暂时无法完成，请重试。";
+  if (/实名待核对|实名核验/.test(message)) {
+    feedback(message, "error", {
+      label: "查看实名状态",
+      run: () => {
+        const pages = typeof getCurrentPages === "function" ? getCurrentPages() : [];
+        const current = pages[pages.length - 1] as
+          | { setData?: (patch: Record<string, unknown>) => void }
+          | undefined;
+        current?.setData?.({ sheet: "identity", sheetId: "" });
+      },
+    });
+    return;
+  }
+  feedback(message, "error");
 }
 export async function upload(
   assistantId: string,

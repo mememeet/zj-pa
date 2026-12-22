@@ -31,6 +31,7 @@ import {
   validateStepLocally,
 } from "../../lib/broker-onboarding";
 import { feedback } from "../../lib/feedback";
+import { districtsForCity, normalizeRegionPicker, YEARS_OPTIONS } from "../../lib/regions";
 
 function guessMime(path: string) {
   const lower = path.toLowerCase();
@@ -78,6 +79,9 @@ Component({
     errorBanner: "",
     isResubmit: false,
     previousCity: "",
+    areaOptions: districtsForCity("上海"),
+    yearsOptions: YEARS_OPTIONS,
+    phoneLoading: false,
   },
   lifetimes: {
     attached() {
@@ -116,6 +120,7 @@ Component({
         certTypeLabel: CERT_TYPE_OPTIONS[certIdx].label,
         isResubmit: !!broker,
         previousCity: broker?.status === "approved" ? broker.city : "",
+        areaOptions: districtsForCity(form.city || "上海"),
         returnNotice: broker?.status === "returned" ? broker.review_note || "" : "",
         returnTags: returnFieldLabels(returnFields),
         returnMap,
@@ -169,6 +174,56 @@ Component({
         qualificationCheck: null,
         fullCheck: null,
       });
+    },
+    onPickRegion(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+      const { city, area } = normalizeRegionPicker(e.detail.value || []);
+      const nextErrors = { ...this.data.errors };
+      delete nextErrors.city;
+      this.setData({
+        "form.city": city,
+        "form.serviceArea": area || this.data.form.serviceArea,
+        areaOptions: districtsForCity(city),
+        errors: nextErrors,
+        errorBanner: "",
+      });
+    },
+    onPickArea(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const picked = this.data.areaOptions[Number(e.detail.value)] || "";
+      this.setData({
+        "form.serviceArea": picked === "全部区域" ? "" : picked,
+        errorBanner: "",
+      });
+    },
+    onPickYears(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const picked = this.data.yearsOptions[Number(e.detail.value)] || "";
+      const nextErrors = { ...this.data.errors };
+      delete nextErrors.yearsExperience;
+      this.setData({
+        "form.yearsExperience": picked,
+        errors: nextErrors,
+        errorBanner: "",
+      });
+    },
+    async onWechatPhone(e: WechatMiniprogram.CustomEvent<{ code?: string; errMsg?: string }>) {
+      const code = e.detail?.code;
+      if (!code) {
+        feedback("当前环境暂不支持微信一键获取手机号，请手动输入 11 位手机号。", "info");
+        return;
+      }
+      this.setData({ phoneLoading: true });
+      try {
+        const res = await call<{ phone: string }>("wechatPhone", { code });
+        if (res?.phone) {
+          const nextErrors = { ...this.data.errors };
+          delete nextErrors.phone;
+          this.setData({ "form.phone": res.phone, errors: nextErrors });
+          feedback("已填入微信手机号", "success");
+        }
+      } catch (err) {
+        toast(err);
+      } finally {
+        this.setData({ phoneLoading: false });
+      }
     },
     async uploadSlot(e: WechatMiniprogram.BaseEvent) {
       const slot = e.currentTarget.dataset.slot as BrokerMaterialSlot;

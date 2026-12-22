@@ -105,6 +105,135 @@ function demandSummary(values: Record<string, string>, separator = " · ") {
     .join(separator);
 }
 
+export interface ShareDocument {
+  title: string;
+  subtitle: string;
+  price: string;
+  images: { url: string; original?: string; caption: string }[];
+  units: string[];
+  facts: { label: string; value: string }[];
+  disclaimer: string;
+  text: string;
+}
+
+export function shareDocument(panel: Details): ShareDocument | null {
+  if (panel.kind === "listing" && panel.detail) {
+    const item = panel.detail;
+    const info = propertyView(item);
+    const guide = item.guide;
+    const images: { url: string; original?: string; caption: string }[] = [];
+    const seen = new Set<string>();
+    const album = item.media?.length
+      ? item.media
+      : [{ url: item.cover_url, kind: item.cover_kind }];
+    for (const pic of album) {
+      const url = pic.url;
+      if (url && !seen.has(url) && images.length < 6) {
+        seen.add(url);
+        images.push({
+          url,
+          ...("original" in pic && pic.original ? { original: pic.original } : {}),
+          caption: pic.caption || photoLabel(pic.kind),
+        });
+      }
+    }
+    const units = (guide?.units || []).map(
+      (u) => `${u.code} · ${unitArea(u)}㎡ · ${u.rooms}房${u.halls}厅${u.baths}卫`,
+    );
+    const facts: { label: string; value: string }[] = [];
+    const pushFact = (label: string, value?: string) => {
+      const v = String(value || "").trim();
+      if (v && !facts.some((f) => f.label === label)) facts.push({ label, value: v });
+    };
+    pushFact("区域", [item.city, item.district, info.address].filter(Boolean).join(" · "));
+    pushFact("户型与面积", [info.area, info.rooms].filter(Boolean).join(" · "));
+    pushFact("地铁参考", metroReference(item, info.station));
+    if (guide?.facts) {
+      for (const label of [
+        "地址",
+        "交通",
+        "交付",
+        "装修",
+        "物业费",
+        "物业公司",
+        "车位",
+        "容积率",
+        "绿化",
+        "开发商",
+      ]) {
+        pushFact(label, guide.facts[label]);
+      }
+    }
+    const disclaimer = "来源参考资料，具体在售房源、价格及交付标准需进一步核实。不含私人对话。";
+    const text = [
+      info.title,
+      info.price,
+      [info.area, info.rooms].filter(Boolean).join(" · "),
+      ...units.map((u) => `户型：${u}`),
+      ...facts.map((f) => `${f.label}：${f.value}`),
+      disclaimer,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return {
+      title: info.title,
+      subtitle: [info.kind, item.city, item.district].filter(Boolean).join(" · "),
+      price: info.price,
+      images,
+      units,
+      facts,
+      disclaimer,
+      text,
+    };
+  }
+  if (panel.kind === "listing" && panel.published) {
+    const l = panel.published;
+    const facts = [
+      { label: "区域", value: [l.city, l.area].filter(Boolean).join(" · ") },
+      { label: "户型", value: l.rooms },
+      { label: "房源情况", value: l.facts },
+    ].filter((x) => x.value);
+    const disclaimer = "仅分享已保存公开房源信息，不含私人对话。";
+    const text = [
+      l.title,
+      `${l.price_wan}万元`,
+      ...facts.map((f) => `${f.label}：${f.value}`),
+      disclaimer,
+    ].join("\n");
+    return {
+      title: l.title,
+      subtitle: [l.city, l.area, l.rooms].filter(Boolean).join(" · "),
+      price: l.price_wan > 0 ? `${l.price_wan}万` : "价格待核实",
+      images: [],
+      units: [],
+      facts,
+      disclaimer,
+      text,
+    };
+  }
+  const text = sharePreview(panel);
+  if (!text) return null;
+  const lines = text.split("\n").filter(Boolean);
+  return {
+    title: lines[0] || panel.title || "安家详情",
+    subtitle: "",
+    price: "",
+    images: [],
+    units: [],
+    facts: lines.slice(1).map((line, i) => {
+      const idx = line.indexOf("：");
+      return idx > 0
+        ? { label: line.slice(0, idx), value: line.slice(idx + 1) }
+        : { label: `说明 ${i + 1}`, value: line };
+    }),
+    disclaimer:
+      panel.kind === "demand"
+        ? "仅分享已保存的公开条件，不含私人偏好和对话。"
+        : "仅分享已保存的内容，不含私人对话。",
+    text,
+  };
+}
+
 export function sharePreview(panel: Details) {
   if (panel.kind !== "demand") return panel.shareText();
   const fields = panel.thread?.business.demand?.fields;
@@ -400,16 +529,67 @@ export function renderBuyer(panel: Details, t: Thread) {
       caption: info.kind,
       value: [info.caption, info.price].filter(Boolean).join(" · "),
     });
-    panel.link("房贷试算", "mortgage", item.key);
     panel.row("fact", "地铁参考", info.metro);
     panel.row("fact", "可看时间", viewingAvailability(t, panel.published));
     if (panel.viewing?.key === item.key) panel.row("fact", "我的看房意向", panel.viewing.text);
     if (panel.published) contact(panel, t, panel.published);
     else {
-      panel.text("仅有参考资料，暂无可直接联系的卖家或经纪人。");
+      panel.text(
+        "点击下方按钮提交咨询意向，系统会立即通知项目售楼部与平台运营为你核实房源在售情况并对接看房。",
+      );
+      panel.sticky(
+        "预约咨询 · 通知售楼部与运营",
+        async (values) => {
+          await panel.client.call("submitPropertyInquiry", {
+            assistantId: t.assistant.id,
+            itemKey: item.key,
+            title: info.title,
+            city: item.city || "",
+            district: item.district || "",
+            price: info.price,
+            phone: values.phone || "",
+            visitTime: values.visitTime || "",
+            note: values.inquiryNote || "",
+            agreed: true,
+          });
+        },
+        [
+          {
+            key: "visitTime",
+            label: "方便看房或沟通时间",
+            value: "本周末方便",
+            options: [
+              { value: "尽快联系我", label: "尽快联系我" },
+              { value: "工作日白天", label: "工作日白天" },
+              { value: "工作日晚上", label: "工作日晚上" },
+              { value: "本周末方便", label: "本周末方便" },
+              { value: "先线上核实房源与价格", label: "先线上核实房源与价格" },
+            ],
+          },
+          {
+            key: "phone",
+            label: "联系电话（选填，便于售楼部/运营回访）",
+            type: "phone",
+            required: false,
+          },
+          {
+            key: "inquiryNote",
+            label: "想咨询的具体问题（选填）",
+            type: "textarea",
+            required: false,
+            value:
+              panel.viewing?.key === item.key
+                ? panel.viewing.text
+                : `想了解 ${info.title} 目前在售房源、实付总价及看房安排。`,
+          },
+        ],
+        `我确认提交对「${info.title}」的咨询意向，并同意通知项目售楼部与平台运营跟进。`,
+        "calendar-days",
+      );
       panel.link("核实在售情况", "verify", item.key);
     }
     panel.link("查看房源详情", "listing", item.key);
+    panel.link("房贷试算", "mortgage", item.key);
     return;
   }
   if (panel.kind === "mortgage") {
@@ -482,8 +662,8 @@ export function renderBuyer(panel: Details, t: Thread) {
           });
       }
       renderListingPhotos(panel, published);
-      panel.button("选定这套", choose(panel, panel.id));
       panel.link("房贷试算", "mortgage", panel.id);
+      panel.sticky("选定这套", choose(panel, panel.id));
     } else if (panel.detail) {
       const item = panel.detail;
       const info = propertyView(item);
@@ -498,8 +678,7 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.text([info.kind, item.city, info.address].filter(Boolean).join(" · "));
       panel.row("price", info.price);
       panel.text(`${info.area} · ${info.rooms}`);
-      panel.button("选定这套", choose(panel, item.key));
-      panel.link("房贷试算", "mortgage", item.key);
+      panel.sticky("选定这套", choose(panel, item.key));
       if (tier && (basis || note) && !item.availability && !item.guide?.facts.供应)
         panel.rows.push({
           key: "reasons",
@@ -541,13 +720,6 @@ export function renderBuyer(panel: Details, t: Thread) {
                 .join("\n") + (guide.facts.面积差异 ? "\n" + guide.facts.面积差异 : ""),
           });
         }
-        if (guide.link && /^https:\/\//.test(guide.link))
-          panel.rows.push({
-            key: "guide-link",
-            kind: "action",
-            label: "查看户型图来源",
-            icon: "external-link",
-          });
         for (const label of [
           "地址",
           "交通",
@@ -606,6 +778,7 @@ export function renderBuyer(panel: Details, t: Thread) {
         panel.rows.splice(Math.max(0, first), 0, ...panel.rows.splice(albumStart));
       else if (!guide?.link) panel.text("暂无可展示的对应图片。");
       if (item.source_as_of) panel.text(`来源更新：${String(item.source_as_of).slice(0, 10)}`);
+      panel.link("房贷试算", "mortgage", item.key);
       if (item.source?.url && /^https:\/\//.test(item.source.url))
         panel.rows.push({
           key: "source-link",

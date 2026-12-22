@@ -1,4 +1,10 @@
-import type { Bootstrap, OverviewState } from "@rakazo/contracts/soulmate-client";
+import type {
+  Bootstrap,
+  CreditProfile,
+  CreditSummary,
+  OverviewState,
+} from "@rakazo/contracts/soulmate-client";
+import { COMMUNITY_CHARTER } from "./credit";
 import type { Details, Field } from "./details";
 
 export function createConnectionForm(view: Details, id?: string) {
@@ -150,10 +156,17 @@ export function renderAccount(view: Details) {
     "credit",
   );
   view.link(unreadCount > 0 ? `系统消息（${unreadCount} 条未读）` : "系统消息", "systemMessages");
+  view.link("实名核验状态", "identity");
   if (boot.brokerReviewer)
-    view.action("经纪人入驻审核", async () => {
-      await wx.navigateTo({ url: "/pages/admin/index" });
-    });
+    view.action(
+      "经纪人入驻审核",
+      async () => {
+        await wx.navigateTo({ url: "/pages/admin/index" });
+      },
+      [],
+      undefined,
+      "briefcase-business",
+    );
   view.action(
     "修改总览知己名称",
     async (values) => {
@@ -168,13 +181,15 @@ export function renderAccount(view: Details) {
         required: true,
       },
     ],
+    undefined,
+    "pencil",
   );
   view.link("数据与授权", "overviewPermissions");
   for (const [label, kind] of [
     ["我的记忆", "memories"],
     ["我的素材", "assets"],
     ["外观", "appearance"],
-    ["通知", "notifications"],
+    ["通知偏好", "notifications"],
   ])
     view.link(label, kind);
   view.button(
@@ -184,6 +199,47 @@ export function renderAccount(view: Details) {
     "退出后将返回首页。",
     "log-out",
     "text",
+  );
+}
+
+export function renderCharterSection(view: Details, accepted: boolean) {
+  view.heading(COMMUNITY_CHARTER.title);
+  view.text(COMMUNITY_CHARTER.shortText);
+  if (accepted) {
+    view.button(
+      view.showCharter ? "收起完整公约" : "查看完整公约",
+      async () => {
+        view.showCharter = !view.showCharter;
+        view.render();
+      },
+      [],
+      undefined,
+      "shield-check",
+      "outline",
+    );
+    if (view.showCharter) {
+      for (const rule of COMMUNITY_CHARTER.rules)
+        view.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
+    }
+    return;
+  }
+  for (const rule of COMMUNITY_CHARTER.rules)
+    view.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
+  view.button(
+    "我已阅读并同意",
+    async () => {
+      const res = await view.client.call<{ credit: CreditSummary }>("acceptCharter", {
+        version: COMMUNITY_CHARTER.version,
+        agreed: true,
+      });
+      view.boot = { ...view.boot, credit: res.credit };
+      view.creditProfile = await view.client.call<CreditProfile>("creditProfile");
+      view.notifyBoot();
+    },
+    [],
+    "我已完整阅读并同意《知己社区公约》。",
+    "shield-check",
+    "primary",
   );
 }
 
@@ -329,4 +385,148 @@ export function renderMemories(view: Details) {
     "plus",
     "outline",
   );
+}
+
+export interface IdentityInfo {
+  realName: string;
+  authorized?: boolean;
+  isolated?: boolean;
+  channel?: string;
+  maskedName?: string;
+  maskedId?: string;
+  maskedPhone?: string;
+}
+
+export interface DirectInfo {
+  hasDemand?: boolean;
+  sellerVisible?: boolean;
+  exactCount?: number;
+  relaxedCount?: number;
+}
+
+export function renderProgressDirect(view: Details) {
+  const t = view.thread;
+  if (!t || t.assistant.role !== "buyer" || !t.business.demand) return;
+  const info = view.directInfo;
+  const visible = Boolean(info?.sellerVisible);
+  const exact = info?.exactCount || 0;
+  const relaxed = info?.relaxedCount || 0;
+  const statusText = exact
+    ? `当前匹配 ${exact} 套同城直售房源`
+    : relaxed
+      ? `当前有 ${relaxed} 套相近直售房源`
+      : "暂无同城直售房源";
+  view.heading("房东直售设置");
+  view.row("fact", "同城直售状态", statusText);
+  const key = view.command("允许同城在售卖家看到我的公开需求", async () => {
+    const next = !view.directInfo?.sellerVisible;
+    const res = await view.client.call<{ sellerVisible: boolean }>("directConnect", {
+      assistantId: t.assistant.id,
+      action: "toggleSellerShare",
+      sellerVisible: next,
+    });
+    view.directInfo = { ...view.directInfo, hasDemand: true, sellerVisible: !!res.sellerVisible };
+    view.onDirectChange?.(!!res.sellerVisible);
+    view.render();
+  });
+  view.rows.push({
+    key,
+    kind: "toggle",
+    label: "允许同城在售卖家看到我的公开需求",
+    selected: visible,
+  });
+  view.text(
+    "开启后，新上架同城房东可看到你的城市、户型与预算等公开条件并主动投递，不公开私人备注。",
+  );
+}
+
+export function renderIdentity(view: Details) {
+  const info = view.identityInfo || { realName: "unverified" };
+  const labelMap: Record<string, string> = {
+    verified: "已通过实名核验",
+    pending: "实名审核中",
+    unverified: "尚未实名核验",
+    expired: "实名核验已过期",
+    failed: "实名核验未通过",
+    revoked: "实名核验已撤销",
+  };
+  const descMap: Record<string, string> = {
+    verified: "你的主账号已完成实名核验，可正常发起直连、公开需求、看房预约与交易授权。",
+    pending: "你的实名核验申请已提交，系统或审核人员正在核验中，完成后即可继续相关操作。",
+    unverified:
+      "浏览房源与找房咨询无需实名；仅在向同城卖家/经纪人公开需求、发起直连或看房签约等关键操作前需要完成实名核验。",
+    expired: "之前的实名核验已超过有效期，请重新完成核验。",
+    failed: "上一次核验信息未能匹配，请核对姓名、身份证号和本人实名手机号后重新提交。",
+    revoked: "当前实名状态已撤销，请重新完成核验。",
+  };
+  const channelLabel: Record<string, string> = {
+    tencent_phone_3elem: "运营商三要素自动实名核验",
+    manual_review: "实名核验专员复核",
+    isolated_sample: "隔离联调样例核验",
+  };
+  const statusLabel = labelMap[info.realName] || "实名状态待核实";
+  view.rows.push({
+    key: "identity-summary",
+    kind: "summary",
+    label: statusLabel,
+    caption: "个人主账号实名核验（全角色共用）",
+    value: descMap[info.realName] || "请刷新查看最新实名核验状态。",
+  });
+  view.row("fact", "当前状态", statusLabel);
+  if (info.maskedName) view.row("fact", "实名姓名", info.maskedName);
+  if (info.maskedId) view.row("fact", "证件号码", info.maskedId);
+  if (info.maskedPhone) view.row("fact", "实名手机号", info.maskedPhone);
+  view.row(
+    "fact",
+    "核验方式",
+    (info.channel && channelLabel[info.channel]) ||
+      (info.isolated ? "隔离联调样例核验" : "三要素实名核验 / 人工复核"),
+  );
+  view.text("证件信息仅用于当次实名核验，采用加密与单向脱敏处理，平台不保存身份证号明文。");
+  if (info.realName !== "verified") {
+    view.button(
+      info.realName === "unverified"
+        ? "去实名认证"
+        : info.realName === "pending"
+          ? "提交三要素实名核验"
+          : "重新实名认证",
+      async (values) => {
+        const name = (values.name || "").trim();
+        const idNumber = (values.idNumber || "").trim().toUpperCase();
+        const phone = (values.phone || "").trim();
+        if (name.length < 2 || name.length > 30) throw new Error("请填写本人真实姓名。");
+        if (!/^\d{17}[\dX]$/.test(idNumber))
+          throw new Error("请输入有效的 18 位中国大陆身份证号。");
+        if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error("请输入有效的 11 位实名手机号。");
+        view.identityInfo = await view.client.call<IdentityInfo>("submitKyc", {
+          name,
+          idNumber,
+          phone,
+          agreed: true,
+        });
+        view.render();
+      },
+      [
+        { key: "name", label: "真实姓名", required: true },
+        { key: "idNumber", label: "身份证号（18位）", required: true, sensitive: true },
+        { key: "phone", label: "本人实名手机号", type: "phone", required: true },
+      ],
+      "我确认以上为本人真实身份信息，同意授权知己平台进行实名核验（仅用于身份真实性核验，不保存明文证件号）。",
+      "user-round",
+      "primary",
+    );
+  }
+  if (info.realName === "pending") {
+    view.button(
+      "刷新核验状态",
+      async () => {
+        view.identityInfo = await view.client.call<IdentityInfo>("identityStatus");
+        view.render();
+      },
+      [],
+      undefined,
+      "refresh-cw",
+      "outline",
+    );
+  }
 }

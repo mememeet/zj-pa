@@ -74,8 +74,10 @@ export async function handleAccessError(message: string, call: Request, resumed:
   const answer = await wx.showModal({
     title: realName === "unverified" ? "需要实名核验" : "请重新核验身份",
     content:
-      (isolated ? "隔离联调仅使用样例回执。" : "正式核验通道暂不可用，申请将保留待核对。") +
-      "授权后，审核人员可在 24 小时内核对本人账号与实名回执是否一致。请勿在聊天中发送证件。",
+      (isolated
+        ? "隔离联调仅使用样例回执。"
+        : "请前往「我的 → 实名核验状态」提交实名信息，或先授权进入实名复核队列。") +
+      "请勿在聊天中发送证件照片或号码。",
     confirmText: "授权核验",
     cancelText: "暂时返回",
   });

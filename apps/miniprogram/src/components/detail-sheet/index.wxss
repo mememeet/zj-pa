@@ -91,3 +91,28 @@
 .loan-fields .sm-field:first-child:nth-last-child(3){grid-column:1/-1;}
 .loan-note{margin:14px 0;line-height:1.6;overflow-wrap:anywhere;}
 .loan-note+.sm-button{display:flex;width:100%;}
+
+.detail-sticky-footer{flex:none;padding:12px 20px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--sm-line);background:var(--sm-paper);}
+.sticky-cta{display:flex;width:100%;min-height:46px;}
+.property{position:relative;}
+.property-info{padding-right:26px;}
+.property-check{position:absolute;top:10px;right:10px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;padding:0;background:transparent;}
+.property-check-dot{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--sm-line);background:var(--sm-paper);display:flex;align-items:center;justify-content:center;transition:all var(--motion-fast);}
+.property-check.is-selected .property-check-dot{background:var(--sm-deep);border-color:var(--sm-deep);}
+.checklist-body{padding:14px 0 18px;border-bottom:1px solid var(--sm-line);margin-bottom:8px;line-height:1.85;}
+.share-card{background:var(--sm-mist);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:12px;margin-bottom:14px;}
+.share-card-title{font-size:18px;font-weight:700;line-height:1.35;color:var(--sm-ink);}
+.share-card-price{font-size:20px;font-weight:700;color:var(--sm-deep);}
+.share-photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.share-photo-tile{position:relative;border-radius:10px;overflow:hidden;height:96px;background:var(--sm-paper);}
+.share-photo{width:100%;height:100%;display:block;}
+.share-photo-cap{position:absolute;left:4px;bottom:4px;padding:2px 6px;border-radius:5px;background:rgba(17,19,31,.65);color:#fff;font-size:10px;line-height:14px;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.share-section{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--sm-line);}
+.share-section-label{font-size:12px;font-weight:600;color:var(--sm-muted);}
+.share-unit-row{font-size:13px;font-weight:550;color:var(--sm-ink);line-height:1.5;}
+.share-fact-row{display:flex;gap:10px;font-size:13px;line-height:1.55;}
+.share-fact-label{flex:none;width:72px;color:var(--sm-muted);}
+.share-fact-val{flex:1;color:var(--sm-ink);word-break:break-word;}
+.share-disclaimer{line-height:1.6;margin-bottom:4px;}
+.share-pdf-actions{display:flex;gap:10px;}
+.share-pdf-main{flex:1;}
