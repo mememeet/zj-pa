@@ -12,6 +12,7 @@ import { fields, status } from "./detail-values";
 import type { Action, Details, Field, Row } from "./details";
 import { hasContact } from "./intake-form";
 import { loadMandates } from "./mandates";
+import { parseSellerVoiceText, SELLER_VOICE_GUIDE } from "./seller-voice";
 
 const showingPath = "transaction.transactionTermsAndShowing.showingAvailability";
 
@@ -61,7 +62,11 @@ export function sellerCard(t: Thread) {
       ...card,
       label: "我的房屋 · 仅自己可见",
       title: title || "查看房屋",
-      note: [layout, home.body.features?.slice(0, 48), home.body.plan?.slice(0, 32)]
+      note: [
+        layout,
+        home.body.features?.slice(0, 36),
+        "下一步：语音补细节 / 上传产权证挂牌或选经纪人",
+      ]
         .filter(Boolean)
         .join(" · "),
       price: prices(home),
@@ -103,15 +108,21 @@ export function sellerPreview(action: Action | undefined, values: Record<string,
   const videos = action.fields
     ?.filter((f) => f.key.startsWith("video-") && values[f.key] === "public")
     .map((f) => f.label.replace(/^视频 · /, ""));
+  const modeLine =
+    values.sellMode === "broker_designated"
+      ? "出售方式：挂牌审核通过后指定经纪人代卖（支持委托同城已审核经纪人）"
+      : values.sellMode === "broker_open"
+        ? "出售方式：审核通过后公开，并可向同城已审核经纪人开放查看"
+        : "审核通过后买家和同城卖家可见，经纪人不可见";
   return [
-    "审核通过后买家和同城卖家可见，经纪人不可见",
+    modeLine,
     values.title,
     [values.city, values.area, values.rooms].filter(Boolean).join(" · "),
     values.price && `挂牌价 ${values.price} 万元`,
     values.facts,
     photos?.length ? `公开照片 · ${photos.join("、")}` : "不公开照片",
     videos?.length ? `公开视频 · ${videos.join("、")}` : "不公开视频",
-    "核验资料和到手价不公开",
+    "产权证核验资料和期望到手价不公开",
   ]
     .filter(Boolean)
     .join("\n");
@@ -165,6 +176,19 @@ export function renderPrivateHomes(view: Details, t: Thread) {
     const canonical = canonicalFromSellerHome(home);
     const showingTime = canonical.transaction?.transactionTermsAndShowing?.showingAvailability;
     const sections = formatPropertySections(canonical, "private");
+    const hasDetails = Boolean(
+      sections.length || b.features || b.photoAssetIds?.length || b.videoAssetIds?.length,
+    );
+    view.rows.push({
+      key: `seller-steps-${home.id}`,
+      kind: "timeline",
+      label: "卖房步骤",
+      steps: [
+        { label: "1. 登记房屋基本信息", done: true },
+        { label: "2. 语音补充细节 / 上传实拍图（选填）", done: hasDetails },
+        { label: "3. 上传产权证，自主挂牌或指定经纪人代卖", done: false },
+      ],
+    });
     for (const section of sections) {
       view.heading(section.title);
       for (const item of section.rows)
@@ -178,17 +202,34 @@ export function renderPrivateHomes(view: Details, t: Thread) {
     }
     const comp = computePropertyCompleteness(canonical);
     if (comp.missingR1Fields.length || comp.missingR2Fields.length || showingTime) {
-      const enrichFields: Field[] = SELLER_DETAIL_FORM_FIELDS.map((f) => ({
-        key: f.key,
-        label: f.label,
-        required: false,
-        type: f.key === "showingTime" ? "textarea" : "text",
-        value: f.key === "showingTime" ? showingTime : "",
-      }));
+      const enrichFields: Field[] = [
+        {
+          key: "voiceNote",
+          label: "语音 / 一段话补充房屋细节",
+          type: "voiceText",
+          required: false,
+          value: "",
+        },
+        ...SELLER_DETAIL_FORM_FIELDS.map((f) => ({
+          key: f.key,
+          label: f.label,
+          required: false,
+          type: f.key === "showingTime" ? "textarea" : "text",
+          value: f.key === "showingTime" ? showingTime : "",
+        })),
+      ];
       const enrichKey = view.button(
         "完善房屋细节",
         async (values) => {
           const quotes: Partial<Record<SellerDetailKey, string>> = {};
+          const voiceNote = (values.voiceNote || "").trim();
+          let voiceSummary = "";
+          if (voiceNote) {
+            if (hasContact(voiceNote)) throw Error("语音描述中请勿包含联系方式或证件号码");
+            const parsed = parseSellerVoiceText(voiceNote);
+            Object.assign(quotes, parsed.quotes);
+            voiceSummary = parsed.summary;
+          }
           for (const f of SELLER_DETAIL_FORM_FIELDS) {
             const v = values[f.key]?.trim();
             if (f.key === "showingTime" && v === showingTime) continue;
@@ -205,26 +246,42 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           if (clearTime) {
             deleteAtPath(merged.profile, showingPath);
             delete merged.fieldMeta[showingPath];
-          } else if (!merged.changedPaths.length) return;
+          }
+          const nextFeatures =
+            voiceSummary && !b.features?.includes(voiceSummary)
+              ? [b.features, voiceSummary].filter(Boolean).join(" · ").slice(0, 380)
+              : "";
+          if (!merged.changedPaths.length && !clearTime && !nextFeatures) return;
           await view.business(
             "journey",
             "draftSave",
             {
               draft: home.id,
               revision: home.revision,
-              data: { profile: merged.profile, fieldMeta: merged.fieldMeta },
+              data: {
+                ...(merged.changedPaths.length || clearTime
+                  ? { profile: merged.profile, fieldMeta: merged.fieldMeta }
+                  : {}),
+                ...(nextFeatures ? { features: nextFeatures } : {}),
+              },
             },
             "完善房屋细节",
           );
         },
         enrichFields,
         undefined,
-        undefined,
+        "mic",
         "outline",
       );
       const enrichAction = view.actions.get(enrichKey)!;
       enrichAction.formId = `${home.id}-${home.revision}-details`;
       enrichAction.submitLabel = "保存细节";
+      enrichAction.voiceGuide = {
+        title: "语音说说房子情况，自动整理成档案",
+        prompt: SELLER_VOICE_GUIDE,
+        fieldKey: "voiceNote",
+        collapseRest: true,
+      };
     }
     for (const [label, ids] of [
       ["照片", b.photoAssetIds],
@@ -286,10 +343,22 @@ export function renderPrivateHomes(view: Details, t: Thread) {
     if (!b.evidence_ref)
       form.push({
         key: "evidence_ref",
-        label: "产权核验资料凭据",
+        label: "不动产权证 / 房产证（照片或证号，仅核验不公开）",
+        type: "sellerDocument",
         required: true,
         sensitive: true,
       });
+    form.push({
+      key: "sellMode",
+      label: "出售方式",
+      value: "direct",
+      required: false,
+      options: [
+        { value: "direct", label: "自主直接挂牌（面向同城买家直售）" },
+        { value: "broker_open", label: "挂牌并开放给同城已审核经纪人" },
+        { value: "broker_designated", label: "挂牌并指定经纪人代卖" },
+      ],
+    });
     const key = view.button(
       "准备挂牌",
       async (values) => {
@@ -303,7 +372,10 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         if (approvedVideos.length > 3) throw Error("最多公开 3 段房屋视频。");
         const review = Object.fromEntries(
           form
-            .filter((f) => !f.key.startsWith("photo-") && !f.key.startsWith("video-"))
+            .filter(
+              (f) =>
+                !f.key.startsWith("photo-") && !f.key.startsWith("video-") && f.key !== "sellMode",
+            )
             .map((f) => [f.key, values[f.key]]),
         );
         await view.business(
@@ -314,18 +386,28 @@ export function renderPrivateHomes(view: Details, t: Thread) {
             ...(approvedPhotos.length ? { approvedPhotos } : {}),
             ...(approvedVideos.length ? { approvedVideos } : {}),
           },
-          "已提交房屋审核",
+          values.sellMode === "broker_designated"
+            ? "已提交房屋核验（审核通过后即可指定经纪人代卖）"
+            : "已提交房屋审核",
         );
       },
       form,
       (showingTime ? `我同意在授权咨询中展示看房时段「${showingTime}」。` : "") +
-        "我确认本人身份、房屋发布权及预览内容，已检查所选照片与视频不含私人信息，同意提交审核。",
-      undefined,
-      "outline",
+        "我确认本人身份、房屋发布权及预览内容，已检查所选照片与视频不含私人信息，同意提交产权核验与挂牌。",
+      "building-2",
+      "primary",
     );
     const action = view.actions.get(key)!;
     action.formId = `${home.id}-${home.revision}`;
-    action.submitLabel = "提交房屋审核";
+    action.submitLabel = "提交产权核验并挂牌";
+    view.stickyAction = {
+      key,
+      label: "上传产权证 · 挂牌或指定经纪人",
+      icon: "building-2",
+    };
+    view.text(
+      "完成产权核验后，可直接面向同城买家自主挂牌，也可选择同城已审核经纪人进行定向委托代卖。",
+    );
     if (b.city && publicFields.price)
       renderComparison(view, t, { draft: home.id, revision: home.revision });
   }

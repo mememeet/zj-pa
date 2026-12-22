@@ -116,3 +116,11 @@
 .share-disclaimer{line-height:1.6;margin-bottom:4px;}
 .share-pdf-actions{display:flex;gap:10px;}
 .share-pdf-main{flex:1;}
+.voice-guide-card{background:var(--sm-mist);border-radius:16px;padding:16px;margin-bottom:16px;display:flex;flex-direction:column;gap:10px;}
+.voice-guide-title{font-size:15px;font-weight:650;color:var(--sm-ink);}
+.voice-guide-prompt{font-size:13px;line-height:1.65;color:var(--sm-muted);}
+.voice-guide-btn{display:flex;width:100%;min-height:44px;background:var(--sm-paper);}
+.more-fields-toggle{display:flex;width:100%;justify-content:center;color:var(--sm-deep);margin:4px 0 12px;}
+.deed-upload{display:flex;flex-direction:column;gap:8px;}
+.deed-upload-btn{display:flex;width:100%;min-height:44px;}
+.deed-hint{line-height:1.5;}

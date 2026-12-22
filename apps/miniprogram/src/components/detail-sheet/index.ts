@@ -1,5 +1,4 @@
 import { boot, bootstrap, call, openAsset, submitContactFeedback, toast } from "../../lib/api";
-import { chooseBrokerDocument } from "../../lib/broker-intake";
 import { buyerView, propertyChoice, shareDocument, sharePreview } from "../../lib/buyer-details";
 import type { Action, Field, Row } from "../../lib/details";
 import { Details } from "../../lib/details";
@@ -72,6 +71,10 @@ Component({
     filterAreas: districtsForCity("上海"),
     formAreas: districtsForCity("上海"),
     phoneLoading: false,
+    formVoiceOpen: false,
+    moreFieldsOpen: true,
+    sellerDocUploading: false,
+    sellerDocNames: {} as Record<string, string>,
     filterError: "",
     filterSummary: "",
     filtersOpen: false,
@@ -596,7 +599,11 @@ Component({
           label: action.label,
           submitLabel: action.submitLabel || "",
           consent: action.consent || "",
+          voiceGuide: action.voiceGuide || null,
         },
+        formVoiceOpen: false,
+        moreFieldsOpen: !action.voiceGuide?.collapseRest,
+        sellerDocNames: {},
         values,
         formAreas: districtsForCity(
           values.city || this._view.thread?.assistant.facts?.city || "上海",
@@ -612,39 +619,6 @@ Component({
     },
     formKey(label: string) {
       return `soulmate:form:${this.properties.assistantId || "account"}:${this._view.kind}:${this._view.id}:${label}`;
-    },
-    async selectDocument(e: WechatMiniprogram.BaseEvent) {
-      const key = e.currentTarget.dataset.key;
-      const action = this._action;
-      const docs = this._documents;
-      if (
-        this.data.busy ||
-        this._choosing ||
-        !this.data.fields.some((f: Field) => f.key === key && f.type === "brokerDocument")
-      )
-        return;
-      this._choosing = true;
-      try {
-        const photo = await chooseBrokerDocument();
-        if (
-          photo &&
-          action === this._action &&
-          docs === this._documents &&
-          this.data.form &&
-          !this.data.busy
-        ) {
-          docs[key] = photo;
-          this.setData({
-            values: { ...this.data.values, [key]: "已选择" },
-            fieldErrors: { ...this.data.fieldErrors, [key]: "" },
-          });
-          this.paintFields();
-        }
-      } catch (error) {
-        toast(error);
-      } finally {
-        this._choosing = false;
-      }
     },
     paintFields() {
       const values = this.data.values;

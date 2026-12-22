@@ -55,6 +55,7 @@ export interface Action {
   label: string;
   fields?: Field[];
   consent?: string;
+  voiceGuide?: { title: string; prompt: string; fieldKey: string; collapseRest?: boolean };
   run: (values: Record<string, string>) => Promise<void>;
 }
 export interface Row {

@@ -8,6 +8,7 @@
     "sm-icon": "/components/sm-icon/index",
     "sm-state": "/components/sm-state/index",
     "sm-markdown": "/components/sm-markdown/index",
+    "sm-voice": "/components/sm-voice/index",
     "broker-onboarding": "/components/broker-onboarding/index"
   }
 }
