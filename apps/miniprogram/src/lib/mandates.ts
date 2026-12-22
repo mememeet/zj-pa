@@ -185,7 +185,8 @@ export function renderMandates(view: Details) {
         kind: "record",
         label: mandateSummary(home),
         badge: "仅供查看",
-        caption: "卖家已开放同城查看，是否接收推荐由卖家另行选择。可推荐的组合见经纪服务对话中的匹配建议。",
+        caption:
+          "卖家已开放同城查看，是否接收推荐由卖家另行选择。可推荐的组合见经纪服务对话中的匹配建议。",
       });
     return;
   }

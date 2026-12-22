@@ -21,8 +21,10 @@ test("the group header distinguishes open requests from canceled and declined hi
   const ended = [{ status: "declined" }, { status: "canceled" }];
   assert.equal(meetupSummary([]), "");
   assert.equal(meetupSummary(ended), "历史看房 2");
-  assert.equal(meetupSummary([...ended, {status:"countered"}, {status:"confirmed"}]),
-    "看房待确认 1 · 已确认 1");
+  assert.equal(
+    meetupSummary([...ended, { status: "countered" }, { status: "confirmed" }]),
+    "看房待确认 1 · 已确认 1",
+  );
 });
 
 function mockWx(overrides = {}) {

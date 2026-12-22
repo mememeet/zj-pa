@@ -29,7 +29,7 @@ import {
   renderNotifications,
   renderOverviewPermissions,
 } from "./detail-settings";
-import { beijingTime, names, status } from "./detail-values";
+import { beijingTime, names, status, titles } from "./detail-values";
 import { intakeSummary } from "./intake";
 import { findMandateListing, hasMandateWork, loadMandates, renderMandates } from "./mandates";
 import { propertyView } from "./property-cards";
@@ -97,32 +97,6 @@ export interface Row {
 export interface DetailClient {
   call<T = Thread>(op: string, input?: Record<string, unknown>): Promise<T>;
 }
-const titles: Record<string, string> = {
-  my: "我的",
-  credit: "我的信用分与社区公约",
-  systemMessages: "系统消息",
-  overviewPermissions: "数据与授权",
-  memories: "我的记忆",
-  connections: "连接器",
-  models: "模型服务",
-  connector: "连接器",
-  appearance: "外观",
-  notifications: "通知",
-  progress: "安家事项",
-  demand: "找房条件",
-  properties: "匹配房源",
-  propertyMap: "地图看房",
-  listing: "房源详情",
-  selected: "已选房源",
-  verify: "核实在售情况",
-  compare: "房源对比",
-  mortgage: "房贷试算",
-  seller: "我的房屋",
-  brokerReviews: "经纪人入驻审核",
-  broker: "经纪服务",
-  case: "事项详情",
-  assets: "我的素材",
-};
 
 export class Details {
   kind = "";

@@ -246,7 +246,9 @@ function walkingQuestion(text) {
     /再找|帮我找|筛选|换成|修改|改成|预约|约看|发给|预算|对比|推荐|请联系|帮我联系/u.test(text)
   )
     return;
-  return text.match(/^(?:请问|想问下|帮我核对一下)?([\p{Script=Han}A-Za-z0-9]{2,24}?)(?:这套|这栋|这个小区)/u)?.[1];
+  return text.match(
+    /^(?:请问|想问下|帮我核对一下)?([\p{Script=Han}A-Za-z0-9]{2,24}?)(?:这套|这栋|这个小区)/u,
+  )?.[1];
 }
 
 function walkingReceipt(name, result) {

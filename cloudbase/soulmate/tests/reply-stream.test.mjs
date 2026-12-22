@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { database } from "./fixture.mjs";
 
 const require = createRequire(import.meta.url);
-const { replyPrefix, replyStream } = require("../functions/soulmate/reply-stream");
+const { replyPrefix, replyStream } = require("../functions/soulmate/reply");
 const { createService } = require("../functions/soulmate/service");
 const { secretBox } = require("../functions/soulmate/provider");
 

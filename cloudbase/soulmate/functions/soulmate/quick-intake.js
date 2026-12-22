@@ -279,7 +279,12 @@ function quickIntake({ job, context }) {
     if (turn) return searchPlan(turn, text);
     return { direct: true, payload: {}, answer: { reply: "请核对城市和找房条件，再确认找房。" } };
   }
-  if (role === "buyer" && business.demand?.fields?.city && !state.assets?.length && !receiptInput.topic) {
+  if (
+    role === "buyer" &&
+    business.demand?.fields?.city &&
+    !state.assets?.length &&
+    !receiptInput.topic
+  ) {
     const walking = walkingQuestion(text);
     if (walking) return { direct: true, payload: {}, walking, answer: {} };
   }

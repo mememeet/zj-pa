@@ -3,12 +3,12 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
-import { saveBuyerForm } from "../../../cloudbase/soulmate/functions/soulmate/buyer-search.js";
-import { sellerForm } from "../../../cloudbase/soulmate/functions/soulmate/seller-home.js";
+import { saveBuyerForm } from "../functions/soulmate/buyer-search.js";
+import { sellerForm } from "../functions/soulmate/seller-home.js";
 
 const { outputFiles } = await build({
   stdin: {
-    resolveDir: new URL("../src/lib/", import.meta.url).pathname,
+    resolveDir: new URL("../../../apps/miniprogram/src/lib/", import.meta.url).pathname,
     contents: `
       export { homeSummary } from "@rakazo/contracts/soulmate-client";
       export { intakeForm, prepareIntake } from "./intake-form";
@@ -173,7 +173,8 @@ test("clearing a consult time preserves private viewing notes and unrelated prof
 });
 
 test("long viewing conditions can wrap without fixed height or a collapsed fact on narrow screens", async () => {
-  const read = (name) => readFile(new URL(`../src/${name}`, import.meta.url), "utf8");
+  const read = (name) =>
+    readFile(new URL(`../../../apps/miniprogram/src/${name}`, import.meta.url), "utf8");
   const inline = await read("pages/chat/index.wxml");
   assert.match(
     inline,

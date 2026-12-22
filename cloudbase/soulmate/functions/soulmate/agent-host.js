@@ -21,7 +21,7 @@ const crypto = require("node:crypto");
 const { PublicError } = require("./business");
 const { sellerMandate, brokerDraftInput, summarizeProposal } = require("./proposal");
 const { taskInstructions, chatInstructions, withMaterials } = require("./agent.prompt.ts");
-const { parseReply } = require("./reply");
+const { parseReply, replyStream } = require("./reply");
 const failure = "执行暂未完成，请检查连接后重试。";
 const bound = (value, max = 24000) => {
   const text = JSON.stringify(value);
@@ -858,7 +858,7 @@ function createAgentHost({
         prepared.job.source === "chat" &&
         !prepared.job.checkpoint &&
         !receiptTurn(state, job.id).topic
-          ? require("./reply-stream").replyStream(onReply)
+          ? replyStream(onReply)
           : null;
       let readable = advice,
         mutating = false;
