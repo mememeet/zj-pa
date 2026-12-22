@@ -1,263 +1,115 @@
 .opening {
   position: fixed;
-  z-index: 100;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #fff;
-  color: #191816;
+  z-index: 100;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #191816;
 }
-
-.mark {
-  position: relative;
-  width: 52vw;
-  max-width: 196px;
-  overflow: hidden;
-  transform: translateY(-4vh);
-}
-
-.ink {
-  display: block;
-  width: 100%;
-}
-
-.color {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-}
-
-.phase-logo .color {
-  animation: ignite 1.25s cubic-bezier(0.16, 1, 0.3, 1) 0.28s both;
-}
-
-.phase-disperse .color {
-  opacity: 1;
-}
-
-.sheen {
-  position: absolute;
-  top: -8%;
-  bottom: -8%;
-  left: 0;
-  width: 42%;
-  background: linear-gradient(90deg, #ffffff00, #ffffffd9, #ffffff00);
-  transform: translateX(-180%);
-  pointer-events: none;
-}
-
-.phase-logo .sheen {
-  animation: sweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) 0.35s both;
-}
-
-.phase-disperse .mark {
-  animation: disperse 0.6s cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-.greet {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.curtain { position: absolute; inset: 0; background: #fff; }
+.dark, .theme-dark .light { display: none; }
+.theme-dark .dark { display: block; }
+.theme-dark { color: #f4f3ee; }
+.theme-dark .curtain { background: #18191e; }
+@media (prefers-color-scheme: dark) {
+  .theme-system .light { display: none; }
+  .theme-system .dark { display: block; }
+  .theme-system { color: #f4f3ee; }
+  .theme-system .curtain { background: #18191e; }
 }
 
 .stage {
-  position: relative;
-  width: 248px;
-  height: 188px;
-}
-
-.bubble {
   position: absolute;
-  top: 6px;
-  right: 0;
-  z-index: 2;
-  padding: 8px 14px;
-  border: 1px solid #191816;
-  border-radius: 16px 16px 16px 5px;
-  background: #fff;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.4px;
-  opacity: 0;
-  transform-origin: 16px 100%;
+  top: 50%;
+  left: 50%;
+  width: 390px;
+  height: 844px;
 }
+.brand, .hop, .heart { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark { position: absolute; left: 93px; top: 288px; width: 204px; height: 184.26px; }
+.companion { position: absolute; left: 123px; top: 259px; width: 144px; height: 144px; }
+.hop { transform-origin: 50% 91.6%; }
+.eyes { position: absolute; left: 45.9px; top: 51.66px; width: 52.2px; height: 28.8px; }
+.greeting { position: absolute; top: 431px; width: 100%; text-align: center; }
+.welcome { font-size: 17px; line-height: 32px; letter-spacing: 1.8px; font-weight: 450; }
+.motto { margin-top: 11px; font-size: 25px; line-height: 40px; letter-spacing: 2.1px; font-weight: 600; }
 
-.bubble::after {
-  content: "";
-  position: absolute;
-  left: 16px;
-  bottom: -5px;
-  width: 8px;
-  height: 8px;
-  border-right: 1px solid #191816;
-  border-bottom: 1px solid #191816;
-  background: #fff;
-  transform: rotate(45deg);
+/* One 330-frame timeline at 60 fps. Only the final position depends on the map. */
+.reveal, .brand, .mark, .companion, .hop, .eyes, .greeting, .welcome, .first, .second {
+  animation-duration: 5500ms;
+  animation-timing-function: cubic-bezier(.33333,0,.66667,1);
+  animation-fill-mode: both;
 }
+.brand { animation-name: appear; }
+.mark { animation-name: dissolve; }
+.companion { animation-name: travel; }
+.hop { animation-name: bounce; }
+.eyes { animation-name: look; }
+.welcome { animation-name: welcome; }
+.first { animation-name: equality; }
+.second { animation-name: space; }
+.greeting { animation-name: goodbye; }
+.reveal { animation-name: uncover; }
 
-.phase-greet .bubble {
-  animation: pop 0.55s cubic-bezier(0.34, 1.45, 0.64, 1) 0.62s both;
+@keyframes appear {
+  0% { opacity: .065; }
+  22.424%, 100% { opacity: 1; }
 }
-
-.mascot {
-  position: absolute;
-  left: 8px;
-  bottom: 0;
-  width: 200px;
-  height: 160px;
-  opacity: 0;
+@keyframes dissolve {
+  0%, 46.364% { opacity: 1; }
+  49.394%, 100% { opacity: 0; }
 }
-
-.phase-greet .mascot {
-  animation: hop 0.82s cubic-bezier(0.22, 1.15, 0.36, 1) both, bob 1.7s ease-in-out 0.82s infinite;
+@keyframes travel {
+  0%, 46.364% { transform: translate(-63.173px,122.809px) scale(.169739); }
+  53.636%, 83.03% { transform: translate(0,0) scale(1); }
+  92.727%, 100% { transform: translate(var(--land-x),var(--land-y)) scale(var(--land-scale)); }
 }
-
-.elephant {
-  position: relative;
-  z-index: 1;
-  width: 200px;
-  height: 160px;
+@keyframes bounce {
+  0%, 30.909%, 36.97%, 45.152%, 46.667%, 100% { transform: translateY(0) scale(1); }
+  31.515%, 45.758% { transform: translateY(0) scale(1.017,.966); }
+  37.576% { transform: translateY(0) scale(1.026,.95); }
+  32.121%, 38.485% { transform: translateY(0) scale(1); animation-timing-function: cubic-bezier(.33333,.66667,.66667,1); }
+  34.545% { transform: translateY(-38.3px) scale(1); animation-timing-function: cubic-bezier(.33333,0,.66667,.33333); }
+  41.818% { transform: translateY(-72.17px) scale(1); animation-timing-function: cubic-bezier(.33333,0,.66667,.33333); }
 }
-
-.lantern {
-  position: absolute;
-  z-index: 0;
-  left: -6px;
-  bottom: 2px;
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #ffc45ce6 0%, #ffc45c66 40%, #ffc45c00 72%);
-  opacity: 0;
+@keyframes look {
+  0%, 27.273% { transform: translate(0px,0px) scaleY(1); }
+  29.394%, 30.606% { transform: translate(10.8px,-3.15px) scaleY(1); }
+  33.333%, 53.636% { transform: translate(0px,0px) scaleY(1); }
+  54.545%, 54.848% { transform: translate(0px,0px) scaleY(0.095); }
+  56.364%, 63.939% { transform: translate(0px,0px) scaleY(1); }
+  67.879% { transform: translate(0px,-1.8px) scaleY(0.91); }
+  72.424%, 76.061% { transform: translate(0px,0px) scaleY(1); }
+  78.788% { transform: translate(11.7px,9px) scaleY(0.97); }
+  82.121% { transform: translate(10.8px,8.55px) scaleY(1); }
+  86.364% { transform: translate(9.9px,8.1px) scaleY(1); }
+  92.424% { transform: translate(6.3px,7.2px) scaleY(1); }
+  93.333% { transform: translate(6.3px,7.2px) scaleY(1); }
+  96.667% { transform: translate(0px,0px) scaleY(1.032); }
+  98.788%, 100% { transform: translate(0px,0px) scaleY(1); }
 }
-
-.phase-greet .lantern {
-  animation: lamp 1s cubic-bezier(0.16, 1, 0.3, 1) 0.28s both;
+@keyframes welcome {
+  0%, 54.848% { opacity: 0; }
+  57.879%, 100% { opacity: 1; }
 }
-
-.place {
-  display: flex;
-  align-items: baseline;
-  min-height: 28px;
-  margin-top: 18px;
-  font-size: 17px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
+@keyframes equality {
+  0%, 57.273% { opacity: 0; }
+  60.303%, 100% { opacity: 1; }
 }
-
-.glyph {
-  opacity: 0;
+@keyframes space {
+  0%, 60.909% { opacity: 0; }
+  63.939%, 100% { opacity: 1; }
 }
-
-.comma {
-  letter-spacing: 0;
+@keyframes goodbye {
+  0%, 82.727% { opacity: 1; }
+  86.364%, 100% { opacity: 0; }
 }
-
-.phase-greet .glyph {
-  animation: glyph 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.phase-greet .glyph:nth-child(1) { animation-delay: 1.25s; }
-.phase-greet .glyph:nth-child(2) { animation-delay: 1.43s; }
-.phase-greet .glyph:nth-child(3) { animation-delay: 1.61s; }
-.phase-greet .glyph:nth-child(4) { animation-delay: 1.79s; }
-.phase-greet .glyph:nth-child(5) { animation-delay: 1.94s; }
-.phase-greet .glyph:nth-child(6) { margin-left: 0.35em; animation-delay: 2.32s; }
-.phase-greet .glyph:nth-child(7) { animation-delay: 2.5s; }
-.phase-greet .glyph:nth-child(8) { animation-delay: 2.68s; }
-.phase-greet .glyph:nth-child(9) { animation-delay: 2.86s; }
-
-.phase-leave .bubble,
-.phase-leave .glyph,
-.phase-leave .mascot,
-.phase-leave .lantern {
-  opacity: 1;
-  animation: none;
-  transform: none;
-}
-
-.phase-leave {
-  animation: leave 0.5s ease both;
-}
-
-@keyframes ignite {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sweep {
-  from { transform: translateX(-180%); }
-  to { transform: translateX(340%); }
-}
-
-@keyframes disperse {
-  from { opacity: 1; transform: translateY(-4vh) scale(1); }
-  to { opacity: 0; transform: translateY(-7vh) scale(0.96); }
-}
-
-@keyframes hop {
-  0% { opacity: 0; transform: translateY(34px) scale(0.84) rotate(-7deg); }
-  58% { opacity: 1; transform: translateY(-8px) scale(1.05) rotate(2.5deg); }
-  80% { transform: translateY(2px) scale(0.98) rotate(-1deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-}
-
-@keyframes bob {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-5px) rotate(1.4deg); }
-}
-
-@keyframes pop {
-  0% { opacity: 0; transform: scale(0.35) translateY(10px); }
-  100% { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-@keyframes lamp {
-  from { opacity: 0; transform: scale(0.5); }
-  to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes glyph {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes leave {
-  from { opacity: 1; }
-  to { opacity: 0; }
+@keyframes uncover {
+  0%, 86.364% { opacity: 1; }
+  92.424%, 100% { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .phase-logo .color,
-  .phase-logo .sheen,
-  .phase-disperse .mark,
-  .phase-greet .mascot,
-  .phase-greet .lantern,
-  .phase-greet .bubble,
-  .phase-greet .glyph,
-  .phase-leave {
-    animation: none;
-  }
-
-  .color,
-  .lantern,
-  .mascot,
-  .bubble,
-  .glyph {
-    opacity: 1;
-    transform: none;
-  }
-
-  .mark {
-    transform: translateY(-4vh);
-  }
-
-  .sheen {
-    opacity: 0;
-  }
+  .brand, .greeting { visibility: hidden; }
+  .reveal, .eyes { animation: fade 150ms linear both; }
 }
+@keyframes fade { from { opacity: 1; } to { opacity: 0; } }

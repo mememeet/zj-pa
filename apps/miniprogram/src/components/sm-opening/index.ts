@@ -1,71 +1,45 @@
-const SEEN = "soulmate:opening";
-const STEPS: Array<[string, number]> = [
-  ["logo", 2600],
-  ["disperse", 600],
-  ["greet", 4000],
-  ["leave", 500],
-];
-const state = {
-  shown: !wx.getStorageSync(SEEN),
-  phase: "logo",
-};
-
-function remember() {
-  state.shown = false;
-  state.phase = "";
-  wx.setStorageSync(SEEN, true);
-}
-
 Component({
-  data: state,
+  properties: { appearance: { type: String, value: "system" } },
+  data: { stage: "" },
   lifetimes: {
-    attached() {
-      this.play();
+    ready() {
+      // The landing point follows the page's restored map position and scale.
+      this._timer = setTimeout(() => this.finish(), 6000);
+      wx.createSelectorQuery()
+        .select(".map-mascot")
+        .boundingClientRect((rect) => {
+          if (!this._timer) return;
+          if (!rect?.width) return this.finish();
+          const { windowWidth, windowHeight } = wx.getSystemInfoSync();
+          const scale = Math.min(windowWidth / 390, windowHeight / 844, 1.15);
+          // The large face is 144px wide, centred 91px above the stage midpoint.
+          const x = (rect.left + rect.width / 2 - windowWidth / 2) / scale;
+          const y = (rect.top + rect.height / 2 - windowHeight / 2) / scale + 91;
+          const size = rect.width / (144 * scale);
+          this.setData({
+            stage: `transform:translate(-50%,-50%) scale(${scale});--land-x:${x}px;--land-y:${y}px;--land-scale:${size};`,
+          });
+        })
+        .exec();
     },
     detached() {
       this.stop();
     },
   },
+  pageLifetimes: {
+    resize() {
+      this.finish();
+    },
+  },
   methods: {
-    play() {
-      if (this._timer || this._playing) return;
-      if (wx.getStorageSync(SEEN)) {
-        state.shown = false;
-        state.phase = "";
-        if (this.data.shown) this.setData({ shown: false, phase: "" });
-        return;
-      }
-      this._playing = true;
-      this._index = 0;
-      if (!this.data.shown || this.data.phase !== "logo")
-        this.setData({ shown: true, phase: "logo" });
-      this.arm();
-    },
-    arm() {
-      const step = STEPS[this._index];
-      this._timer = setTimeout(() => {
-        this._timer = 0;
-        if (!this._playing) return;
-        this._index += 1;
-        if (this._index >= STEPS.length) {
-          this.finish();
-          return;
-        }
-        this.setData({ phase: STEPS[this._index][0] });
-        this.arm();
-      }, step[1]);
-    },
     finish() {
-      this._playing = false;
-      remember();
-      this.setData({ shown: false, phase: "" });
+      if (!this._timer) return;
+      this.stop();
+      this.triggerEvent("finish");
     },
     stop() {
-      if (this._timer) clearTimeout(this._timer);
+      clearTimeout(this._timer);
       this._timer = 0;
-      if (!this._playing) return;
-      this._playing = false;
-      remember();
     },
     hold() {},
   },

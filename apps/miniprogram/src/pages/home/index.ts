@@ -12,8 +12,12 @@ import {
 } from "../../lib/overview";
 import { navigationLayout } from "../../lib/theme";
 
+const openingKey = "soulmate:opening";
+const openingVersion = "v4";
+
 Page({
   data: {
+    opening: false,
     notice: "",
     noticeLeaving: false,
     appearance: "system",
@@ -54,6 +58,8 @@ Page({
   },
   onLoad() {
     this.onResize();
+    const opening = wx.getStorageSync(openingKey) !== openingVersion;
+    if (opening) wx.setStorageSync(openingKey, openingVersion);
     this._alive = true;
     this._x = new Spring();
     this._y = new Spring();
@@ -61,6 +67,7 @@ Page({
     this._x.value = Number.isFinite(saved.x) ? Math.max(-48, Math.min(48, saved.x)) : 0;
     this._y.value = Number.isFinite(saved.y) ? Math.max(-48, Math.min(48, saved.y)) : 0;
     this.setData({
+      opening,
       cameraX: this._x.value,
       cameraY: this._y.value,
       hint: !wx.getStorageSync("soulmate:map:explored"),
@@ -99,7 +106,11 @@ Page({
     this._resolveCharter = undefined;
     if (this.data.charterMode) this.setData({ charterMode: "" });
   },
+  finishOpening() {
+    if (this.data.opening) this.setData({ opening: false });
+  },
   onHide() {
+    this.finishOpening();
     this.closeCharter();
     clearNotice(this);
     this._visible = false;

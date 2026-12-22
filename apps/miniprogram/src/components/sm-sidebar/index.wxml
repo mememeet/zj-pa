@@ -1,5 +1,5 @@
 <view wx:if="{{mounted}}" class="sidebar-layer {{visible?'is-open':''}}"><view class="sidebar-backdrop" catchtap="close" catchtouchmove="stop" aria-label="收起侧栏"/><view class="sidebar" aria-label="知己工作区导航"><view class="sidebar-head">
-<button class="wordmark sm-brand" disabled="{{busy}}" bindtap="home" aria-label="知己 Soulmate，返回智能体地图" hover-class="sm-pressed"><image class="for-light" src="/assets/logo-vertical.png" mode="aspectFit"/><image class="for-dark" src="/assets/logo-vertical-on-dark.png" mode="aspectFit"/></button>
+<button class="wordmark sm-brand" disabled="{{busy}}" bindtap="home" aria-label="知己 soulmate，返回智能体地图" hover-class="sm-pressed"><image class="for-light" src="/assets/logo-vertical.png" mode="aspectFit"/><image class="for-dark" src="/assets/logo-vertical-on-dark.png" mode="aspectFit"/></button>
 <button class="overview {{activeId==='overview'?'is-current':''}}" bindtap="total" disabled="{{busy}}" aria-label="{{overviewName}}，总览知己" hover-class="sm-pressed"><sm-bot-face size="26"/><text>{{overviewName}}</text></button>
 </view>
 <button class="sm-button sm-outline new" disabled="{{busy}}" bindtap="create" hover-class="sm-pressed"><sm-icon name="plus" size="17"/>新建知己</button>

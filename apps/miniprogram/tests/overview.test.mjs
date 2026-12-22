@@ -393,3 +393,16 @@ test("home restores a draft only after the server identifies its owner", async (
   await instance.refresh();
   assert.equal(instance.data.text, "private");
 });
+
+test("first visits and upgrades see the new opening once, even after leaving midway", async () => {
+  const { instance, storage } = await load("pages/home/index.ts", () => ({}));
+  for (const previous of [undefined, true]) {
+    storage.set("soulmate:opening", previous);
+    instance.onLoad();
+    assert.equal(instance.data.opening, true);
+    instance.onHide();
+    assert.equal(instance.data.opening, false);
+    instance.onLoad();
+    assert.equal(instance.data.opening, false);
+  }
+});
