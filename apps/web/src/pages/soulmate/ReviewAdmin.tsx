@@ -4,7 +4,7 @@ import { Button } from "@rakazo/ui-web";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ContactFeedbackAdmin } from "./ContactFeedbackAdmin";
-import { bootstrap, call, sessionScope, signedIn } from "./client";
+import { bootstrap, call, onSessionExpired, sessionScope, signedIn } from "./client";
 import { IdentityReviews } from "./IdentityReviews";
 import { NewHomeAdmin } from "./NewHomeAdmin";
 import { BrokerReviews } from "./review-admin/BrokerReviews";
@@ -93,13 +93,26 @@ export function ReviewAdmin() {
 
   useEffect(() => {
     document.documentElement.dataset.soulmate = "true";
+    const unsubscribe = onSessionExpired(() => {
+      setSession(false);
+      setAllowed(null);
+      setHome(null);
+      setDetail(null);
+      setError("");
+    });
     void signedIn()
       .then(async (ok) => {
         setSession(ok);
         if (ok) await load();
       })
       .catch((e) => setError(e instanceof Error ? e.message : "加载失败。"));
+    return unsubscribe;
   }, [load]);
+
+  const switchTab = (tab: typeof activeTab) => {
+    setError("");
+    setActiveTab(tab);
+  };
 
   const applyFilters = async (overrides?: Partial<BrokerFilters>) => {
     setError("");
@@ -158,7 +171,7 @@ export function ReviewAdmin() {
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "brokers" ? "active" : ""}`}
-                onClick={() => setActiveTab("brokers")}
+                onClick={() => switchTab("brokers")}
               >
                 {t`经纪人入驻审核`}
                 {(home?.stats.pending || 0) > 0 && (
@@ -168,14 +181,14 @@ export function ReviewAdmin() {
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "identity" ? "active" : ""}`}
-                onClick={() => setActiveTab("identity")}
+                onClick={() => switchTab("identity")}
               >
                 {t`实名复核`}
               </button>
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "listings" ? "active" : ""}`}
-                onClick={() => setActiveTab("listings")}
+                onClick={() => switchTab("listings")}
               >
                 {t`房源审核`}
                 {(home?.stats.pendingListings || 0) > 0 && (
@@ -186,7 +199,7 @@ export function ReviewAdmin() {
                 <button
                   type="button"
                   className={`ops-tab ${activeTab === "cases" ? "active" : ""}`}
-                  onClick={() => setActiveTab("cases")}
+                  onClick={() => switchTab("cases")}
                 >
                   {t`联调交易事项`}
                 </button>
@@ -194,7 +207,7 @@ export function ReviewAdmin() {
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "credits" ? "active" : ""}`}
-                onClick={() => setActiveTab("credits")}
+                onClick={() => switchTab("credits")}
               >
                 {t`信用与申诉`}
                 {(home?.stats.pendingAppeals || 0) > 0 && (
@@ -204,7 +217,7 @@ export function ReviewAdmin() {
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "deals" ? "active" : ""}`}
-                onClick={() => setActiveTab("deals")}
+                onClick={() => switchTab("deals")}
               >
                 {t`成交核对`}
                 {(home?.stats.pendingDeals || 0) > 0 && (
@@ -214,14 +227,14 @@ export function ReviewAdmin() {
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "newHome" ? "active" : ""}`}
-                onClick={() => setActiveTab("newHome")}
+                onClick={() => switchTab("newHome")}
               >
                 {t`新房接待`}
               </button>
               <button
                 type="button"
                 className={`ops-tab ${activeTab === "contact" ? "active" : ""}`}
-                onClick={() => setActiveTab("contact")}
+                onClick={() => switchTab("contact")}
               >
                 {t`误判反馈`}
               </button>
@@ -239,6 +252,23 @@ export function ReviewAdmin() {
             >
               <RefreshCw size={14} />
               {t`刷新`}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={action.pending}
+              onClick={() =>
+                action.run(async (client) => {
+                  await client.logout();
+                  setAllowed(null);
+                  setSession(false);
+                  setHome(null);
+                  setDetail(null);
+                  setError("");
+                })
+              }
+            >
+              {t`切换账号`}
             </Button>
           </div>
         )}

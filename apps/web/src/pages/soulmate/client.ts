@@ -12,6 +12,19 @@ const localRuntime = new LocalRuntimeConnection(
   async () => (await (await cloud()).auth.getSession()).data?.session,
 );
 const intents = new Map<string, string>();
+const authExpiredListeners = new Set<() => void>();
+const AUTH_ERROR_RE =
+  /rego policy|ACCESS_DENIED|INVALID_CREDENTIALS|Credentials are invalid|token.*expired|unauthenticated/i;
+
+export function onSessionExpired(listener: () => void) {
+  authExpiredListeners.add(listener);
+  return () => {
+    authExpiredListeners.delete(listener);
+  };
+}
+function notifySessionExpired() {
+  for (const listener of authExpiredListeners) listener();
+}
 export function sessionScope() {
   return String(sessionEpoch);
 }
@@ -33,6 +46,7 @@ async function connect() {
       localRuntime.reset();
       reviewMode = false;
       intents.clear();
+      notifySessionExpired();
     }
   });
   return app;
@@ -41,11 +55,30 @@ export function cloud() {
   if (!pending) pending = connect();
   return pending;
 }
-export async function signedIn() {
+async function ensureFreshSession() {
   const app = await cloud();
   const { data, error } = await app.auth.getSession();
   if (error) throw new Error(error.message);
-  return !!data?.session;
+  const session = data?.session as { expires_at?: string | number } | null | undefined;
+  if (!session) return false;
+  const expMs =
+    typeof session.expires_at === "number"
+      ? session.expires_at * 1000
+      : typeof session.expires_at === "string"
+        ? Date.parse(session.expires_at)
+        : Number.NaN;
+  if (Number.isFinite(expMs) && expMs - Date.now() < 60_000) {
+    const refreshed = await app.auth.refreshSession();
+    if (refreshed.error || !refreshed.data?.session) {
+      await bestEffort("sign out expired session", app.auth.signOut());
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function signedIn() {
+  return ensureFreshSession();
 }
 export async function login(username: string, password: string) {
   const app = await cloud();
@@ -66,7 +99,10 @@ export async function call<T = Thread>(
   resumed = false,
 ): Promise<T> {
   const epoch = sessionEpoch;
-  if (!(await signedIn())) throw new Error("请先登录。");
+  if (!(await ensureFreshSession())) {
+    notifySessionExpired();
+    throw new Error("登录状态已过期，请重新登录。");
+  }
   if (!reviewMode && ["createAssistant", "send", "retryRun", "retryJob"].includes(op))
     await localRuntime.ensure();
   const digest = await crypto.subtle.digest(
@@ -76,14 +112,48 @@ export async function call<T = Thread>(
   const key = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
   const operationId = requestId || intents.get(key) || crypto.randomUUID();
   intents.set(key, operationId);
-  const result = await (await cloud()).callFunction(
-    {
-      name: "soulmate-agent-runtime",
-      data: { op, input, requestId: operationId },
-    },
-    undefined,
-    { timeout: 180000 },
-  );
+  const app = await cloud();
+  const invoke = () =>
+    app.callFunction(
+      {
+        name: "soulmate-agent-runtime",
+        data: { op, input, requestId: operationId },
+      },
+      undefined,
+      { timeout: 180000 },
+    );
+  let result: Awaited<ReturnType<typeof invoke>>;
+  try {
+    result = await invoke();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!AUTH_ERROR_RE.test(msg)) {
+      intents.delete(key);
+      throw err;
+    }
+    const refreshed = await app.auth.refreshSession().catch(() => ({
+      data: { session: null },
+      error: err,
+    }));
+    if (refreshed.error || !refreshed.data?.session) {
+      intents.delete(key);
+      await bestEffort("sign out rejected session", app.auth.signOut());
+      notifySessionExpired();
+      throw new Error("登录状态已过期，请重新登录。");
+    }
+    try {
+      result = await invoke();
+    } catch (retryErr) {
+      intents.delete(key);
+      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      if (AUTH_ERROR_RE.test(retryMsg)) {
+        await bestEffort("sign out rejected session", app.auth.signOut());
+        notifySessionExpired();
+        throw new Error("登录状态已过期，请重新登录。");
+      }
+      throw retryErr;
+    }
+  }
   if (epoch !== sessionEpoch) throw new Error("登录状态已变化，请重新打开当前事项。");
   const payload = result.result as {
     data?: T;
