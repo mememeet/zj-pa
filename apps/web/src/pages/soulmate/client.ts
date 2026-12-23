@@ -16,6 +16,16 @@ const authExpiredListeners = new Set<() => void>();
 const AUTH_ERROR_RE =
   /rego policy|ACCESS_DENIED|INVALID_CREDENTIALS|Credentials are invalid|token.*expired|unauthenticated/i;
 
+function errorText(err: unknown) {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === "object") {
+    const e = err as { code?: unknown; message?: unknown };
+    const text = [e.code, e.message].filter((v) => typeof v === "string").join(" ");
+    if (text) return text;
+  }
+  return String(err);
+}
+
 export function onSessionExpired(listener: () => void) {
   authExpiredListeners.add(listener);
   return () => {
@@ -126,10 +136,10 @@ export async function call<T = Thread>(
   try {
     result = await invoke();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errorText(err);
     if (!AUTH_ERROR_RE.test(msg)) {
       intents.delete(key);
-      throw err;
+      throw err instanceof Error ? err : new Error(msg);
     }
     const refreshed = await app.auth.refreshSession().catch(() => ({
       data: { session: null },
@@ -145,13 +155,13 @@ export async function call<T = Thread>(
       result = await invoke();
     } catch (retryErr) {
       intents.delete(key);
-      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      const retryMsg = errorText(retryErr);
       if (AUTH_ERROR_RE.test(retryMsg)) {
         await bestEffort("sign out rejected session", app.auth.signOut());
         notifySessionExpired();
         throw new Error("登录状态已过期，请重新登录。");
       }
-      throw retryErr;
+      throw retryErr instanceof Error ? retryErr : new Error(retryMsg);
     }
   }
   if (epoch !== sessionEpoch) throw new Error("登录状态已变化，请重新打开当前事项。");

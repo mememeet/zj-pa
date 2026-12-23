@@ -244,11 +244,18 @@ export function ReviewAdmin() {
               variant="outline"
               size="sm"
               disabled={action.pending}
-              onClick={() =>
-                activeTab === "newHome" || activeTab === "contact" || activeTab === "identity"
-                  ? setPanelRefresh((n) => n + 1)
-                  : applyFilters()
-              }
+              onClick={() => {
+                setError("");
+                if (
+                  activeTab === "newHome" ||
+                  activeTab === "contact" ||
+                  activeTab === "identity"
+                ) {
+                  setPanelRefresh((n) => n + 1);
+                } else {
+                  void applyFilters();
+                }
+              }}
             >
               <RefreshCw size={14} />
               {t`刷新`}
