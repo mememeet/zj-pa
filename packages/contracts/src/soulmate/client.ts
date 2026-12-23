@@ -372,6 +372,18 @@ export interface Demand {
   handoff?: { id: string; city: string; broker_name?: string };
   offers: { id: string; name: string }[];
 }
+export type ListingEvidence =
+  | {
+      kind: "asset";
+      assetId: string;
+      name: string;
+      mime: string;
+      uploaded: boolean;
+    }
+  | {
+      kind: "text";
+      reference: string;
+    };
 export interface Listing {
   fit?: PropertyFit;
   brokerPosted?: boolean;
@@ -384,6 +396,7 @@ export interface Listing {
   facts: string;
   profile?: Partial<CanonicalPropertyRecord>;
   field_meta?: Record<string, ProvenanceMeta>;
+  evidence?: ListingEvidence | null;
   revision: number;
   status?: string;
 }

@@ -73,6 +73,7 @@ const publicOps = new Set([
   "opsHome",
   "opsBrokerDetail",
   "opsBrokerMaterial",
+  "opsListingEvidence",
   "opsOperation",
   "brokerMaterialIntent",
   "brokerMaterialCommit",
@@ -805,6 +806,7 @@ function createService({
       id(arg.id);
       requireValue(brokerMaterialSlots.has(arg.slot), "证照类型无效。");
     }
+    if (op === "opsListingEvidence") id(arg.id);
     if (op === "brokerMaterialIntent") {
       requireValue(brokerMaterialSlots.has(arg.slot), "证照类型无效。");
       requireValue(

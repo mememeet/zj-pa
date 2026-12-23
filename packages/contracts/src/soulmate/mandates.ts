@@ -74,6 +74,7 @@ export interface MandateCommand {
   fields: {
     key: string;
     label: string;
+    value?: string;
     required: boolean;
     options: { value: string; label: string }[];
   }[];
@@ -103,7 +104,8 @@ function command(
     fields,
     input(assistantId, values) {
       for (const field of fields) {
-        if (!field.options.some((option) => option.value === values[field.key]))
+        const chosen = values[field.key] ?? field.value;
+        if (!field.options.some((option) => option.value === chosen))
           throw Error(`请重新选择${field.label}。`);
       }
       return { assistantId, action, agreed: true, ...base, ...select?.(values) };
@@ -231,10 +233,13 @@ export function principalMandate(s: Source) {
       destructive: true,
     });
   } else if (s.brokers.length && (!seller || s.consentVersion)) {
+    const offerRecommendation = !!s.recommendationVersion && !s.recommendations;
     actions.push(
       command(
         seller ? "委托代卖" : "委托代买",
-        `我同意向所选经纪人提供本版摘要（${preview}）。代发后仅向${audience(s.kind)}展示，标注“经纪人代发”。咨询和预约另行确认。`,
+        offerRecommendation
+          ? `我同意向所选经纪人提供本版摘要（${preview}）。如同时开启匹配推荐，同城经纪人可在已授权可见范围内为你发起撮合匹配。代发后仅向${audience(s.kind)}展示，标注“经纪人代发”。咨询和预约另行确认。`
+          : `我同意向所选经纪人提供本版摘要（${preview}）。代发后仅向${audience(s.kind)}展示，标注“经纪人代发”。咨询和预约另行确认。`,
         "grant",
         { source: s.source, revision: s.revision, consentVersion: s.consentVersion },
         [
@@ -256,10 +261,31 @@ export function principalMandate(s: Source) {
               { value: "post", label: "允许经纪人直接代发本版摘要" },
             ],
           },
+          ...(offerRecommendation
+            ? [
+                {
+                  key: "enableRecommendations",
+                  label: "经纪人匹配推荐",
+                  value: "yes",
+                  required: false,
+                  options: [
+                    { value: "yes", label: "同时开启经纪人匹配推荐（推荐）" },
+                    { value: "no", label: "暂不开启，仅本次委托" },
+                  ],
+                },
+              ]
+            : []),
         ],
-        (v) => {
-          return { broker: v.broker, scope: v.scope };
-        },
+        (v) => ({
+          broker: v.broker,
+          scope: v.scope,
+          ...(offerRecommendation
+            ? {
+                enableRecommendations: v.enableRecommendations !== "no",
+                recommendationVersion: s.recommendationVersion,
+              }
+            : {}),
+        }),
       ),
     );
   }

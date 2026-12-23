@@ -505,3 +505,46 @@ test("recommendation consent alone cannot grant work, old listing protection rem
   assert.equal(seller.calls[3].arg.revision, 2);
   assert.equal(seller.calls[3].arg.action, "releaseExclusive");
 });
+
+test("grant offers default-on broker matching recommendations and refreshes thread state when enabled", async () => {
+  const { calls, actions } = await view("demand", {
+    sources: [{ ...source, recommendationVersion: 2, recommendations: false }],
+  });
+  const grant = [...actions.values()].find((a) => a.label === "委托代买");
+  assert.deepEqual(
+    grant.fields.map((f) => f.key),
+    ["broker", "scope", "enableRecommendations"],
+  );
+  assert.equal(grant.fields[2].value, "yes");
+  await grant.run({ broker: "broker-id", scope: "post" });
+  assert.deepEqual(calls[1], {
+    op: "mandates",
+    arg: {
+      action: "grant",
+      assistantId: "bot",
+      agreed: true,
+      source: source.source,
+      revision: 3,
+      consentVersion: 0,
+      broker: "broker-id",
+      scope: "post",
+      enableRecommendations: true,
+      recommendationVersion: 2,
+    },
+  });
+  assert.equal(calls[2].op, "state");
+  assert.equal(calls[3].arg.action, "list");
+
+  const declined = await view("demand", {
+    sources: [{ ...source, recommendationVersion: 2, recommendations: false }],
+  });
+  const grantDeclined = [...declined.actions.values()].find((a) => a.label === "委托代买");
+  await grantDeclined.run({
+    broker: "broker-id",
+    scope: "prepare",
+    enableRecommendations: "no",
+  });
+  assert.equal(declined.calls[1].arg.enableRecommendations, false);
+  assert.equal(declined.calls[1].arg.recommendationVersion, 2);
+  assert.equal(declined.calls[2].arg.action, "list");
+});

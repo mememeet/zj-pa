@@ -243,7 +243,9 @@ exports.main = async (event, context) => {
       };
     }
     if (
-      (["assetUrl", "brokerMaterialUrl", "opsBrokerMaterial"].includes(event.op) ||
+      (["assetUrl", "brokerMaterialUrl", "opsBrokerMaterial", "opsListingEvidence"].includes(
+        event.op,
+      ) ||
         (event.op === "sellerMarket" &&
           (event.input?.action === "photo" || event.input?.action === "video"))) &&
       data.bucket &&

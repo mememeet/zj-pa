@@ -52,10 +52,26 @@ async function dispatch(owner, op, arg, requestId, rpc) {
     ...(write ? { agreed: (value) => value === true, revision: version } : {}),
     ...actions[arg.action],
   };
+  const optional =
+    arg.action === "grant"
+      ? {
+          enableRecommendations: (value) => typeof value === "boolean",
+          recommendationVersion: version,
+        }
+      : {};
+  const allowedKeys = new Set(["action", ...Object.keys(fields), ...Object.keys(optional)]);
+  const hasOptionalRec =
+    Object.hasOwn(arg, "enableRecommendations") || Object.hasOwn(arg, "recommendationVersion");
   if (
     !Object.hasOwn(arg, "action") ||
-    Object.keys(arg).length !== Object.keys(fields).length + 1 ||
-    !Object.entries(fields).every(([key, check]) => Object.hasOwn(arg, key) && check(arg[key]))
+    !Object.keys(arg).every((key) => allowedKeys.has(key)) ||
+    !Object.entries(fields).every(([key, check]) => Object.hasOwn(arg, key) && check(arg[key])) ||
+    !Object.entries(optional).every(
+      ([key, check]) => !Object.hasOwn(arg, key) || check(arg[key]),
+    ) ||
+    (hasOptionalRec &&
+      arg.enableRecommendations === true &&
+      !Object.hasOwn(arg, "recommendationVersion"))
   )
     throw new PublicError("请核对委托对象、版本和授权范围。");
   return rpc(owner, op, arg, requestId);

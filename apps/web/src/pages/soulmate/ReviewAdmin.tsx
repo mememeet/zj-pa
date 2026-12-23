@@ -292,7 +292,7 @@ export function ReviewAdmin() {
             detailLoading={detailLoading}
             onError={setError}
           />
-          <ListingReviews {...panel} active={activeTab === "listings"} />
+          <ListingReviews {...panel} active={activeTab === "listings"} onError={setError} />
           {activeTab === "cases" && opsMode === "isolated" && <IsolatedCases {...panel} />}
           <CreditReviews {...panel} active={activeTab === "credits"} />
           {activeTab === "deals" && <DealReviews {...panel} />}

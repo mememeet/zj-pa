@@ -1,4 +1,8 @@
-import type { MandateCommand, MandatePanel as Panel } from "@rakazo/contracts/soulmate-client";
+import type {
+  MandateCommand,
+  MandatePanel as Panel,
+  Thread,
+} from "@rakazo/contracts/soulmate-client";
 import {
   brokerMandate,
   exclusiveCaption,
@@ -44,7 +48,14 @@ function button(view: Details, item: MandateCommand): Button {
     item.label,
     async (values) => {
       if (view.thread?.assistant.id !== assistantId) throw Error("当前知己已切换，请重新打开。");
-      await view.client.call("mandates", item.input(assistantId, values));
+      const payload = item.input(assistantId, values);
+      await view.client.call("mandates", payload);
+      if (item.action === "grant" && payload.enableRecommendations === true) {
+        const next = await view.client.call<Thread>("state", { assistantId });
+        if (view.thread?.assistant.id === assistantId && next?.assistant?.id === assistantId) {
+          view.thread = next;
+        }
+      }
       await loadMandates(view);
     },
     item.fields,

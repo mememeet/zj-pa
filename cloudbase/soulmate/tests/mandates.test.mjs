@@ -908,3 +908,75 @@ test("an old broker link preserves an existing appointment but cannot start anot
     await assert.rejects(matches(peer, { action, matchId: match.id }), /不能新增联系/);
   }
 });
+
+test("069: grant with enableRecommendations atomically enables recommendations and buyer handoff, and ops can preview encrypted listing deeds", async (t) => {
+  const { db, rpc, buyer, seller, broker, grant } = await setup(t);
+  const granted = await buyer.call("grant", {
+    ...grant,
+    enableRecommendations: true,
+    recommendationVersion: 1,
+  });
+  assert.equal(granted.recommendations, true);
+  assert.equal(granted.recommendationVersion, 2);
+
+  const buyerState = await rpc(buyer.owner, "state", { assistantId: buyer.bot });
+  assert.ok(buyerState.business.demand.handoff?.id);
+  const buyerPanel = await buyer.call();
+  assert.equal(buyerPanel.sources[0].recommendations, true);
+  const brokerOverview = await rpc(broker.owner, "brokerMatch", {
+    assistantId: broker.bot,
+    action: "overview",
+  });
+  assert.ok(brokerOverview.demands.some((d) => d.demandId === grant.source));
+
+  // Verify opsHome exposes deed evidence metadata and opsListingEvidence resolves the asset for ops only.
+  await db.query(
+    "INSERT INTO soulmate_web.account(owner_id) VALUES('ops-user') ON CONFLICT DO NOTHING",
+  );
+  await db.query(
+    "INSERT INTO anjia.operator(account_id) VALUES(soulmate_web.principal('ops-user')) ON CONFLICT DO NOTHING",
+  );
+  const {
+    rows: [asset],
+  } = await db.query(
+    `INSERT INTO soulmate_web.asset(assistant_id,cloud_path,file_id,name,mime,size_bytes)
+     VALUES($1,'soulmate-private/deed-069.png','soulmate-private/deed-069.png','deed-069.png','image/png',1024)
+     RETURNING id`,
+    [seller.bot],
+  );
+  const {
+    rows: [pendingListing],
+  } = await db.query(
+    `INSERT INTO anjia.listing(seller_id,title,city,area,rooms,price_wan,facts,publication_consent_at,status,revision)
+     VALUES($1,'核验测试房源','上海','静安','三室一厅',680,'近地铁',now(),'pending',1)
+     RETURNING id`,
+    [seller.actor],
+  );
+  await db.query(
+    `INSERT INTO anjia.journey_draft(author_id,seller_id,listing_id,revision,body)
+     VALUES($1,$1,$2,1,$3::jsonb)`,
+    [seller.actor, pendingListing.id, JSON.stringify({ evidence_ref: `asset:${asset.id}` })],
+  );
+
+  const opsHome = await rpc("ops-user", "opsHome", {});
+  const found = opsHome.listings.find((item) => item.id === pendingListing.id);
+  assert.deepEqual(found?.evidence, {
+    kind: "asset",
+    assetId: asset.id,
+    name: "deed-069.png",
+    mime: "image/png",
+    uploaded: true,
+  });
+
+  const signed = await rpc("ops-user", "opsListingEvidence", { id: pendingListing.id });
+  assert.deepEqual(signed, {
+    bucket: "soulmate-private",
+    path: "deed-069.png",
+    mime: "image/png",
+    name: "deed-069.png",
+  });
+  await assert.rejects(
+    rpc(buyer.owner, "opsListingEvidence", { id: pendingListing.id }),
+    /仅运营人员/,
+  );
+});
