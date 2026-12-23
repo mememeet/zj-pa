@@ -1,9 +1,22 @@
+import { IconFile, IconImage } from "@douyinfe/semi-icons";
+import {
+  Button,
+  Card,
+  Empty,
+  ImagePreview,
+  Modal,
+  Spin,
+  Tag,
+  TextArea,
+  Typography,
+} from "@douyinfe/semi-ui-19";
 import { useLingui } from "@lingui/react/macro";
-import { Button } from "@rakazo/ui-web";
-import { RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import type { Listing } from "@rakazo/contracts/soulmate-client";
 import { useState } from "react";
 import { opsListingEvidenceLink } from "../client";
 import type { ReviewPanelProps } from "./shared";
+
+const { Text, Title } = Typography;
 
 export function ListingReviews({
   active,
@@ -13,18 +26,14 @@ export function ListingReviews({
   onError,
 }: ReviewPanelProps & { active: boolean; onError: (message: string) => void }) {
   const { t } = useLingui();
-  const [listingRejectId, setListingRejectId] = useState<string>("");
-  const [listingRejectReason, setListingRejectReason] = useState<string>("");
+  const [rejectTarget, setRejectTarget] = useState<Listing | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
   const [evidenceUrls, setEvidenceUrls] = useState<
     Record<string, { url: string; mime?: string; name?: string }>
   >({});
   const [loadingId, setLoadingId] = useState<string>("");
-  const [lightbox, setLightbox] = useState<{
-    title: string;
-    url: string;
-    zoom: number;
-    rotate: number;
-  } | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>("");
+
   if (!active) return null;
 
   const loadEvidence = async (listingId: string) => {
@@ -39,239 +48,239 @@ export function ListingReviews({
     }
   };
 
+  if (!home?.listings.length) {
+    return (
+      <div className="dc-panel">
+        <Empty
+          title={t`当前没有待审核的房源`}
+          description={t`卖家提交上架申请后，房源信息与加密产权核验材料将自动进入此队列。`}
+        />
+      </div>
+    );
+  }
+
   return (
     <>
-      <div className="ops-listing-grid">
-        {!home?.listings.length ? (
-          <p className="sm-muted">{t`当前没有待审核的房源。`}</p>
-        ) : (
-          home.listings.map((l) => {
-            const loaded = evidenceUrls[l.id];
-            return (
-              <article key={l.id} className="ops-card">
-                <h3>{l.title}</h3>
-                <div className="ops-queue-meta">
-                  <span>{l.city}</span>
-                  <span>{l.area}</span>
-                  <span>{l.rooms}</span>
-                  <span>{l.price_wan} 万</span>
-                  <span>
-                    {t`版本`} {l.revision}
-                  </span>
+      <div className="dc-card-grid">
+        {home.listings.map((l) => {
+          const loaded = evidenceUrls[l.id];
+          return (
+            <Card
+              key={l.id}
+              title={
+                <div className="dc-row-between">
+                  <Title heading={5} style={{ margin: 0 }}>
+                    {l.title}
+                  </Title>
+                  <Tag color="pink" type="light">
+                    {l.price_wan} 万
+                  </Tag>
                 </div>
-                {l.facts && <p style={{ margin: 0, fontSize: 13 }}>{l.facts}</p>}
+              }
+              bodyStyle={{ padding: "16px 20px" }}
+            >
+              <div className="dc-stack" style={{ gap: 12 }}>
+                <div className="dc-row" style={{ gap: 6 }}>
+                  <Tag color="grey" type="light" size="small">
+                    {l.city}
+                  </Tag>
+                  <Tag color="grey" type="light" size="small">
+                    {l.area}
+                  </Tag>
+                  <Tag color="grey" type="light" size="small">
+                    {l.rooms}
+                  </Tag>
+                  <Tag color="blue" type="light" size="small">
+                    {t`版本`} {l.revision}
+                  </Tag>
+                </div>
 
-                <div className="ops-material-card">
-                  <span className="ops-material-title">{t`产权核验材料`}</span>
+                {l.facts && <Text size="small">{l.facts}</Text>}
+
+                <div className="dc-material-box">
+                  <Text strong size="small">{t`产权核验材料`}</Text>
                   {l.evidence?.kind === "asset" && l.evidence.uploaded ? (
                     <>
                       {loaded ? (
                         loaded.mime === "application/pdf" ? (
                           <a
-                            className="ops-material-placeholder"
+                            className="dc-material-placeholder"
                             href={loaded.url}
                             target="_blank"
                             rel="noreferrer"
                           >
-                            {t`打开产权证 PDF 原件`}
+                            <IconFile size="large" />
+                            <span>{t`打开产权证 PDF 原件`}</span>
                           </a>
                         ) : (
                           <button
                             type="button"
-                            className="ops-material-preview-btn"
-                            onClick={() =>
-                              setLightbox({
-                                title: `${l.title} · ${t`产权核验材料`}`,
-                                url: loaded.url,
-                                zoom: 1,
-                                rotate: 0,
-                              })
-                            }
+                            className="dc-material-thumb-btn"
+                            aria-label={`${t`放大查看`} ${l.title} ${t`产权证原件`}`}
+                            onClick={() => setPreviewUrl(loaded.url)}
                           >
-                            <img
-                              className="ops-material-preview"
-                              src={loaded.url}
-                              alt={`${l.title} ${t`产权证原件`}`}
-                            />
+                            <img src={loaded.url} alt={`${l.title} ${t`产权证原件`}`} />
                           </button>
                         )
                       ) : (
                         <button
                           type="button"
-                          className="ops-material-placeholder"
+                          className="dc-material-placeholder"
                           disabled={loadingId === l.id}
                           onClick={() => void loadEvidence(l.id)}
                         >
-                          {loadingId === l.id ? t`获取签名中…` : t`点击查看产权证原件`}
+                          {loadingId === l.id ? (
+                            <>
+                              <Spin size="small" />
+                              <span>{t`获取签名中…`}</span>
+                            </>
+                          ) : (
+                            <>
+                              <IconImage size="large" />
+                              <span>{t`点击查看产权证原件`}</span>
+                            </>
+                          )}
                         </button>
                       )}
-                      {l.evidence.name && <span className="sm-muted">{l.evidence.name}</span>}
+                      {l.evidence.name && (
+                        <Text type="tertiary" size="small" ellipsis={{ showTooltip: true }}>
+                          {l.evidence.name}
+                        </Text>
+                      )}
                     </>
                   ) : l.evidence?.kind === "text" ? (
-                    <span style={{ fontSize: 13 }}>
+                    <Text size="small">
                       {t`不动产权证号`}：{l.evidence.reference}
-                    </span>
+                    </Text>
                   ) : (
-                    <span className="sm-muted">{t`未附带产权核验材料`}</span>
+                    <Text type="tertiary" size="small">{t`未附带产权核验材料`}</Text>
                   )}
                 </div>
 
-                {listingRejectId === l.id ? (
-                  <>
-                    <textarea
-                      className="ops-textarea"
-                      value={listingRejectReason}
-                      onChange={(e) => setListingRejectReason(e.target.value)}
-                      placeholder={t`填写房源退回原因（必填）`}
-                    />
-                    <div className="ops-card-actions">
-                      <Button
-                        disabled={pending || !listingRejectReason.trim()}
-                        onClick={() =>
-                          operate(
-                            "reviewListing",
-                            {
-                              id: l.id,
-                              revision: l.revision,
-                              approve: false,
-                              reason: listingRejectReason.trim(),
-                            },
-                            () => {
-                              setListingRejectId("");
-                              setListingRejectReason("");
-                            },
-                          )
-                        }
-                      >
-                        {t`确认退回`}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          setListingRejectId("");
-                          setListingRejectReason("");
-                        }}
-                      >
-                        {t`取消`}
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="ops-card-actions">
-                    <Button
-                      disabled={pending}
-                      onClick={() =>
-                        operate("reviewListing", {
-                          id: l.id,
-                          revision: l.revision,
-                          approve: true,
-                          reason: "",
-                        })
-                      }
-                    >
-                      {t`通过上架`}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => {
-                        setListingRejectId(l.id);
-                        setListingRejectReason("");
-                      }}
-                    >
-                      {t`退回房源`}
-                    </Button>
-                  </div>
-                )}
-              </article>
-            );
-          })
-        )}
+                <div className="dc-row">
+                  <Button
+                    theme="solid"
+                    type="primary"
+                    loading={pending}
+                    onClick={() =>
+                      operate("reviewListing", {
+                        id: l.id,
+                        revision: l.revision,
+                        approve: true,
+                        reason: "",
+                      })
+                    }
+                  >
+                    {t`通过上架`}
+                  </Button>
+                  <Button
+                    theme="light"
+                    type="danger"
+                    disabled={pending}
+                    onClick={() => {
+                      setRejectTarget(l);
+                      setRejectReason("");
+                    }}
+                  >
+                    {t`退回房源`}
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          );
+        })}
       </div>
-      {lightbox && (
-        <div
-          className="ops-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightbox.title}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setLightbox(null);
-          }}
-        >
-          <div className="ops-lightbox-bar">
-            <span>{lightbox.title}</span>
-            <button
-              type="button"
-              onClick={() =>
-                setLightbox((prev) =>
-                  prev ? { ...prev, zoom: Math.min(3, prev.zoom + 0.25) } : null,
-                )
-              }
-            >
-              <ZoomIn size={13} /> {t`放大`}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setLightbox((prev) =>
-                  prev ? { ...prev, zoom: Math.max(0.5, prev.zoom - 0.25) } : null,
-                )
-              }
-            >
-              <ZoomOut size={13} /> {t`缩小`}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setLightbox((prev) => (prev ? { ...prev, rotate: (prev.rotate + 90) % 360 } : null))
-              }
-            >
-              <RotateCw size={13} /> {t`旋转`}
-            </button>
-            <button type="button" onClick={() => setLightbox(null)}>
-              {t`关闭`}
-            </button>
-          </div>
-          <div className="ops-lightbox-stage">
-            <img
-              src={lightbox.url}
-              alt={lightbox.title}
-              style={{ transform: `scale(${lightbox.zoom}) rotate(${lightbox.rotate}deg)` }}
-            />
-          </div>
-        </div>
-      )}
+
+      <Modal
+        title={rejectTarget ? `${t`退回房源`} · ${rejectTarget.title}` : t`退回房源`}
+        visible={!!rejectTarget}
+        okText={t`确认退回`}
+        cancelText={t`取消`}
+        okButtonProps={{ type: "danger", theme: "solid", disabled: !rejectReason.trim() }}
+        confirmLoading={pending}
+        onCancel={() => {
+          setRejectTarget(null);
+          setRejectReason("");
+        }}
+        onOk={() => {
+          if (!rejectTarget || !rejectReason.trim()) return;
+          operate(
+            "reviewListing",
+            {
+              id: rejectTarget.id,
+              revision: rejectTarget.revision,
+              approve: false,
+              reason: rejectReason.trim(),
+            },
+            () => {
+              setRejectTarget(null);
+              setRejectReason("");
+            },
+          );
+        }}
+      >
+        <TextArea
+          rows={4}
+          value={rejectReason}
+          onChange={(v) => setRejectReason(v)}
+          placeholder={t`填写房源退回原因（必填，卖家端可见）`}
+        />
+      </Modal>
+      <ImagePreview
+        src={previewUrl || undefined}
+        visible={!!previewUrl}
+        onVisibleChange={(visible) => {
+          if (!visible) setPreviewUrl("");
+        }}
+      />
     </>
   );
 }
 
 export function IsolatedCases({ home, pending, operate }: ReviewPanelProps) {
   const { t } = useLingui();
+  if (!home?.cases.length) {
+    return (
+      <div className="dc-panel">
+        <Empty
+          title={t`当前没有进行中的联调交易事项`}
+          description={t`在隔离联调组中产生买卖直连或经纪撮合会话后，可在此登记测试收据与交易凭据。`}
+        />
+      </div>
+    );
+  }
   return (
-    <div className="ops-listing-grid">
-      {!home?.cases.length ? (
-        <p className="sm-muted">{t`当前没有进行中的联调交易事项。`}</p>
-      ) : (
-        home.cases.map((c) => (
-          <article key={c.id} className="ops-card">
-            <h3>{c.title}</h3>
-            <div className="ops-queue-meta">
-              <span>
-                {t`事项状态`}：{c.status}
-              </span>
-              <span>
-                {t`版本`} {c.revision}
-              </span>
-              <span>
-                {t`已登记凭据`} {c.evidence.length}/4
-              </span>
+    <div className="dc-card-grid">
+      {home.cases.map((c) => (
+        <Card
+          key={c.id}
+          title={
+            <div className="dc-row-between">
+              <Title heading={5} style={{ margin: 0 }}>
+                {c.title}
+              </Title>
+              <Tag color={c.status === "completed" ? "green" : "blue"} type="light">
+                {c.status}
+              </Tag>
             </div>
-            <div className="ops-card-actions">
+          }
+          bodyStyle={{ padding: "16px 20px" }}
+        >
+          <div className="dc-stack" style={{ gap: 12 }}>
+            <div className="dc-row" style={{ gap: 8 }}>
+              <Tag color="grey" type="light" size="small">
+                {t`版本`} {c.revision}
+              </Tag>
+              <Tag color="grey" type="light" size="small">
+                {t`已登记凭据`} {c.evidence.length}/4
+              </Tag>
+            </div>
+            <div className="dc-row">
               {(["buyer", "seller"] as const).map((side) => (
                 <Button
                   key={side}
-                  variant="outline"
-                  size="sm"
+                  theme="light"
+                  size="small"
                   disabled={pending || c.status === "completed"}
                   onClick={() =>
                     operate("testReceipt", {
@@ -289,12 +298,12 @@ export function IsolatedCases({ home, pending, operate }: ReviewPanelProps) {
                 </Button>
               ))}
             </div>
-            <div className="ops-card-actions">
+            <div className="dc-row">
               {(["contract", "registration", "funds", "handover"] as const).map((kind, i) => (
                 <Button
                   key={kind}
-                  variant="outline"
-                  size="sm"
+                  theme="outline"
+                  size="small"
                   disabled={pending || c.status !== "consensus"}
                   onClick={() =>
                     operate("evidence", {
@@ -308,9 +317,9 @@ export function IsolatedCases({ home, pending, operate }: ReviewPanelProps) {
                 </Button>
               ))}
             </div>
-          </article>
-        ))
-      )}
+          </div>
+        </Card>
+      ))}
     </div>
   );
 }

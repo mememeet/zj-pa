@@ -1,28 +1,34 @@
+import { Button, Card, Descriptions, Empty, Tag, TextArea, Typography } from "@douyinfe/semi-ui-19";
 import { useLingui } from "@lingui/react/macro";
 import type { OpsDealSummary } from "@rakazo/contracts/soulmate-client";
-import { Button } from "@rakazo/ui-web";
 import { useState } from "react";
 import type { ReviewPanelProps } from "./shared";
 import { formatTime } from "./shared";
 
+const { Text, Title } = Typography;
+
 export function DealReviews({ home, pending, operate }: ReviewPanelProps) {
   const { t } = useLingui();
   return (
-    <div className="ops-section">
-      <div className="ops-status-bar">
-        <span className="ops-status-chip active">
-          {t`全部成交登记`} <span>{(home?.deals || []).length}</span>
-        </span>
-        <span className="ops-status-chip">
-          {t`待核对或结算`} <span>{home?.stats.pendingDeals || 0}</span>
-        </span>
+    <div className="dc-stack">
+      <div className="dc-row" style={{ gap: 12 }}>
+        <Tag color="grey" type="light" size="large">
+          {t`全部成交登记`} {(home?.deals || []).length}
+        </Tag>
+        <Tag color="pink" type="light" size="large">
+          {t`待核对或结算`} {home?.stats.pendingDeals || 0}
+        </Tag>
       </div>
+
       {(home?.deals || []).length === 0 ? (
-        <div className="ops-empty-state">
-          <p>{t`暂无成交登记或异议记录。`}</p>
+        <div className="dc-panel">
+          <Empty
+            title={t`暂无成交登记或异议记录`}
+            description={t`买卖双方提交成交申报或触发服务费异议后，将在此集中核对。`}
+          />
         </div>
       ) : (
-        <div className="ops-listing-grid">
+        <div className="dc-card-grid">
           {(home?.deals || []).map((deal) => (
             <DealReviewCard
               key={`${deal.id}-${deal.version}`}
@@ -56,6 +62,7 @@ function DealReviewCard({
   const [note, setNote] = useState("");
   const disputed = deal.disputed || deal.status === "disputed";
   const settled = deal.status === "paid" || deal.status === "confirmed_free";
+
   const labels = {
     proposed: t`待双方核价`,
     disputed: t`有异议，待核对`,
@@ -72,19 +79,16 @@ function DealReviewCard({
     refund_review: t`退款核对中`,
     refunded: t`已退款`,
   };
+
   function side(role: "buyer" | "seller") {
     const confirmed = deal[`${role}_confirmed`];
     const payment = deal[`${role}_payment_status`];
     const due = deal[`${role}_due_cents`];
     const dueAt = deal[`${role}_due_at`];
     const refund = deal[`${role}_refund_cents`];
-    if (refund && refund > 0)
-      return (
-        <>
-          <span>{t`待退 ¥${(refund / 100).toFixed(2)}`}</span>
-          <span className="sm-muted">{t`核对中`}</span>
-        </>
-      );
+    if (refund && refund > 0) {
+      return `${t`待退 ¥${(refund / 100).toFixed(2)}`} · ${t`核对中`}`;
+    }
     if (deal.status === "no_deal") return t`无需付款`;
     if (deal.status === "disputed" || deal.status === "proposed" || !confirmed) {
       return confirmed ? t`已确认` : t`待确认`;
@@ -93,64 +97,71 @@ function DealReviewCard({
     if (payment === "unpaid" && due && due > 0 && dueAt) {
       const amount = (due / 100).toFixed(2);
       const deadline = formatTime(dueAt);
-      return (
-        <>
-          <span>{due < deal.commission_cents ? t`待补 ¥${amount}` : t`应付 ¥${amount}`}</span>
-          <span className="sm-muted">{t`截止 ${deadline}（北京时间）`}</span>
-        </>
-      );
+      return `${due < deal.commission_cents ? t`待补 ¥${amount}` : t`应付 ¥${amount}`}（${t`截止 ${deadline}`}）`;
     }
     const status = payments[payment] || t`待核对`;
     const fee = (deal.commission_cents / 100).toFixed(2);
-    return (
-      <>
-        <span>{t`服务费 ¥${fee}`}</span>
-        <span className="sm-muted">{status}</span>
-      </>
-    );
+    return `${t`服务费 ¥${fee}`} · ${status}`;
   }
+
   return (
-    <article className="ops-card">
-      <div className="ops-section-head">
-        <h3>{deal.listing_title}</h3>
-        <span className={`ops-badge ops-badge-${settled && !disputed ? "approved" : "pending"}`}>
-          {disputed ? labels.disputed : labels[deal.status]}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <span>{t`申报总价 ${deal.deal_price_wan} 万元`}</span>
-        <span className="sm-muted">
-          {deal.target_kind === "direct_connect" ? t`买卖直连` : t`经纪人撮合`}
-        </span>
-        {deal.version && <span className="sm-muted">{t`第 ${deal.version} 版`}</span>}
-      </div>
-      {(["buyer", "seller"] as const).map((role) => (
-        <div className="flex flex-wrap gap-x-2" key={role}>
-          <span className="sm-muted">{role === "buyer" ? t`买家` : t`卖家`}</span>
-          {side(role)}
+    <Card
+      title={
+        <div className="dc-row-between">
+          <Title heading={5} style={{ margin: 0 }}>
+            {deal.listing_title}
+          </Title>
+          <Tag color={disputed ? "red" : settled ? "green" : "blue"} type="light" size="small">
+            {disputed ? labels.disputed : labels[deal.status]}
+          </Tag>
         </div>
-      ))}
-      {(disputed || deal.status === "proposed") && (
-        <div className="ops-card-actions">
-          <textarea
-            className="ops-textarea"
-            aria-label={t`协调说明`}
-            placeholder={t`请说明需要双方核对的内容`}
-            maxLength={300}
-            disabled={pending}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={pending || !note.trim()}
-            onClick={() => onRequest(note.trim(), () => setNote(""))}
-          >
-            {t`请双方重新确认`}
-          </Button>
+      }
+      bodyStyle={{ padding: "16px 20px" }}
+    >
+      <div className="dc-stack" style={{ gap: 12 }}>
+        <div className="dc-row" style={{ gap: 8 }}>
+          <Tag color="pink" type="light">
+            {t`申报总价 ${deal.deal_price_wan} 万元`}
+          </Tag>
+          <Tag color="grey" type="light" size="small">
+            {deal.target_kind === "direct_connect" ? t`买卖直连` : t`经纪人撮合`}
+          </Tag>
+          {deal.version && <Text type="tertiary" size="small">{t`第 ${deal.version} 版`}</Text>}
         </div>
-      )}
-    </article>
+
+        <Descriptions
+          size="small"
+          data={[
+            { key: t`买家`, value: side("buyer") },
+            { key: t`卖家`, value: side("seller") },
+          ]}
+        />
+
+        {(disputed || deal.status === "proposed") && (
+          <div className="dc-stack" style={{ gap: 8 }}>
+            <TextArea
+              rows={2}
+              maxCount={300}
+              disabled={pending}
+              value={note}
+              placeholder={t`请说明需要双方核对的内容`}
+              onChange={(v) => setNote(v)}
+            />
+            <div>
+              <Button
+                theme="solid"
+                type="primary"
+                size="small"
+                loading={pending}
+                disabled={!note.trim()}
+                onClick={() => onRequest(note.trim(), () => setNote(""))}
+              >
+                {t`请双方重新确认`}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }

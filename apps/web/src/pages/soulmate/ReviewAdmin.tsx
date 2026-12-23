@@ -1,7 +1,19 @@
+import {
+  IconAlertTriangle,
+  IconCheckList,
+  IconComment,
+  IconCreditCard,
+  IconExit,
+  IconHome,
+  IconIdCard,
+  IconKanban,
+  IconRefresh,
+  IconShield,
+  IconUserGroup,
+} from "@douyinfe/semi-icons";
+import { Banner, Button, Empty, Layout, Nav, Spin, Tag, Typography } from "@douyinfe/semi-ui-19";
 import { useLingui } from "@lingui/react/macro";
 import type { OpsBrokerDetail, OpsHome } from "@rakazo/contracts/soulmate-client";
-import { Button } from "@rakazo/ui-web";
-import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ContactFeedbackAdmin } from "./ContactFeedbackAdmin";
 import { bootstrap, call, onSessionExpired, sessionScope, signedIn } from "./client";
@@ -11,10 +23,14 @@ import { BrokerReviews } from "./review-admin/BrokerReviews";
 import { CreditReviews } from "./review-admin/CreditReviews";
 import { DealReviews } from "./review-admin/DealReviews";
 import { IsolatedCases, ListingReviews } from "./review-admin/ListingReviews";
+import { OpsLogin } from "./review-admin/OpsLogin";
+import type { AdminTabKey } from "./review-admin/OpsOverview";
+import { OpsOverview } from "./review-admin/OpsOverview";
 import type { BrokerFilters } from "./review-admin/shared";
-import { Login } from "./Soulmate";
 import { useCloudAction } from "./use-cloud-action";
-import "./review-admin.css";
+
+const { Header, Sider, Content } = Layout;
+const { Title, Text } = Typography;
 
 export function ReviewAdmin() {
   const { t } = useLingui();
@@ -22,14 +38,13 @@ export function ReviewAdmin() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [opsMode, setOpsMode] = useState<"production" | "isolated">("production");
   const [home, setHome] = useState<OpsHome | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    "brokers" | "listings" | "cases" | "credits" | "deals" | "newHome" | "contact" | "identity"
-  >("brokers");
+  const [activeTab, setActiveTab] = useState<AdminTabKey>("overview");
   const [panelRefresh, setPanelRefresh] = useState(0);
   const [selectedId, setSelectedId] = useState<string>("");
   const [detail, setDetail] = useState<OpsBrokerDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
+  const [collapsed, setCollapsed] = useState(false);
 
   const filtersRef = useRef({
     status: "pending",
@@ -67,9 +82,9 @@ export function ReviewAdmin() {
       let next: OpsHome;
       try {
         next = await call<OpsHome>("opsHome", merged);
-      } catch (error) {
+      } catch (err) {
         if (seq !== filterSeqRef.current) return;
-        throw error;
+        throw err;
       }
       if (seq !== filterSeqRef.current) return;
       setHome(next);
@@ -109,7 +124,7 @@ export function ReviewAdmin() {
     return unsubscribe;
   }, [load]);
 
-  const switchTab = (tab: typeof activeTab) => {
+  const switchTab = (tab: AdminTabKey) => {
     setError("");
     setActiveTab(tab);
   };
@@ -133,117 +148,193 @@ export function ReviewAdmin() {
       after?.();
     });
 
-  if (!session)
+  if (!session) {
     return (
-      <Login
-        after="/admin/soulmate/"
+      <OpsLogin
         onLogin={async () => {
           setSession(true);
           await load();
         }}
       />
     );
+  }
+
+  if (!allowed) {
+    return (
+      <div className="dc-login-page">
+        <div className="dc-denied-box">
+          {allowed === null ? (
+            <div className="dc-stack" style={{ alignItems: "center" }}>
+              <Spin size="large" />
+              <Title heading={5} style={{ margin: 0 }}>{t`正在核对运营权限`}</Title>
+              <Text type="tertiary" size="small">
+                {t`请稍候，正在校验正式运营或隔离联调运营身份。`}
+              </Text>
+            </div>
+          ) : (
+            <Empty
+              title={t`无运营工作台访问权限`}
+              description={t`请使用已获得审核权限的运营账号登录。`}
+            >
+              <Button
+                theme="solid"
+                type="primary"
+                loading={action.pending}
+                onClick={() =>
+                  action.run(async (client) => {
+                    await client.logout();
+                    setAllowed(null);
+                    setSession(false);
+                    setError("");
+                  })
+                }
+              >
+                {t`切换账号`}
+              </Button>
+            </Empty>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const panel = { home, pending: action.pending, operate };
 
+  const badgeText = (label: string, count?: number) => (
+    <span style={{ display: "inline-flex", alignItems: "center", width: "100%", gap: 8 }}>
+      <span>{label}</span>
+      {(count || 0) > 0 && <span className="dc-nav-badge">{count}</span>}
+    </span>
+  );
+
+  const tabTitles: Record<AdminTabKey, string> = {
+    overview: t`运营工作台`,
+    brokers: t`经纪人入驻审核`,
+    identity: t`实名复核`,
+    listings: t`房源审核`,
+    cases: t`联调交易事项`,
+    credits: t`信用与申诉`,
+    deals: t`成交核对`,
+    newHome: t`新房接待`,
+    contact: t`误判反馈`,
+  };
+
   return (
-    <div className="ops-shell">
-      <header className="ops-topbar">
-        <div className="ops-brand">
-          <h1>{t`安家运营审核工作台`}</h1>
-          {allowed && (
-            <span className={`ops-mode-pill ${opsMode === "isolated" ? "isolated" : ""}`}>
-              {opsMode === "isolated" ? (
-                <>
-                  {t`隔离联调模式`}
-                  <span className="ml-2">{t`无真实支付`}</span>
-                </>
-              ) : (
-                t`正式运营模式`
-              )}
-            </span>
-          )}
-        </div>
+    <Layout className="dc-layout">
+      <Sider className="dc-sider" style={{ width: collapsed ? 64 : 232 }}>
+        <Nav
+          isCollapsed={collapsed}
+          onCollapseChange={setCollapsed}
+          selectedKeys={[activeTab]}
+          onSelect={(data) => switchTab(data.itemKey as AdminTabKey)}
+          defaultOpenKeys={["audit-group", "trade-group", "channel-group"]}
+          header={{
+            children: collapsed ? (
+              <span className="dc-brand-mark" role="img" aria-label={t`安家运营工作台`}>
+                安
+              </span>
+            ) : (
+              <div className="dc-brand">
+                <span className="dc-brand-mark" aria-hidden="true">
+                  安
+                </span>
+                <div className="dc-brand-title">
+                  <strong>{t`安家运营工作台`}</strong>
+                  <span>{t`运营服务平台`}</span>
+                </div>
+              </div>
+            ),
+          }}
+          footer={{ collapseButton: true }}
+          items={[
+            {
+              itemKey: "overview",
+              text: t`运营工作台`,
+              icon: <IconKanban />,
+            },
+            {
+              itemKey: "audit-group",
+              text: t`审核中心`,
+              icon: <IconUserGroup />,
+              items: [
+                {
+                  itemKey: "brokers",
+                  text: badgeText(t`经纪人入驻审核`, home?.stats.pending),
+                  icon: <IconUserGroup />,
+                },
+                {
+                  itemKey: "identity",
+                  text: t`实名复核`,
+                  icon: <IconIdCard />,
+                },
+                {
+                  itemKey: "listings",
+                  text: badgeText(t`房源审核`, home?.stats.pendingListings),
+                  icon: <IconHome />,
+                },
+              ],
+            },
+            {
+              itemKey: "trade-group",
+              text: t`交易与风控`,
+              icon: <IconShield />,
+              items: [
+                {
+                  itemKey: "credits",
+                  text: badgeText(t`信用与申诉`, home?.stats.pendingAppeals),
+                  icon: <IconShield />,
+                },
+                {
+                  itemKey: "deals",
+                  text: badgeText(t`成交核对`, home?.stats.pendingDeals),
+                  icon: <IconCreditCard />,
+                },
+                ...(opsMode === "isolated"
+                  ? [
+                      {
+                        itemKey: "cases",
+                        text: t`联调交易事项`,
+                        icon: <IconAlertTriangle />,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            {
+              itemKey: "channel-group",
+              text: t`渠道与治理`,
+              icon: <IconCheckList />,
+              items: [
+                {
+                  itemKey: "newHome",
+                  text: t`新房接待`,
+                  icon: <IconCheckList />,
+                },
+                {
+                  itemKey: "contact",
+                  text: t`误判反馈`,
+                  icon: <IconComment />,
+                },
+              ],
+            },
+          ]}
+        />
+      </Sider>
 
-        {allowed && (
-          <div className="ops-top-actions">
-            <nav className="ops-tabs" aria-label={t`审核模块切换`}>
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "brokers" ? "active" : ""}`}
-                onClick={() => switchTab("brokers")}
-              >
-                {t`经纪人入驻审核`}
-                {(home?.stats.pending || 0) > 0 && (
-                  <span className="ops-count">{home?.stats.pending}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "identity" ? "active" : ""}`}
-                onClick={() => switchTab("identity")}
-              >
-                {t`实名复核`}
-              </button>
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "listings" ? "active" : ""}`}
-                onClick={() => switchTab("listings")}
-              >
-                {t`房源审核`}
-                {(home?.stats.pendingListings || 0) > 0 && (
-                  <span className="ops-count">{home?.stats.pendingListings}</span>
-                )}
-              </button>
-              {opsMode === "isolated" && (
-                <button
-                  type="button"
-                  className={`ops-tab ${activeTab === "cases" ? "active" : ""}`}
-                  onClick={() => switchTab("cases")}
-                >
-                  {t`联调交易事项`}
-                </button>
-              )}
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "credits" ? "active" : ""}`}
-                onClick={() => switchTab("credits")}
-              >
-                {t`信用与申诉`}
-                {(home?.stats.pendingAppeals || 0) > 0 && (
-                  <span className="ops-count">{home?.stats.pendingAppeals}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "deals" ? "active" : ""}`}
-                onClick={() => switchTab("deals")}
-              >
-                {t`成交核对`}
-                {(home?.stats.pendingDeals || 0) > 0 && (
-                  <span className="ops-count">{home?.stats.pendingDeals}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "newHome" ? "active" : ""}`}
-                onClick={() => switchTab("newHome")}
-              >
-                {t`新房接待`}
-              </button>
-              <button
-                type="button"
-                className={`ops-tab ${activeTab === "contact" ? "active" : ""}`}
-                onClick={() => switchTab("contact")}
-              >
-                {t`误判反馈`}
-              </button>
-            </nav>
-
+      <Layout>
+        <Header className="dc-header">
+          <div className="dc-header-left">
+            <h1 className="dc-header-title">{tabTitles[activeTab]}</h1>
+            <Tag color={opsMode === "isolated" ? "blue" : "green"} type="light" shape="circle">
+              {opsMode === "isolated" ? t`隔离联调模式 · 无真实支付` : t`正式运营模式`}
+            </Tag>
+          </div>
+          <div className="dc-header-actions">
             <Button
-              variant="outline"
-              size="sm"
-              disabled={action.pending}
+              theme="light"
+              type="tertiary"
+              icon={<IconRefresh />}
+              loading={action.pending}
               onClick={() => {
                 setError("");
                 if (
@@ -257,12 +348,12 @@ export function ReviewAdmin() {
                 }
               }}
             >
-              <RefreshCw size={14} />
               {t`刷新`}
             </Button>
             <Button
-              variant="outline"
-              size="sm"
+              theme="borderless"
+              type="tertiary"
+              icon={<IconExit />}
               disabled={action.pending}
               onClick={() =>
                 action.run(async (client) => {
@@ -278,42 +369,18 @@ export function ReviewAdmin() {
               {t`切换账号`}
             </Button>
           </div>
-        )}
-      </header>
+        </Header>
 
-      {error && (
-        <div className="ops-banner-error" role="alert">
-          {error}
-        </div>
-      )}
-
-      {!allowed ? (
-        <div className="ops-denied">
-          <h2>{allowed === null ? t`正在核对运营权限` : t`无审核工作台访问权限`}</h2>
-          <p className="sm-muted">
-            {allowed === null
-              ? t`请稍候，正在校验正式运营或隔离联调运营身份。`
-              : t`请使用已获得审核权限的运营账号登录。`}
-          </p>
-          {allowed === false && (
-            <Button
-              variant="outline"
-              disabled={action.pending}
-              onClick={() =>
-                action.run(async (client) => {
-                  await client.logout();
-                  setAllowed(null);
-                  setSession(false);
-                  setError("");
-                })
-              }
-            >
-              {t`切换账号`}
-            </Button>
+        <Content className="dc-content">
+          {error && (
+            <div style={{ marginBottom: 16 }}>
+              <Banner type="danger" description={error} onClose={() => setError("")} />
+            </div>
           )}
-        </div>
-      ) : (
-        <main className="ops-main">
+
+          {activeTab === "overview" && (
+            <OpsOverview home={home} opsMode={opsMode} onNavigate={switchTab} />
+          )}
           {activeTab === "identity" && (
             <IdentityReviews key={sessionScope()} refresh={panelRefresh} request={call} />
           )}
@@ -333,8 +400,8 @@ export function ReviewAdmin() {
           {activeTab === "cases" && opsMode === "isolated" && <IsolatedCases {...panel} />}
           <CreditReviews {...panel} active={activeTab === "credits"} />
           {activeTab === "deals" && <DealReviews {...panel} />}
-        </main>
-      )}
-    </div>
+        </Content>
+      </Layout>
+    </Layout>
   );
 }

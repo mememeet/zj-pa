@@ -8,7 +8,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { MarkdownChrome } from "../../components/messages/markdown-copy";
-import { ReviewAdmin } from "./ReviewAdmin";
 import { Soulmate } from "./Soulmate";
 import "../../styles.css";
 import "./soulmate.css";
@@ -44,7 +43,7 @@ createRoot(document.getElementById("root")!).render(
                   alwaysOpen: (site) => `始终打开 ${site}`,
                 }}
               >
-                {location.pathname.startsWith("/admin/soulmate/") ? <ReviewAdmin /> : <Soulmate />}
+                <Soulmate />
               </MarkdownLinkPromptProvider>
             </MarkdownChrome>
           </QueryClientProvider>

@@ -1,13 +1,29 @@
+import { IconCopy, IconExternalOpen, IconHistory } from "@douyinfe/semi-icons";
+import {
+  Button,
+  Card,
+  Checkbox,
+  CheckboxGroup,
+  Collapsible,
+  Descriptions,
+  Divider,
+  Radio,
+  RadioGroup,
+  Tag,
+  TextArea,
+  Timeline,
+  Toast,
+  Typography,
+} from "@douyinfe/semi-ui-19";
 import { useLingui } from "@lingui/react/macro";
-import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type { BrokerReturnField, OpsBrokerDetail } from "@rakazo/contracts/soulmate-client";
-import { Button } from "@rakazo/ui-web";
-import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { AffectedClients } from "../IdentityReviews";
 import { BrokerMaterials } from "./BrokerMaterials";
 import type { ReviewPanelProps } from "./shared";
 import { formatTime, RISK_LABELS, STATUS_LABELS } from "./shared";
+
+const { Text, Title } = Typography;
 
 const CERT_LABELS: Record<string, string> = {
   national_broker: "全国房地产经纪人职业资格证",
@@ -42,6 +58,20 @@ const DECISION_LABELS: Record<string, string> = {
   restored: "恢复资格",
 };
 
+const STATUS_TAG_COLOR: Record<string, "blue" | "green" | "orange" | "red" | "grey"> = {
+  pending: "blue",
+  approved: "green",
+  returned: "orange",
+  rejected: "red",
+  suspended: "red",
+};
+
+const RISK_TAG_COLOR: Record<string, "green" | "orange" | "red"> = {
+  low: "green",
+  medium: "orange",
+  high: "red",
+};
+
 type BrokerDossierProps = Pick<ReviewPanelProps, "operate" | "pending"> & {
   detail: OpsBrokerDetail;
   onError: (message: string) => void;
@@ -56,525 +86,520 @@ export function BrokerDossier({ detail, pending, operate, onError }: BrokerDossi
   const [returnFields, setReturnFields] = useState<BrokerReturnField[]>([]);
   const [suspendReason, setSuspendReason] = useState("");
   const [showAudit, setShowAudit] = useState(false);
-  const [copied, setCopied] = useState<{ text: string } | null>(null);
-  useTimeout(() => setCopied(null), copied ? 1800 : null, copied);
-  const toggleReturnField = (field: BrokerReturnField) => {
-    setReturnFields((prev) =>
-      prev.includes(field) ? prev.filter((x) => x !== field) : [...prev, field],
-    );
-  };
 
   const copyValue = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied({ text });
+      Toast.success(t`已复制到剪贴板`);
     } catch {
       onError(t`复制失败，请手动复制。`);
     }
   };
+
   const { broker } = detail;
   const verification = broker.verification;
+
+  const verifyBadge = (status?: string, skipText?: string) => {
+    if (status === "skipped")
+      return (
+        <Tag color="green" type="light" size="small">
+          {skipText || t`免检`}
+        </Tag>
+      );
+    if (status === "passed")
+      return (
+        <Tag color="green" type="light" size="small">
+          {t`通过`}
+        </Tag>
+      );
+    if (status === "warning")
+      return (
+        <Tag color="orange" type="light" size="small">
+          {t`需关注`}
+        </Tag>
+      );
+    return (
+      <Tag color="red" type="light" size="small">
+        {t`未通过`}
+      </Tag>
+    );
+  };
+
+  const factData = [
+    {
+      key: t`脱敏身份证号 / 有效期`,
+      value: (
+        <span className="dc-row" style={{ gap: 6 }}>
+          <span>{broker.id_card_masked || "—"}</span>
+          {broker.id_card_valid_until && <Text type="tertiary">{broker.id_card_valid_until}</Text>}
+        </span>
+      ),
+    },
+    {
+      key: t`联系电话 / 从业年限`,
+      value: (
+        <span className="dc-row" style={{ gap: 6 }}>
+          <span>{broker.phone || "—"}</span>
+          {broker.years_experience != null && (
+            <Text type="tertiary">{t`${broker.years_experience}年`}</Text>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: t`行业资格证类型`,
+      value: CERT_LABELS[broker.cert_type || ""] || broker.cert_type || "—",
+    },
+    {
+      key: t`资格证书编号 / 有效期`,
+      value: (
+        <span className="dc-row" style={{ gap: 6 }}>
+          <span>
+            {broker.cert_no || broker.verification_ref || "—"}
+            {broker.cert_valid_until ? ` (${broker.cert_valid_until})` : ""}
+          </span>
+          {broker.cert_no && (
+            <Button
+              size="small"
+              theme="borderless"
+              icon={<IconCopy />}
+              onClick={() => void copyValue(broker.cert_no || "")}
+            >
+              {t`复制`}
+            </Button>
+          )}
+        </span>
+      ),
+    },
+    ...(broker.broker_type === "agency"
+      ? [
+          {
+            key: t`所属经纪机构 / 门店`,
+            value: (
+              <span className="dc-row" style={{ gap: 6 }}>
+                <span>{broker.organization || "—"}</span>
+                {broker.store_name && <Text type="tertiary">{broker.store_name}</Text>}
+              </span>
+            ),
+          },
+          {
+            key: t`统一社会信用代码 / 备案号`,
+            value: (
+              <span className="dc-row" style={{ gap: 6 }}>
+                <span>{broker.license_credit_code || "—"}</span>
+                {broker.filing_no && <Text type="tertiary">{t`备案 ${broker.filing_no}`}</Text>}
+                {broker.license_credit_code && (
+                  <Button
+                    size="small"
+                    theme="borderless"
+                    icon={<IconCopy />}
+                    onClick={() => void copyValue(broker.license_credit_code || "")}
+                  >
+                    {t`复制`}
+                  </Button>
+                )}
+              </span>
+            ),
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <>
-      <div className="ops-dossier-head">
-        <div>
-          <div className="ops-dossier-title">
-            <h2>{broker.name}</h2>
-            <span className="ops-badge">
-              {broker.broker_type === "individual" ? t`个人经纪人` : t`房产中介`}
-            </span>
-            <span className={`ops-badge ops-badge-${broker.status}`}>
-              {STATUS_LABELS[broker.status] || broker.status}
-            </span>
-            {verification?.risk_level && (
-              <span
-                className={`ops-badge ${
-                  verification.risk_level === "high"
-                    ? "ops-badge-high"
-                    : verification.risk_level === "medium"
-                      ? "ops-badge-warning"
-                      : "ops-badge-approved"
-                }`}
-              >
-                {t`机审`}：{RISK_LABELS[verification.risk_level]}
-              </span>
-            )}
-          </div>
-          <div className="ops-queue-meta mt-1.5">
-            <span>{broker.city}</span>
-            {broker.service_area && <span>{broker.service_area}</span>}
-            <span>
-              {t`提交轮次`} #{broker.submission_count || 1}
-            </span>
-            <span>
-              {t`提交时间`} {formatTime(broker.submitted_at || broker.applied_at)}
-            </span>
-            {broker.reviewed_at && (
-              <span>
-                {t`最近审核`} {formatTime(broker.reviewed_at)}
-              </span>
-            )}
-          </div>
+    <div className="dc-stack" style={{ gap: 20 }}>
+      {/* Header summary */}
+      <div>
+        <div className="dc-row" style={{ marginBottom: 8 }}>
+          <Title heading={4} style={{ margin: 0 }}>
+            {broker.name}
+          </Title>
+          <Tag color="grey" type="light">
+            {broker.broker_type === "individual" ? t`个人经纪人` : t`房产中介`}
+          </Tag>
+          <Tag color={STATUS_TAG_COLOR[broker.status] || "grey"} type="light">
+            {STATUS_LABELS[broker.status] || broker.status}
+          </Tag>
+          {verification?.risk_level && (
+            <Tag color={RISK_TAG_COLOR[verification.risk_level] || "grey"} type="light">
+              {t`机审`}：{RISK_LABELS[verification.risk_level]}
+            </Tag>
+          )}
         </div>
+        <Text type="tertiary" size="small">
+          {[
+            broker.city,
+            broker.service_area,
+            t`提交轮次 #${broker.submission_count || 1}`,
+            `${t`提交时间`} ${formatTime(broker.submitted_at || broker.applied_at)}`,
+            broker.reviewed_at ? `${t`最近审核`} ${formatTime(broker.reviewed_at)}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Text>
       </div>
 
       <AffectedClients clients={detail.affectedClients} />
-      <div className="ops-section">
-        <div className="ops-section-head">
-          <h3>{t`前台机审初核报告`}</h3>
-          <div className="ops-queue-meta">
-            {verification?.provider ? (
-              <>
-                <span>
-                  {t`核验通道`}：{verification.provider}
-                </span>
-                <span>{formatTime(verification.checked_at)}</span>
-              </>
-            ) : (
-              t`旧版入驻提交（无机审结构化报告）`
-            )}
-          </div>
+
+      {/* 1. Machine verification report */}
+      <div className="dc-stack" style={{ gap: 10 }}>
+        <div className="dc-row-between">
+          <Title heading={6} style={{ margin: 0 }}>
+            {t`前台机审初核报告`}
+          </Title>
+          <Text type="tertiary" size="small">
+            {verification?.provider
+              ? `${t`核验通道`}：${verification.provider} · ${formatTime(verification.checked_at)}`
+              : t`旧版入驻提交（无机审结构化报告）`}
+          </Text>
         </div>
+
         {verification?.identity ? (
-          <div className="ops-verify-grid">
-            <div className="ops-verify-tile">
-              <div className="ops-verify-tile-head">
-                <span>{t`身份证与实人核验`}</span>
-                <span
-                  className={`ops-badge ${
-                    verification.identity.status === "passed"
-                      ? "ops-badge-approved"
-                      : verification.identity.status === "warning"
-                        ? "ops-badge-warning"
-                        : "ops-badge-high"
-                  }`}
-                >
-                  {verification.identity.status === "passed"
-                    ? t`通过`
-                    : verification.identity.status === "warning"
-                      ? t`需关注`
-                      : t`未通过`}
-                </span>
+          <div className="dc-verify-grid">
+            <Card bodyStyle={{ padding: 14 }} style={{ background: "var(--dc-canvas)" }}>
+              <div className="dc-row-between" style={{ marginBottom: 10 }}>
+                <Text strong size="small">{t`身份证与实人核验`}</Text>
+                {verifyBadge(verification.identity.status)}
               </div>
-              <ul className="ops-check-list">
+              <ul className="dc-check-list">
                 {(verification.identity.checks || []).map((c) => (
                   <li key={c.code}>
-                    <span className={`ops-dot ops-dot-${c.status}`} />
+                    <span className={`dc-dot dc-dot-${c.status}`} />
                     <span>
                       <strong>{c.label}</strong>：{c.detail}
                     </span>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
 
-            <div className="ops-verify-tile">
-              <div className="ops-verify-tile-head">
-                <span>{t`行业资格证核验`}</span>
-                <span
-                  className={`ops-badge ${
-                    verification.qualification?.status === "passed"
-                      ? "ops-badge-approved"
-                      : verification.qualification?.status === "warning"
-                        ? "ops-badge-warning"
-                        : "ops-badge-high"
-                  }`}
-                >
-                  {verification.qualification?.status === "passed"
-                    ? t`通过`
-                    : verification.qualification?.status === "warning"
-                      ? t`需人工复核`
-                      : t`未通过`}
-                </span>
+            <Card bodyStyle={{ padding: 14 }} style={{ background: "var(--dc-canvas)" }}>
+              <div className="dc-row-between" style={{ marginBottom: 10 }}>
+                <Text strong size="small">{t`行业资格证核验`}</Text>
+                {verifyBadge(verification.qualification?.status)}
               </div>
-              <ul className="ops-check-list">
+              <ul className="dc-check-list">
                 {(verification.qualification?.checks || []).map((c) => (
                   <li key={c.code}>
-                    <span className={`ops-dot ops-dot-${c.status}`} />
+                    <span className={`dc-dot dc-dot-${c.status}`} />
                     <span>
                       <strong>{c.label}</strong>：{c.detail}
                     </span>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
 
-            <div className="ops-verify-tile">
-              <div className="ops-verify-tile-head">
-                <span>{t`中介机构资质核验`}</span>
-                <span
-                  className={`ops-badge ${
-                    verification.agency?.status === "passed" ||
-                    verification.agency?.status === "skipped"
-                      ? "ops-badge-approved"
-                      : verification.agency?.status === "warning"
-                        ? "ops-badge-warning"
-                        : "ops-badge-high"
-                  }`}
-                >
-                  {verification.agency?.status === "skipped"
-                    ? t`个人免检`
-                    : verification.agency?.status === "passed"
-                      ? t`通过`
-                      : verification.agency?.status === "warning"
-                        ? t`需关注`
-                        : t`未通过`}
-                </span>
+            <Card bodyStyle={{ padding: 14 }} style={{ background: "var(--dc-canvas)" }}>
+              <div className="dc-row-between" style={{ marginBottom: 10 }}>
+                <Text strong size="small">{t`中介机构资质核验`}</Text>
+                {verifyBadge(verification.agency?.status, t`个人免检`)}
               </div>
-              <ul className="ops-check-list">
+              <ul className="dc-check-list">
                 {(verification.agency?.checks || []).map((c) => (
                   <li key={c.code}>
-                    <span className={`ops-dot ops-dot-${c.status}`} />
+                    <span className={`dc-dot dc-dot-${c.status}`} />
                     <span>
                       <strong>{c.label}</strong>：{c.detail}
                     </span>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           </div>
         ) : (
-          <p className="sm-muted">
+          <Text type="tertiary" size="small">
             {t`该申请由旧版简表提交，核验凭据`}：{broker.verification_ref || "—"}
-          </p>
+          </Text>
         )}
       </div>
 
-      {/* 2. Profile & Credentials + Official Lookup Links */}
-      <div className="ops-section">
-        <div className="ops-section-head">
-          <h3>{t`执业档案与官方核验入口`}</h3>
-        </div>
-        <div className="ops-facts-grid">
-          <div className="ops-fact">
-            <span className="ops-fact-label">{t`脱敏身份证号 / 有效期`}</span>
-            <span className="ops-fact-val">
-              {broker.id_card_masked || "—"}
-              {broker.id_card_valid_until && (
-                <span className="sm-muted">{broker.id_card_valid_until}</span>
-              )}
-            </span>
-          </div>
-          <div className="ops-fact">
-            <span className="ops-fact-label">{t`联系电话 / 从业年限`}</span>
-            <span className="ops-fact-val">
-              {broker.phone || "—"}
-              {broker.years_experience != null && (
-                <span className="sm-muted">{t`${broker.years_experience}年`}</span>
-              )}
-            </span>
-          </div>
-          <div className="ops-fact">
-            <span className="ops-fact-label">{t`行业资格证类型`}</span>
-            <span className="ops-fact-val">
-              {CERT_LABELS[broker.cert_type || ""] || broker.cert_type || "—"}
-            </span>
-          </div>
-          <div className="ops-fact">
-            <span className="ops-fact-label">{t`资格证书编号 / 有效期`}</span>
-            <span className="ops-fact-val">
-              {broker.cert_no || broker.verification_ref || "—"}
-              {broker.cert_valid_until ? ` (${broker.cert_valid_until})` : ""}
-              {broker.cert_no && (
-                <button
-                  type="button"
-                  className="ops-copy-btn"
-                  onClick={() => void copyValue(broker.cert_no || "")}
-                >
-                  {copied?.text === broker.cert_no ? t`已复制` : t`复制编号`}
-                </button>
-              )}
-            </span>
-          </div>
-          {broker.broker_type === "agency" && (
-            <>
-              <div className="ops-fact">
-                <span className="ops-fact-label">{t`所属经纪机构 / 门店`}</span>
-                <span className="ops-fact-val">
-                  {broker.organization || "—"}
-                  {broker.store_name && <span className="sm-muted">{broker.store_name}</span>}
-                </span>
-              </div>
-              <div className="ops-fact">
-                <span className="ops-fact-label">{t`统一社会信用代码 / 备案号`}</span>
-                <span className="ops-fact-val">
-                  {broker.license_credit_code || "—"}
-                  {broker.filing_no && (
-                    <span className="sm-muted">{t`备案 ${broker.filing_no}`}</span>
-                  )}
-                  {broker.license_credit_code && (
-                    <button
-                      type="button"
-                      className="ops-copy-btn"
-                      onClick={() => void copyValue(broker.license_credit_code || "")}
-                    >
-                      {copied?.text === broker.license_credit_code ? t`已复制` : t`复制代码`}
-                    </button>
-                  )}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="ops-links">
-          <a
-            className="ops-ext-link"
-            href="https://www.cpta.com.cn/"
-            target="_blank"
-            rel="noreferrer"
+      {/* 2. Profile & official lookup links */}
+      <div className="dc-stack" style={{ gap: 10 }}>
+        <Title heading={6} style={{ margin: 0 }}>
+          {t`执业档案与官方核验入口`}
+        </Title>
+        <Card bodyStyle={{ padding: "14px 18px" }}>
+          <Descriptions data={factData} row size="small" />
+        </Card>
+        <div className="dc-row">
+          <Button
+            size="small"
+            theme="light"
+            type="secondary"
+            icon={<IconExternalOpen />}
+            onClick={() => window.open("https://www.cpta.com.cn/", "_blank", "noopener,noreferrer")}
           >
-            <ExternalLink size={12} />
             {t`在中国人事考试网核验证书`}
-          </a>
-          <a
-            className="ops-ext-link"
-            href="https://www.cirea.org.cn/"
-            target="_blank"
-            rel="noreferrer"
+          </Button>
+          <Button
+            size="small"
+            theme="light"
+            type="secondary"
+            icon={<IconExternalOpen />}
+            onClick={() =>
+              window.open("https://www.cirea.org.cn/", "_blank", "noopener,noreferrer")
+            }
           >
-            <ExternalLink size={12} />
             {t`在中房学查验执业信用档案`}
-          </a>
+          </Button>
           {broker.broker_type === "agency" && (
-            <a
-              className="ops-ext-link"
-              href="https://www.gsxt.gov.cn/"
-              target="_blank"
-              rel="noreferrer"
+            <Button
+              size="small"
+              theme="light"
+              type="secondary"
+              icon={<IconExternalOpen />}
+              onClick={() =>
+                window.open("https://www.gsxt.gov.cn/", "_blank", "noopener,noreferrer")
+              }
             >
-              <ExternalLink size={12} />
               {t`国家企业信用信息公示系统`}
-            </a>
+            </Button>
           )}
         </div>
       </div>
 
+      {/* 3. Materials */}
       <BrokerMaterials broker={broker} onError={onError} />
-      <div className="ops-section">
-        <div className="ops-section-head">
-          <h3>{t`运营终审操作`}</h3>
-        </div>
+
+      <Divider margin="4px" />
+
+      {/* 4. Final review decision */}
+      <div className="dc-stack" style={{ gap: 12 }}>
+        <Title heading={6} style={{ margin: 0 }}>
+          {t`运营终审操作`}
+        </Title>
 
         {broker.status === "pending" && broker.account_id && (
-          <div className="ops-decision-box">
-            <div className="ops-decision-modes">
-              <button
+          <Card bodyStyle={{ padding: 16 }} style={{ background: "var(--dc-canvas)" }}>
+            <div className="dc-stack" style={{ gap: 12 }}>
+              <RadioGroup
                 type="button"
-                className={`ops-mode-btn ${decisionMode === "approved" ? "active" : ""}`}
-                onClick={() => setDecisionMode("approved")}
-              >
-                {t`审核通过`}
-              </button>
-              <button
-                type="button"
-                className={`ops-mode-btn ${decisionMode === "returned" ? "active" : ""}`}
-                onClick={() => setDecisionMode("returned")}
-              >
-                {t`退回补正`}
-              </button>
-              <button
-                type="button"
-                className={`ops-mode-btn danger ${decisionMode === "rejected" ? "active" : ""}`}
-                onClick={() => setDecisionMode("rejected")}
-              >
-                {t`拒绝入驻`}
-              </button>
-            </div>
-
-            {decisionMode === "returned" && (
-              <>
-                <div>
-                  <span className="ops-fact-label">{t`勾选需要经纪人补正的具体项目`}</span>
-                  <div className="ops-return-checks" style={{ marginTop: 6 }}>
-                    {RETURN_FIELD_OPTIONS.filter(
-                      (opt) =>
-                        broker.broker_type === "agency" ||
-                        !["business_license", "agency_filing", "employment_proof"].includes(
-                          opt.key,
-                        ),
-                    ).map((opt) => (
-                      <label key={opt.key} className="ops-return-check">
-                        <input
-                          type="checkbox"
-                          checked={returnFields.includes(opt.key)}
-                          onChange={() => toggleReturnField(opt.key)}
-                        />
-                        {opt.label}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-                <div className="ops-quick-reasons">
-                  {QUICK_REASONS.map((tpl) => (
-                    <button
-                      key={tpl}
-                      type="button"
-                      className="ops-quick-chip"
-                      onClick={() => setDecisionReason((prev) => (prev ? `${prev}\n${tpl}` : tpl))}
-                    >
-                      + {tpl.slice(0, 18)}…
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-
-            <textarea
-              className="ops-textarea"
-              value={decisionReason}
-              onChange={(e) => setDecisionReason(e.target.value)}
-              placeholder={
-                decisionMode === "approved"
-                  ? t`填写核验渠道与复核依据`
-                  : decisionMode === "returned"
-                    ? t`请填写明确退回补正说明（必填，经纪人端直接可见）`
-                    : t`请填写拒绝入驻原因（必填，例如：涉嫌虚假证件或行业失信）`
-              }
-            />
-
-            <div>
-              <Button
-                disabled={pending || !decisionReason.trim()}
-                onClick={() =>
-                  operate("reviewBroker", {
-                    id: broker.account_id,
-                    decision: decisionMode,
-                    reason: decisionReason.trim(),
-                    returnFields: decisionMode === "returned" ? returnFields : [],
-                  })
+                value={decisionMode}
+                onChange={(e) =>
+                  setDecisionMode(e.target.value as "approved" | "returned" | "rejected")
                 }
               >
-                {decisionMode === "approved"
-                  ? t`确认审核通过`
-                  : decisionMode === "returned"
-                    ? t`确认退回补正`
-                    : t`确认拒绝入驻`}
-              </Button>
+                <Radio value="approved">{t`审核通过`}</Radio>
+                <Radio value="returned">{t`退回补正`}</Radio>
+                <Radio value="rejected">{t`拒绝入驻`}</Radio>
+              </RadioGroup>
+
+              {decisionMode === "returned" && (
+                <>
+                  <div>
+                    <Text
+                      type="tertiary"
+                      size="small"
+                      style={{ display: "block", marginBottom: 8 }}
+                    >
+                      {t`勾选需要经纪人补正的具体项目`}
+                    </Text>
+                    <CheckboxGroup
+                      direction="horizontal"
+                      value={returnFields}
+                      onChange={(vals) => setReturnFields(vals as BrokerReturnField[])}
+                    >
+                      {RETURN_FIELD_OPTIONS.filter(
+                        (opt) =>
+                          broker.broker_type === "agency" ||
+                          !["business_license", "agency_filing", "employment_proof"].includes(
+                            opt.key,
+                          ),
+                      ).map((opt) => (
+                        <Checkbox key={opt.key} value={opt.key}>
+                          {opt.label}
+                        </Checkbox>
+                      ))}
+                    </CheckboxGroup>
+                  </div>
+                  <div className="dc-quick-chips">
+                    {QUICK_REASONS.map((tpl) => (
+                      <Tag
+                        key={tpl}
+                        color="grey"
+                        type="light"
+                        style={{ cursor: "pointer" }}
+                        onClick={() =>
+                          setDecisionReason((prev) => (prev ? `${prev}\n${tpl}` : tpl))
+                        }
+                      >
+                        + {tpl.slice(0, 18)}…
+                      </Tag>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <TextArea
+                rows={3}
+                value={decisionReason}
+                onChange={(v) => setDecisionReason(v)}
+                placeholder={
+                  decisionMode === "approved"
+                    ? t`填写核验渠道与复核依据`
+                    : decisionMode === "returned"
+                      ? t`请填写明确退回补正说明（必填，经纪人端直接可见）`
+                      : t`请填写拒绝入驻原因（必填，例如：涉嫌虚假证件或行业失信）`
+                }
+              />
+
+              <div>
+                <Button
+                  theme="solid"
+                  type={decisionMode === "rejected" ? "danger" : "primary"}
+                  loading={pending}
+                  disabled={!decisionReason.trim()}
+                  onClick={() =>
+                    operate("reviewBroker", {
+                      id: broker.account_id,
+                      decision: decisionMode,
+                      reason: decisionReason.trim(),
+                      returnFields: decisionMode === "returned" ? returnFields : [],
+                    })
+                  }
+                >
+                  {decisionMode === "approved"
+                    ? t`确认审核通过`
+                    : decisionMode === "returned"
+                      ? t`确认退回补正`
+                      : t`确认拒绝入驻`}
+                </Button>
+              </div>
             </div>
-          </div>
+          </Card>
         )}
 
         {broker.status === "approved" && broker.account_id && (
-          <div className="ops-decision-box">
-            <span className="ops-fact-label">
-              {t`该经纪人已通过认证。如发现违规或资质失效，可暂停其接单与服务权限：`}
-            </span>
-            <textarea
-              className="ops-textarea"
-              value={suspendReason}
-              onChange={(e) => setSuspendReason(e.target.value)}
-              placeholder={t`填写暂停资格原因（必填）`}
-            />
-            <div>
-              <Button
-                variant="outline"
-                disabled={pending || !suspendReason.trim()}
-                onClick={() =>
-                  operate("reviewBroker", {
-                    id: broker.account_id,
-                    decision: "suspended",
-                    reason: suspendReason.trim(),
-                  })
-                }
-              >
-                {t`暂停经纪资格`}
-              </Button>
+          <Card bodyStyle={{ padding: 16 }} style={{ background: "var(--dc-canvas)" }}>
+            <div className="dc-stack" style={{ gap: 12 }}>
+              <Text type="tertiary" size="small">
+                {t`该经纪人已通过认证。如发现违规或资质失效，可暂停其接单与服务权限：`}
+              </Text>
+              <TextArea
+                rows={2}
+                value={suspendReason}
+                onChange={(v) => setSuspendReason(v)}
+                placeholder={t`填写暂停资格原因（必填）`}
+              />
+              <div>
+                <Button
+                  type="danger"
+                  theme="light"
+                  loading={pending}
+                  disabled={!suspendReason.trim()}
+                  onClick={() =>
+                    operate("reviewBroker", {
+                      id: broker.account_id,
+                      decision: "suspended",
+                      reason: suspendReason.trim(),
+                    })
+                  }
+                >
+                  {t`暂停经纪资格`}
+                </Button>
+              </div>
             </div>
-          </div>
+          </Card>
         )}
 
         {broker.status === "suspended" && broker.account_id && (
-          <div className="ops-decision-box">
-            <p style={{ margin: 0 }}>
-              {t`当前暂停原因`}：{broker.review_note || "—"}
-            </p>
-            <div>
-              <Button
-                disabled={pending}
-                onClick={() =>
-                  operate("reviewBroker", {
-                    id: broker.account_id,
-                    decision: "restored",
-                    reason: "运营复核恢复经纪服务资格",
-                  })
-                }
-              >
-                {t`恢复经纪资格`}
-              </Button>
+          <Card bodyStyle={{ padding: 16 }} style={{ background: "var(--dc-canvas)" }}>
+            <div className="dc-stack" style={{ gap: 12 }}>
+              <Text>
+                <strong>{t`当前暂停原因`}：</strong>
+                {broker.review_note || "—"}
+              </Text>
+              <div>
+                <Button
+                  theme="solid"
+                  type="primary"
+                  loading={pending}
+                  onClick={() =>
+                    operate("reviewBroker", {
+                      id: broker.account_id,
+                      decision: "restored",
+                      reason: "运营复核恢复经纪服务资格",
+                    })
+                  }
+                >
+                  {t`恢复经纪资格`}
+                </Button>
+              </div>
             </div>
-          </div>
+          </Card>
         )}
 
         {(broker.status === "returned" || broker.status === "rejected") && (
-          <div className="ops-decision-box">
-            <p style={{ margin: 0 }}>
-              <strong>{broker.status === "returned" ? t`当前退回说明` : t`拒绝原因`}：</strong>
-              {broker.review_note || "—"}
-            </p>
-            {!!broker.return_fields?.length && (
-              <p className="sm-muted" style={{ margin: 0 }}>
-                {t`指定补正项`}：
-                {broker.return_fields
-                  .map((f) => RETURN_FIELD_OPTIONS.find((x) => x.key === f)?.label || f)
-                  .join("、")}
-              </p>
-            )}
-          </div>
+          <Card bodyStyle={{ padding: 16 }} style={{ background: "var(--dc-canvas)" }}>
+            <div className="dc-stack" style={{ gap: 6 }}>
+              <Text>
+                <strong>{broker.status === "returned" ? t`当前退回说明` : t`拒绝原因`}：</strong>
+                {broker.review_note || "—"}
+              </Text>
+              {!!broker.return_fields?.length && (
+                <Text type="tertiary" size="small">
+                  {t`指定补正项`}：
+                  {broker.return_fields
+                    .map((f) => RETURN_FIELD_OPTIONS.find((x) => x.key === f)?.label || f)
+                    .join("、")}
+                </Text>
+              )}
+            </div>
+          </Card>
         )}
       </div>
 
-      {/* 5. Collapsible Audit Log & Submission History */}
-      <div className="ops-section">
-        <div className="ops-section-head">
-          <h3>
-            {t`审核留痕与提交历史`} ({detail.events.length || 0} {t`条审核`} /{" "}
-            {detail.history.length || 0} {t`次提交`})
-          </h3>
-          <button
-            type="button"
-            className="ops-audit-toggle"
+      {/* 5. Collapsible audit trail */}
+      <div className="dc-stack" style={{ gap: 10 }}>
+        <div className="dc-row-between">
+          <Title heading={6} style={{ margin: 0 }}>
+            {t`审核留痕与提交历史`}（{detail.events.length || 0} {t`条审核`} /{" "}
+            {detail.history.length || 0} {t`次提交`}）
+          </Title>
+          <Button
+            size="small"
+            theme="borderless"
+            icon={<IconHistory />}
             onClick={() => setShowAudit((v) => !v)}
           >
             {showAudit ? t`收起记录` : t`展开记录`}
-          </button>
+          </Button>
         </div>
-
-        {showAudit && (
-          <div className="ops-timeline">
-            {(detail.events || []).map((ev) => (
-              <div key={ev.id} className="ops-timeline-item">
-                <div>
-                  <strong>{DECISION_LABELS[ev.decision] || ev.decision}</strong>{" "}
-                  <span className="sm-muted">{formatTime(ev.created_at)}</span>
-                </div>
-                {ev.reason && <div>{ev.reason}</div>}
-                {!!ev.meta?.return_fields?.length && (
-                  <div className="sm-muted">
-                    {t`补正项`}：
-                    {ev.meta.return_fields
-                      .map((f) => RETURN_FIELD_OPTIONS.find((x) => x.key === f)?.label || f)
-                      .join("、")}
+        <Collapsible isOpen={showAudit}>
+          <Card bodyStyle={{ padding: "14px 18px" }}>
+            <Timeline>
+              {(detail.events || []).map((ev) => (
+                <Timeline.Item key={ev.id} time={formatTime(ev.created_at)}>
+                  <div>
+                    <Text strong>{DECISION_LABELS[ev.decision] || ev.decision}</Text>
+                    {ev.reason && (
+                      <div style={{ marginTop: 2 }}>
+                        <Text size="small">{ev.reason}</Text>
+                      </div>
+                    )}
+                    {!!ev.meta?.return_fields?.length && (
+                      <Text type="tertiary" size="small">
+                        {t`补正项`}：
+                        {ev.meta.return_fields
+                          .map((f) => RETURN_FIELD_OPTIONS.find((x) => x.key === f)?.label || f)
+                          .join("、")}
+                      </Text>
+                    )}
                   </div>
-                )}
-              </div>
-            ))}
-            {(detail.history || []).map((h) => (
-              <div key={h.id} className="ops-timeline-item">
-                <div>
-                  <strong>
-                    {t`第`} {h.submission_no} {t`次提交入驻申请`}
-                  </strong>{" "}
-                  <span className="sm-muted inline-flex flex-wrap gap-x-2">
-                    <span>{h.broker_type === "individual" ? t`个人经纪人` : t`房产中介`}</span>
-                    <time dateTime={h.created_at}>{formatTime(h.created_at)}</time>
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+                </Timeline.Item>
+              ))}
+              {(detail.history || []).map((h) => (
+                <Timeline.Item key={h.id} time={formatTime(h.created_at)} type="ongoing">
+                  <Text strong>{t`第 ${h.submission_no} 次提交入驻申请`}</Text>{" "}
+                  <Text type="tertiary" size="small">
+                    {h.broker_type === "individual" ? t`个人经纪人` : t`房产中介`}
+                  </Text>
+                </Timeline.Item>
+              ))}
+            </Timeline>
+          </Card>
+        </Collapsible>
       </div>
-    </>
+    </div>
   );
 }

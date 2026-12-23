@@ -1,9 +1,11 @@
+import { IconEyeOpened, IconFile, IconImage } from "@douyinfe/semi-icons";
+import { Button, Empty, ImagePreview, Spin, Typography } from "@douyinfe/semi-ui-19";
 import { useLingui } from "@lingui/react/macro";
 import type { BrokerMaterialSlot, OpsBrokerDetail } from "@rakazo/contracts/soulmate-client";
-import { Button } from "@rakazo/ui-web";
-import { RotateCw, ZoomIn, ZoomOut } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { opsBrokerMaterialLink } from "../client";
+
+const { Text, Title } = Typography;
 
 const MATERIAL_LABELS: Record<BrokerMaterialSlot, string> = {
   id_card_front: "身份证人像面",
@@ -27,15 +29,27 @@ export function BrokerMaterials({
     {},
   );
   const [loadingSlot, setLoadingSlot] = useState<string>("");
-  const [lightbox, setLightbox] = useState<{
-    title: string;
-    url: string;
-    zoom: number;
-    rotate: number;
-  } | null>(null);
+  const [previewVisible, setPreviewVisible] = useState(false);
+  const [previewIndex, setPreviewIndex] = useState(0);
+
+  useEffect(() => {
+    setMaterialUrls({});
+    setPreviewVisible(false);
+    setPreviewIndex(0);
+  }, [broker.account_id]);
+
   const materialEntries = Object.entries(broker.materials || {}).filter(
     ([, ref]) => !!ref?.file_id,
   ) as [BrokerMaterialSlot, NonNullable<(typeof broker)["materials"]>[BrokerMaterialSlot]][];
+
+  const loadedImages = materialEntries
+    .map(([slot]) => {
+      const loaded = materialUrls[slot];
+      if (!loaded || loaded.mime === "application/pdf") return null;
+      return { slot, url: loaded.url };
+    })
+    .filter((item): item is { slot: BrokerMaterialSlot; url: string } => item !== null);
+
   const loadMaterial = async (brokerId: string, slot: BrokerMaterialSlot) => {
     setLoadingSlot(slot);
     try {
@@ -49,142 +63,109 @@ export function BrokerMaterials({
   };
 
   return (
-    <>
-      <div className="ops-section">
-        <div className="ops-section-head">
-          <h3>
-            {t`证照原件核验`} ({materialEntries.length})
-          </h3>
-          {materialEntries.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!!loadingSlot}
-              onClick={async () => {
-                if (!broker.account_id) return;
-                for (const [slot] of materialEntries) {
-                  if (!materialUrls[slot]) {
-                    await loadMaterial(broker.account_id, slot);
-                  }
+    <div className="dc-stack" style={{ gap: 12 }}>
+      <div className="dc-row-between">
+        <Title heading={6} style={{ margin: 0 }}>
+          {t`证照原件核验`}（{materialEntries.length}）
+        </Title>
+        {materialEntries.length > 0 && (
+          <Button
+            size="small"
+            theme="light"
+            icon={<IconEyeOpened />}
+            loading={!!loadingSlot}
+            onClick={async () => {
+              if (!broker.account_id) return;
+              for (const [slot] of materialEntries) {
+                if (!materialUrls[slot]) {
+                  await loadMaterial(broker.account_id, slot);
                 }
-              }}
-            >
-              {t`全部加载原件预览`}
-            </Button>
-          )}
-        </div>
+              }
+            }}
+          >
+            {t`全部加载原件预览`}
+          </Button>
+        )}
+      </div>
 
-        {!materialEntries.length ? (
-          <p className="sm-muted">{t`该申请未附带私有证照文件。`}</p>
-        ) : (
-          <div className="ops-materials-grid">
+      {!materialEntries.length ? (
+        <Empty description={t`该申请未附带私有证照文件。`} style={{ padding: "16px 0" }} />
+      ) : (
+        <>
+          <div className="dc-materials-grid">
             {materialEntries.map(([slot, ref]) => {
               const loaded = materialUrls[slot];
+              const title = MATERIAL_LABELS[slot] || slot;
               return (
-                <div key={slot} className="ops-material-card">
-                  <span className="ops-material-title">{MATERIAL_LABELS[slot] || slot}</span>
+                <div key={slot} className="dc-material-box">
+                  <Text strong size="small">
+                    {title}
+                  </Text>
                   {loaded ? (
                     loaded.mime === "application/pdf" ? (
                       <a
-                        className="ops-material-placeholder"
+                        className="dc-material-placeholder"
                         href={loaded.url}
                         target="_blank"
                         rel="noreferrer"
                       >
-                        {t`打开 PDF 原件`}
+                        <IconFile size="large" />
+                        <span>{t`打开 PDF 原件`}</span>
                       </a>
                     ) : (
                       <button
                         type="button"
-                        className="ops-material-preview-btn"
-                        onClick={() =>
-                          setLightbox({
-                            title: MATERIAL_LABELS[slot] || slot,
-                            url: loaded.url,
-                            zoom: 1,
-                            rotate: 0,
-                          })
-                        }
+                        className="dc-material-thumb-btn"
+                        aria-label={`${t`放大查看`} ${title}`}
+                        onClick={() => {
+                          const idx = loadedImages.findIndex((img) => img.slot === slot);
+                          setPreviewIndex(Math.max(idx, 0));
+                          setPreviewVisible(true);
+                        }}
                       >
-                        <img
-                          className="ops-material-preview"
-                          src={loaded.url}
-                          alt={MATERIAL_LABELS[slot] || slot}
-                        />
+                        <img src={loaded.url} alt={title} />
                       </button>
                     )
                   ) : (
                     <button
                       type="button"
-                      className="ops-material-placeholder"
+                      className="dc-material-placeholder"
                       disabled={loadingSlot === slot}
                       onClick={() =>
                         broker.account_id && void loadMaterial(broker.account_id, slot)
                       }
                     >
-                      {loadingSlot === slot ? t`获取签名中…` : t`点击查看原件`}
+                      {loadingSlot === slot ? (
+                        <>
+                          <Spin size="small" />
+                          <span>{t`获取签名中…`}</span>
+                        </>
+                      ) : (
+                        <>
+                          <IconImage size="large" />
+                          <span>{t`点击查看原件`}</span>
+                        </>
+                      )}
                     </button>
                   )}
-                  <span className="sm-muted">{ref?.name || slot}</span>
+                  <Text type="tertiary" size="small" ellipsis={{ showTooltip: true }}>
+                    {ref?.name || slot}
+                  </Text>
                 </div>
               );
             })}
           </div>
-        )}
-      </div>
-      {lightbox && (
-        <div
-          className="ops-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightbox.title}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setLightbox(null);
-          }}
-        >
-          <div className="ops-lightbox-bar">
-            <span>{lightbox.title}</span>
-            <button
-              type="button"
-              onClick={() =>
-                setLightbox((prev) =>
-                  prev ? { ...prev, zoom: Math.min(3, prev.zoom + 0.25) } : null,
-                )
-              }
-            >
-              <ZoomIn size={13} /> {t`放大`}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setLightbox((prev) =>
-                  prev ? { ...prev, zoom: Math.max(0.5, prev.zoom - 0.25) } : null,
-                )
-              }
-            >
-              <ZoomOut size={13} /> {t`缩小`}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setLightbox((prev) => (prev ? { ...prev, rotate: (prev.rotate + 90) % 360 } : null))
-              }
-            >
-              <RotateCw size={13} /> {t`旋转`}
-            </button>
-            <button type="button" onClick={() => setLightbox(null)}>
-              {t`关闭`}
-            </button>
-          </div>
-          <div className="ops-lightbox-stage">
-            <img
-              src={lightbox.url}
-              alt={lightbox.title}
-              style={{ transform: `scale(${lightbox.zoom}) rotate(${lightbox.rotate}deg)` }}
+          {loadedImages.length > 0 && (
+            <ImagePreview
+              src={loadedImages.map((img) => img.url)}
+              visible={previewVisible}
+              currentIndex={previewIndex}
+              onVisibleChange={setPreviewVisible}
+              onChange={setPreviewIndex}
             />
-          </div>
-        </div>
+          )}
+        </>
       )}
-    </>
+    </div>
   );
 }
