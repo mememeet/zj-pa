@@ -105,9 +105,7 @@ export function BrokerReviews({
       title: t`服务城市 / 区域`,
       dataIndex: "city",
       render: (_: unknown, item: OpsBrokerSummary) => (
-        <Text size="small">
-          {[item.city, item.service_area].filter(Boolean).join(" · ") || "—"}
-        </Text>
+        <Text size="small">{[item.city, item.service_area].filter(Boolean).join(" ") || "—"}</Text>
       ),
     },
     {
@@ -269,7 +267,7 @@ export function BrokerReviews({
       />
 
       <SideSheet
-        title={detail?.broker ? `${detail.broker.name} · ${t`入驻核验档案`}` : t`入驻核验档案`}
+        title={detail?.broker ? t`${detail.broker.name}的入驻核验档案` : t`入驻核验档案`}
         visible={drawerOpen}
         width={860}
         onCancel={() => setDrawerOpen(false)}

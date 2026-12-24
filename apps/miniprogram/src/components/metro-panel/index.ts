@@ -16,11 +16,13 @@ Component({
     dirty: false,
     query: "",
     error: "",
+    notice: "",
     loading: false,
     pins: [],
     rows: [],
     legs: [],
     selected: -1,
+    selectedOrd: 1,
     lines: [],
     source: "",
     end: "",
@@ -41,9 +43,11 @@ Component({
         legs: [],
         lines: [],
         selected: -1,
+        selectedOrd: 1,
         dirty: false,
         query: destination,
         error: "",
+        notice: "",
         origin: "",
         end: "",
         pins: [],
@@ -70,6 +74,7 @@ Component({
         [e.currentTarget.dataset.key]: e.detail.value,
         loading: false,
         error: "",
+        notice: "",
         end: "",
         pins: [],
         rows: [],
@@ -90,7 +95,7 @@ Component({
       const stations = items.map(
         (item) => origin || (item.city === city ? item.station || "" : ""),
       );
-      this.setData({ loading: true, error: "", dirty: false });
+      this.setData({ loading: true, error: "", notice: "", dirty: false });
       const fallback = { rows: items.map((_, index) => ({ index })), source: "", imported: "" };
       const { overview, initialIndex } = this.properties;
       if (overview && items.every((item, i) => item.marker || !stations[i])) {
@@ -116,17 +121,21 @@ Component({
         this.setData({
           ...routeView(items, plan, initialIndex, overview),
           error,
+          notice: "",
           source: `${plan.source} · ${plan.imported} 导入`,
           end: plan.end?.name || "",
         });
-      } catch {
+      } catch (err) {
         if (version === this._version) {
           this._plan = overview ? fallback : null;
+          const message = err instanceof Error ? err.message : "";
+          const unsupported = /暂无.*地铁/.test(message);
           this.setData({
             ...routeView(items, fallback, initialIndex, overview),
             source: "",
             end: "",
-            error: "地铁资料暂不可用，请稍后重试。",
+            error: unsupported ? "" : "地铁资料暂不可用，请稍后重试。",
+            notice: unsupported ? "当前城市暂未接入地铁线路图，仅展示已核实坐标或参考站。" : "",
           });
         }
       } finally {

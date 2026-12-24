@@ -170,7 +170,7 @@ function exclusiveActions(
     return [
       command(
         renew ? "重新授权专属" : "确认专属服务",
-        `我同意由${name}专属跟进「${preview}」。我确认且经纪人接单后，连续 72 小时内其他经纪人不能就此新增联系。原有买卖直连不受影响，可随时撤回。`,
+        `我同意由${name}专属跟进「${preview}」。我确认且经纪人接单后，这条信息将隐藏 72 小时，期间仅由该经纪人跟进。可随时撤回，到期不自动续期。`,
         renew ? "renewExclusive" : "confirmExclusive",
         ref,
       ),

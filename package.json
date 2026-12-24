@@ -10,6 +10,7 @@
   },
   "scripts": {
     "mini:build": "node apps/miniprogram/scripts/build.mjs",
+    "mini:watch": "node apps/miniprogram/scripts/build.mjs --watch",
     "mini:check": "tsc --noEmit -p apps/miniprogram/tsconfig.json",
     "mini:test": "node --test apps/miniprogram/tests/*.test.mjs",
     "workbench": "node cloudbase/soulmate/scripts/workbench.mjs",

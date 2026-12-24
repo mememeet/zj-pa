@@ -21,7 +21,7 @@ i18n.setMessagesCompiler((message) => {
   for (const match of message.matchAll(/\{(\w+)\}/g)) {
     const start = match.index ?? 0;
     if (start > last) tokens.push(message.slice(last, start));
-    tokens.push([match[1]]);
+    tokens.push([match[1]!]);
     last = start + match[0].length;
   }
   if (last < message.length) tokens.push(message.slice(last));

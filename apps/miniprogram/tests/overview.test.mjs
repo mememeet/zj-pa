@@ -423,6 +423,24 @@ test("home starts the overview during the same foreground bootstrap and waits fo
   assert.equal(calls.filter(({ op }) => op === "bootstrap").length, 2);
 });
 
+test("the map greets once after landing and stays quiet when returning from a chat", async () => {
+  const { instance } = await load("pages/home/index.ts", async ({ op }) =>
+    op === "bootstrap" ? { assistants: [], preferences: {} } : { name: "小知" },
+  );
+  instance.openingVisibility({ detail: { visible: true } });
+  await instance.refresh();
+  assert.equal(instance.data.greetHome, false);
+  instance.openingVisibility({ detail: { visible: false } });
+  assert.equal(instance.data.greetHome, true);
+  instance.endGreeting();
+  await instance.refresh();
+  assert.equal(instance.data.greetHome, false);
+  instance.openingVisibility({ detail: { visible: true } });
+  instance.onHide();
+  instance.openingVisibility({ detail: { visible: false } });
+  assert.equal(instance.data.greetHome, false);
+});
+
 test("a failed home read releases the opening with a retryable error", async () => {
   const { instance } = await load("pages/home/index.ts", async ({ op }) => {
     if (op === "overviewState") throw Error("offline");
@@ -431,6 +449,8 @@ test("a failed home read releases the opening with a retryable error", async () 
   await instance.refresh();
   assert.equal(instance.data.loading, false);
   assert.ok(instance.data.error);
+  instance.openingVisibility({ detail: { visible: false } });
+  assert.equal(instance.data.greetHome, false);
 });
 
 test("a fast foreground read can finish before the page mounts without a second account request", async () => {

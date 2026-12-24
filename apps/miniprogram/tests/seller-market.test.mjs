@@ -93,6 +93,8 @@ function panel(list = [], drafts = []) {
       return this.command(...args);
     },
   };
+  view.editIntake = () => calls.push({ op: "editIntake" });
+  view.sellerCompare = () => calls.push({ op: "sellerCompare" });
   function render() {
     actions.clear();
     view.rows = [];
@@ -107,7 +109,7 @@ function panel(list = [], drafts = []) {
     find: (pattern) => [...actions.values()].find((a) => pattern.test(a.label)),
   };
 }
-test("live preview uses edited public fields and no credentials or implicit files", async () => {
+test("live preview uses edited public fields, defaults house photos public, and hides credentials", async () => {
   const { find, calls } = panel([], [home]);
   const form = find(/准备挂牌/);
   const values = Object.fromEntries(form.fields.map((f) => [f.key, f.value]));
@@ -116,19 +118,19 @@ test("live preview uses edited public fields and no credentials or implicit file
   const preview = sellerPreview(form, values);
   assert.match(preview, /485/);
   assert.match(preview, /经纪人不可见/);
-  assert.doesNotMatch(preview, /PRIVATE|410|470|客厅/);
+  assert.match(preview, /客厅/);
+  assert.doesNotMatch(preview, /PRIVATE|410|470|产证/);
   assert.equal(sellerPreview({ label: "其他" }, values), "");
+  assert.equal(
+    form.fields.some((f) => f.key.startsWith("photo-") || f.key.startsWith("video-")),
+    false,
+  );
   await form.run(values);
   assert.equal(calls[0].action, "draftSubmit");
-  assert.equal(calls[0].input.approvedPhotos?.length || 0, 0);
-  const photo = form.fields.find((f) => f.label.includes("客厅"));
-  values[photo.key] = photo.options.at(-1).value;
-  assert.match(sellerPreview(form, values), /客厅/);
-  await form.run(values);
-  assert.deepEqual([...calls[1].input.approvedPhotos], ["photo"]);
-  assert.doesNotMatch(JSON.stringify(calls[1].input.review), /photo|doc|410/);
+  assert.deepEqual([...calls[0].input.approvedPhotos], ["photo"]);
+  assert.doesNotMatch(JSON.stringify(calls[0].input.review), /photo|doc|410/);
 });
-test("owner visibility uses separate version, comparison is explicit, delisted cards are stale", async () => {
+test("owner visibility uses separate version, seller sheet exposes compare and edit actions, delisted cards are stale", async () => {
   const { find, calls, render, view } = panel([{ ...listing }]);
   assert.equal(calls.length, 0);
   const grant = find(/开放|允许|授权/);
@@ -145,12 +147,16 @@ test("owner visibility uses separate version, comparison is explicit, delisted c
   assert.equal(calls.at(-2).arg.brokerVisible, false);
   assert.equal(calls.at(-2).arg.consentVersion, 1);
   assert.equal(calls.at(-1).op, "mandates");
-  await find(/同类/).run({});
-  render();
-  assert.match(JSON.stringify(view.rows), /经纪人代发/);
+  await find(/查同城参考/).run({});
+  assert.equal(calls.at(-1).op, "sellerCompare");
+  const draftPanel = panel([], [home]);
+  await draftPanel.find(/编辑房屋信息/).run({});
+  assert.equal(draftPanel.calls.at(-1).op, "editIntake");
+  await draftPanel.find(/查同城参考/).run({});
+  assert.equal(draftPanel.calls.at(-1).op, "sellerCompare");
   const stale = panel([{ ...listing, status: "withdrawn" }]);
   assert.match(sellerCard(stale.thread).note, /已下架/);
-  assert.equal(stale.find(/授权|开放|下架|撤回/), undefined);
+  assert.equal(stale.find(/授权|开放|下架|撤回|查同城参考/), undefined);
 });
 test("rejection explains the correction and only offers it when permitted", async () => {
   const rejected = { ...listing, status: "rejected", review_note: "请补充面积", canCorrect: true };

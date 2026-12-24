@@ -1,47 +1,32 @@
 <sm-sheet open="{{!!mode}}" title="{{charter.title}}" busy="{{busy}}" bindclose="close">
-  <view class="charter-panel">
-    <view class="charter-scroll-wrap">
-      <scroll-view scroll-y class="charter-scroll" scroll-into-view="{{scrollTarget}}" bindscrolltolower="reachedEnd" lower-threshold="48" enhanced>
-        <view class="charter-body">
-          <view class="charter-lead">{{charter.shortText}}</view>
-          <view class="charter-rule" wx:for="{{charter.rules}}" wx:key="index">
-            <view class="charter-heading">{{item.index}}. {{item.title}}</view>
-            <text class="charter-detail">{{item.detail}}</text>
-          </view>
-          <view id="charter-bottom" class="charter-end-marker"/>
+  <view class="charter-panel" wx:if="{{mode}}">
+    <scroll-view scroll-y class="charter-scroll" enhanced>
+      <view class="charter-body">
+        <view class="charter-intro">
+          <text>{{charter.greeting}}</text>
+          <button class="sm-text-button" bindtap="toggleAll" hover-class="sm-pressed">{{full?'收起完整公约':'查看完整公约'}}</button>
         </view>
-      </scroll-view>
-      <view wx:if="{{!accepted && !reachedBottom}}" class="charter-fade"/>
-    </view>
+        <text class="charter-lead">{{charter.intro}}</text>
+        <view class="charter-rule" wx:for="{{charter.rules}}" wx:key="index">
+          <button class="charter-heading" data-index="{{item.index}}" bindtap="toggleRule" hover-class="sm-pressed" aria-expanded="{{full ? expanded!==item.index : expanded===item.index}}">
+            <text class="charter-number">{{item.index}}</text>
+            <text class="charter-grow">{{item.title}}</text>
+            <view class="{{(full ? expanded!==item.index : expanded===item.index) ? 'charter-open' : ''}}"><sm-icon name="chevron-right" size="16"/></view>
+          </button>
+          <text wx:if="{{full ? expanded!==item.index : expanded===item.index}}" class="charter-detail">{{item.detail}}</text>
+        </view>
+        <text class="charter-lead" wx:if="{{full}}">{{charter.closing}}</text>
+      </view>
+    </scroll-view>
     <view class="charter-footer">
       <block wx:if="{{accepted}}">
-        <view class="charter-accepted-bar">
-          <sm-icon name="circle-check" tone="deep" size="16"/>
-          <text>已阅读并同意《知己社区公约》</text>
-        </view>
+        <view class="charter-accepted-bar">已同意《知己社区公约》</view>
         <button class="sm-button sm-outline" bindtap="close" hover-class="sm-pressed">我知道了</button>
       </block>
-      <block wx:elif="{{!reachedBottom}}">
-        <view class="charter-hint-row">
-          <text class="sm-caption">请下滑阅读完整公约后勾选同意</text>
-        </view>
-        <view class="charter-btn-row">
-          <button class="sm-button sm-outline charter-grow" bindtap="close" disabled="{{busy}}" hover-class="sm-pressed">{{mode==='confirm'?'暂时返回':'稍后再看'}}</button>
-          <button class="sm-button sm-button-primary charter-grow" bindtap="jumpBottom" disabled="{{busy}}" hover-class="sm-pressed">下滑到底部查看</button>
-        </view>
-      </block>
-      <block wx:else>
-        <checkbox-group bindchange="toggleCheck">
-          <label class="charter-check">
-            <checkbox value="yes" checked="{{checked}}" color="#263a76" disabled="{{busy}}"/>
-            <text>我已完整阅读并同意《知己社区公约》</text>
-          </label>
-        </checkbox-group>
-        <view class="charter-btn-row">
-          <button class="sm-button sm-outline charter-grow" bindtap="close" disabled="{{busy}}" hover-class="sm-pressed">{{mode==='confirm'?'暂时返回':'稍后再看'}}</button>
-          <button class="sm-button sm-button-primary charter-grow" bindtap="agree" disabled="{{busy || !checked}}" hover-class="sm-pressed">同意并继续</button>
-        </view>
-      </block>
+      <view wx:else class="charter-btn-row">
+        <button class="sm-button sm-outline charter-grow" bindtap="close" disabled="{{busy}}" hover-class="sm-pressed">稍后再看</button>
+        <button class="sm-button sm-button-primary charter-grow" bindtap="agree" disabled="{{busy}}" hover-class="sm-pressed">同意并继续</button>
+      </view>
     </view>
   </view>
 </sm-sheet>

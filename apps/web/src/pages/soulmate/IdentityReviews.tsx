@@ -82,7 +82,8 @@ export function AffectedClients({ clients }: { clients: OpsBrokerDetail["affecte
                     type="light"
                     size="small"
                   >
-                    {sources[item.source] ?? "经纪服务"} · {time(item.interruptedAt)} 中断
+                    {sources[item.source] ?? "经纪服务"}{" "}
+                    <span className="text-muted-foreground">{time(item.interruptedAt)} 中断</span>
                   </Tag>
                 ))}
               </div>

@@ -311,6 +311,10 @@ test("seller shows only meaningful private information and replaces it after sub
     rooms: "三房2厅2卫",
     netWan: 450,
   });
+  state.messages = [
+    { id: "m1", kind: "user", body: "房屋信息\n城市：上海\n区域：奉贤\n保存到我的房屋", parts: [] },
+    { id: "m2", kind: "assistant", body: "已保存到「我的房屋」", parts: [] },
+  ];
   state.proposals = [{ id: "done", action: "draftCreate", status: "confirmed", summary: [] }];
   state.runs = [
     { id: "recent", status: "failed" },
@@ -318,18 +322,32 @@ test("seller shows only meaningful private information and replaces it after sub
   ];
   instance.update(state);
   assert.equal(instance.data.cards.length, 1);
+  assert.equal(instance.data.cards[0].kind, "seller");
   assert.equal(instance.data.cards[0].title, "上海 · 奉贤 · 南桥");
-  assert.equal(instance.data.cards[0].price, "期望到手价 450万");
+  assert.equal(instance.data.cards[0].price, "到手 450万");
+  assert.equal(instance.data.summary, "上海 · 奉贤 · 南桥");
   assert.equal(instance.data.proposals.length, 0);
   assert.equal(instance.data.jobs.length, 1);
   assert.equal(instance.data.activity, "");
+  state.messages.push(
+    { id: "m3", kind: "user", body: "帮我看看定价建议", parts: [] },
+    { id: "m4", kind: "assistant", body: "建议参考同城挂牌价。", parts: [] },
+  );
+  instance.update(state);
+  assert.equal(instance.data.cards.length, 0);
+  state.messages.push(
+    { id: "m5", kind: "user", body: "房屋信息\n城市：上海\n保存到我的房屋", parts: [] },
+    { id: "m6", kind: "assistant", body: "已保存到「我的房屋」", parts: [] },
+  );
+  instance.update(state);
+  assert.equal(instance.data.cards.length, 0);
   state.runs.unshift({ id: "new", status: "completed" });
   house.listing_id = "public";
   state.business.list = [{ id: "public", title: "奉贤南桥", status: "pending" }];
   instance.update(state);
   assert.equal(instance.data.jobs.length, 0);
-  assert.equal(instance.data.cards.length, 1);
-  assert.equal(instance.data.cards[0].note, "待审核");
+  assert.equal(instance.data.cards.length, 0);
+  assert.equal(instance.data.summary, "奉贤南桥");
 });
 
 test("a lost seller send receipt is reconciled before retrying or showing an error", async () => {
@@ -574,7 +592,8 @@ test("new role forms coexist with free questions and scope unsent edits by assis
   assert.equal(p.data.intake.values.budget, undefined);
   seller.journeys.drafts = [{ id: "one", body: { intake: true, community: "示例花园" } }];
   p.update(seller);
-  assert.equal(p.data.cards[0].title, "示例花园");
+  assert.equal(p.data.cards.length, 0);
+  assert.equal(p.data.summary, "示例花园");
   assert.equal(p.data.intake.values.community, "示例花园");
   const broker = thread();
   broker.assistant = { id: "broker", role: "broker", facts: {} };
@@ -661,4 +680,45 @@ test("select by comparison order, preserve identity across reorder, and do not c
   assert.equal(p.data.chosen.key, "two");
   p.clearChoice();
   assert.equal(device.getStorageSync("soulmate:choice:bot"), undefined);
+});
+test("seller comparable query sends a concise prompt without dumping numbered reference listings", async () => {
+  const { instance: p, writes } = await page({
+    call: async (op, input) => {
+      writes.push({ op, input });
+      if (op === "sellerMarket")
+        return {
+          city: "上海",
+          list: [
+            {
+              title: "高境新村 96㎡三房",
+              city: "上海",
+              area: "宝山高境",
+              rooms: "三房",
+              price_wan: 485,
+            },
+          ],
+          catalog: [],
+        };
+      return p.data.thread;
+    },
+  });
+  const seller = thread();
+  seller.assistant = { id: "bot", role: "seller", name: "卖房知己", facts: {} };
+  seller.journeys.drafts = [
+    {
+      id: "draft-1",
+      revision: 2,
+      body: { intake: true, city: "上海", community: "示例花园", askingWan: 500 },
+    },
+  ];
+  p.update(seller);
+  p.setData({ sheet: "seller", sheetId: "" });
+  await p.querySellerComparables();
+  assert.equal(p.data.sheet, "");
+  assert.equal(writes[0].op, "sellerMarket");
+  assert.equal(writes[0].input.action, "compare");
+  const sent = writes.find((w) => w.op === "send");
+  assert.ok(sent);
+  assert.match(sent.input.text, /同城参考房源/);
+  assert.doesNotMatch(sent.input.text, /高境新村|1\./);
 });

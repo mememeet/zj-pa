@@ -37,7 +37,7 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
     charter_accepted: false,
     charter_accepted_at: null,
     fulfillment_count: 7,
-    regret_count_12m: 1,
+    regret_count_month: 1,
     regret_used: true,
     regret_remaining: 0,
     regret_used_at: "2026-12-15T00:00:00Z",
@@ -171,7 +171,7 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
         if (op === "markSystemMessagesRead")
           return { unread_count: 0, items: [{ ...sysMsgItem, read_at: new Date().toISOString() }] };
         if (op === "acceptCharter")
-          return { credit: { ...summary, charter_accepted: true, charter_version: "v2" } };
+          return { credit: { ...summary, charter_accepted: true, charter_version: "v3" } };
         if (op === "submitCreditAppeal") return profile;
         return { state: thread, result: {} };
       },
@@ -200,8 +200,8 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
   await view.load("case", "case-1");
   const participantRow = view.rows.find((r) => r.label === "参与方信用");
   assert.match(participantRow.value, /买家 72分/);
-  assert.match(participantRow.value, /卖家 信用良好 · 服务受限/);
-  assert.doesNotMatch(participantRow.value, /86分|91.8分/);
+  assert.match(participantRow.value, /卖家 86分 · 服务受限/);
+  assert.match(participantRow.value, /91.8分/);
   assert.ok(!view.rows.some((r) => r.label === "平台付款提醒"));
   const close = [...view.actions.values()].find((a) => a.label === "关闭本次对接");
   assert.match(close.consent, /不会自动扣分/);
@@ -238,17 +238,17 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
   assert.ok(view.rows.some((r) => r.label === "累计履约" && r.value === "7 次"));
   assert.ok(view.rows.some((r) => r.label.includes("单方反悔（0分）")));
   assert.ok(!action("完成公约学习"));
-  assert.ok(!action("查看完整公约"));
-  assert.ok(view.rows.some((r) => r.label.startsWith("12.")));
-  await action("我已阅读并同意").run({});
+  assert.ok(action("查看完整公约"));
+  assert.ok(view.rows.some((r) => r.label.startsWith("10.")));
+  await action("同意并继续").run({});
   assert.ok(
-    calls.some((c) => c.op === "acceptCharter" && c.input.agreed && c.input.version === "v2"),
+    calls.some((c) => c.op === "acceptCharter" && c.input.agreed && c.input.version === "v3"),
   );
   profile.summary.charter_accepted = true;
   await view.load("credit");
-  assert.ok(!action("我已阅读并同意"));
+  assert.ok(!action("同意并继续"));
   await action("查看完整公约").run({});
-  assert.ok(view.rows.some((r) => r.label.startsWith("12.")));
+  assert.ok(view.rows.some((r) => r.label.startsWith("10.")));
   await action("申请复核").run({ reason: "核对情况" });
   assert.equal(calls.at(-1).input.ledgerId, "led-1");
   assert.equal(calls.at(-1).input.newEvidence, false);
@@ -289,7 +289,7 @@ test("miniprogram protects counterpart scores and offers zero-point review witho
   assert.ok(!action("反馈履约事实 · 示例三居"));
   assert.ok(!calls.some((c) => c.op === "creditFeedback"));
   const feedback = action("反馈履约事实 · 浦东两居");
-  assert.ok(view.rows.some((r) => r.label.includes("无需评分")));
+  assert.ok(view.rows.some((r) => r.label.includes("不会代替互评")));
   assert.equal(feedback.consent, undefined);
   assert.equal(feedback.fields[0].sensitive, true);
   await assert.rejects(feedback.run({ reason: "字".repeat(501) }), /500/);

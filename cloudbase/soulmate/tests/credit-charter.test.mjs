@@ -6,8 +6,9 @@ import { database } from "./fixture.mjs";
 
 const { createService } = createRequire(import.meta.url)("../functions/soulmate/service.js");
 
-test("credit and charter v2 on the migrated database", async (t) => {
+test("legacy credit and charter v2 before the v3 migration", async (t) => {
   const { db, rpc } = await database({
+    until: "070",
     async beforeMigration(connection, name) {
       if (!name.startsWith("047_")) return;
       await connection.exec(`INSERT INTO soulmate_web.account(owner_id) VALUES('credit-legacy');

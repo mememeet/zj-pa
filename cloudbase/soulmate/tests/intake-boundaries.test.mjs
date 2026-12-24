@@ -90,7 +90,7 @@ test("admin prefixes are removed from display only, preserving namesakes, raw ad
     t.journeys.drafts = [home];
     assert.equal(homeSummary(home).title, expected);
     assert.equal(sellerCard(t).title, expected);
-    assert.equal(details(t, "seller").rows.find((r) => r.key === home.id).label, expected);
+    assert.equal(details(t, "seller").rows.find((r) => r.kind === "heading").label, expected);
     assert.equal(intakeForm(t).values.community, community);
     assert.equal(homeSummary(home).publicFields.price, 300);
   }
@@ -100,8 +100,8 @@ test("seller time survives native form, parsing, private readback and editing wi
   const t = thread("seller");
   const address = "上海市宝山区示例路花园";
   const intake = intakeForm(t, { community: address, viewingTime: times });
-  assert.ok(intake.basic.some((f) => f.key === "viewingTime" && f.wide));
-  assert.ok(!intake.optional.some((f) => f.key === "viewingTime"));
+  assert.ok(intake.optional.some((f) => f.key === "viewingTime" && f.wide));
+  assert.ok(!intake.basic.some((f) => f.key === "viewingTime"));
   assert.ok(times.length > 80);
   const { text, error } = prepareIntake("seller", intake.values, 0);
   assert.equal(error, "");
@@ -218,7 +218,10 @@ test("only confirmed private buyer fields return in the owning demand and never 
   assert.equal(intakeForm(t).values.workArea, values.workArea);
   const view = details(t, "demand");
   assert.equal(fact(view, "家庭居住需要"), values.family);
-  assert.doesNotMatch(action(view, "共享找房需求").consent, /静安|无障碍|南北通透/);
+  assert.doesNotMatch(action(view, "开启共享并接收推荐").consent, /静安|无障碍|南北通透/);
+  const preview = view.rows.find((row) => row.key === "broker-share-inline");
+  assert.match(preview.body, /地铁500米内/);
+  assert.doesNotMatch(preview.body, /静安|无障碍|南北通透/);
   assert.ok(!action(view, "编辑条件").fields.some((f) => f.key === "preferences"));
   const form = sheet(view);
   form.share();

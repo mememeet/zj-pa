@@ -1,9 +1,21 @@
 const { PublicError } = require("../business");
-const { submitKycVerification } = require("./kyc-verify");
+const {
+  submitKycVerification,
+  initKycEid,
+  confirmKycEid,
+  resolveKycCapabilities,
+} = require("./kyc-verify");
 const { generatePropertyPdf } = require("./property-pdf");
 const { resolveWechatPhone } = require("./wechat-phone");
 
-const EXTRA_OPS = new Set(["submitPropertyInquiry", "propertyPdf", "wechatPhone", "submitKyc"]);
+const EXTRA_OPS = new Set([
+  "submitPropertyInquiry",
+  "propertyPdf",
+  "wechatPhone",
+  "submitKyc",
+  "kycEidInit",
+  "kycEidConfirm",
+]);
 
 function isExtraOp(op) {
   return EXTRA_OPS.has(op);
@@ -16,6 +28,22 @@ function dispatchExtra(
 ) {
   if (op === "propertyPdf") return generatePropertyPdf(arg);
   if (op === "wechatPhone") return resolveWechatPhone(arg.code);
+  if (op === "kycEidInit")
+    return initKycEid(arg, {
+      string,
+      requireValue,
+      call,
+      getVerifier,
+      box,
+    });
+  if (op === "kycEidConfirm")
+    return confirmKycEid(arg, {
+      string,
+      requireValue,
+      call,
+      box,
+      idHashSecret,
+    });
   if (op === "submitKyc")
     return submitKycVerification(arg, {
       id,
@@ -45,4 +73,4 @@ function dispatchExtra(
   throw new PublicError("此操作当前不可用。");
 }
 
-module.exports = { isExtraOp, dispatchExtra };
+module.exports = { isExtraOp, dispatchExtra, resolveKycCapabilities };

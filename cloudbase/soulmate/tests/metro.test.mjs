@@ -103,5 +103,5 @@ test("route lookup validates ownership, role and batch size before reading the n
   await assert.rejects(ask("foreign", ["甲路"]), /no access/);
   await assert.rejects(ask("owner", ["甲路"]), /买房/);
   role = "buyer";
-  await assert.rejects(ask("owner", Array(5).fill("甲路")), /一至四/);
+  await assert.rejects(ask("owner", Array(21).fill("甲路")), /一至二十/);
 });

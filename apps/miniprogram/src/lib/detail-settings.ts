@@ -5,6 +5,7 @@ import type {
   OverviewState,
 } from "@rakazo/contracts/soulmate-client";
 import { COMMUNITY_CHARTER } from "./credit";
+import { beijingTime } from "./detail-values";
 import type { Details, Field } from "./details";
 
 export function createConnectionForm(view: Details, id?: string) {
@@ -204,29 +205,42 @@ export function renderAccount(view: Details) {
 
 export function renderCharterSection(view: Details, accepted: boolean) {
   view.heading(COMMUNITY_CHARTER.title);
-  view.text(COMMUNITY_CHARTER.shortText);
-  if (accepted) {
-    view.button(
-      view.showCharter ? "收起完整公约" : "查看完整公约",
-      async () => {
-        view.showCharter = !view.showCharter;
-        view.render();
-      },
-      [],
-      undefined,
-      "shield-check",
-      "outline",
-    );
-    if (view.showCharter) {
-      for (const rule of COMMUNITY_CHARTER.rules)
-        view.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
+  if (!accepted || view.showCharter) {
+    view.text(COMMUNITY_CHARTER.shortText);
+    for (const rule of COMMUNITY_CHARTER.rules) {
+      const title = rule.index + ". " + rule.title;
+      if (view.showCharter) view.row("fact", title, rule.detail);
+      else {
+        view.action(
+          title,
+          async () => {
+            view.charterRule = view.charterRule === rule.index ? 0 : rule.index;
+            view.render();
+          },
+          [],
+          undefined,
+          "chevron-right",
+        );
+        if (view.charterRule === rule.index) view.text(rule.detail);
+      }
     }
-    return;
+    if (view.showCharter) view.text(COMMUNITY_CHARTER.closing);
   }
-  for (const rule of COMMUNITY_CHARTER.rules)
-    view.row("fact", `${rule.index}. ${rule.title}`, rule.detail);
   view.button(
-    "我已阅读并同意",
+    view.showCharter ? "收起完整公约" : "查看完整公约",
+    async () => {
+      view.showCharter = !view.showCharter;
+      view.charterRule = 0;
+      view.render();
+    },
+    [],
+    undefined,
+    "shield-check",
+    "outline",
+  );
+  if (accepted) return;
+  view.button(
+    "同意并继续",
     async () => {
       const res = await view.client.call<{ credit: CreditSummary }>("acceptCharter", {
         version: COMMUNITY_CHARTER.version,
@@ -237,10 +251,98 @@ export function renderCharterSection(view: Details, accepted: boolean) {
       view.notifyBoot();
     },
     [],
-    "我已完整阅读并同意《知己社区公约》。",
+    undefined,
     "shield-check",
-    "primary",
   );
+}
+
+export function renderCommunity(view: Details) {
+  const profile = view.creditProfile;
+  if (!profile) return;
+  const submit = async (op: string, input: Record<string, unknown>) => {
+    const result = await view.client.call<CreditProfile>(op, input);
+    view.creditProfile = result;
+    view.boot = { ...view.boot, credit: result.summary };
+    view.notifyBoot();
+    view.render();
+  };
+  for (const task of profile.jury || []) {
+    view.heading("匿名陪审 · " + task.label);
+    view.text(task.facts + "。请在 " + beijingTime(task.deadline) + " 前投票。");
+    view.text(
+      "本次 " +
+        task.delta +
+        " 分，关联对话 " +
+        task.messages +
+        " 条、凭据 " +
+        task.evidence +
+        " 份。" +
+        (task.hasVote ? "有对方投票。" : ""),
+    );
+    for (const approve of [true, false])
+      view.button(
+        approve ? "支持纠正" : "维持原处理",
+        () => submit("juryVote", { seatId: task.seatId, approve }),
+        [],
+        "陪审意见提交后无法更改。",
+        undefined,
+        "outline",
+      );
+  }
+  const cases = (profile.community_cases || []).filter((c) => !view.id || c.caseId === view.id);
+  if (!cases.length) return;
+  view.heading("交易与互评");
+  for (const item of cases) {
+    const { caseId, title, voted } = item;
+    if (!view.id) {
+      view.action(
+        title + " · " + beijingTime(item.at),
+        async () => {
+          view.communityId = view.communityId === caseId ? "" : caseId;
+          view.render();
+        },
+        [],
+        undefined,
+        "chevron-right",
+      );
+      if (view.communityId !== caseId) continue;
+    } else view.text(title);
+    if (item.canCancel)
+      view.button(
+        "取消承诺",
+        () => submit("cancelCommitment", { caseId, version: item.version, confirmed: true }),
+        [],
+        "确认取消这笔承诺并结束交易。本月首次免责，再次取消时对方可投票，核实后扣 1 分。",
+        undefined,
+        "outline",
+      );
+    if (item.completed && !voted.includes("approve"))
+      view.button(
+        "认可对方履约",
+        () => submit("communityVote", { caseId, kind: "approve" }),
+        [],
+        "确认对方已按约履行，双方认可且合规交割后各加 1 分。",
+        undefined,
+        "outline",
+      );
+    if (voted.includes("approve")) view.text("已认可对方履约");
+    for (const kind of ["false_info", "regret"] as const) {
+      if (kind === "regret" && !item.canReportRegret) continue;
+      const name = kind === "regret" ? "再次反悔" : "信息失实";
+      if (voted.includes(kind)) {
+        view.text(name + " · 已投票");
+        continue;
+      }
+      view.button(
+        name + " · 投扣分票",
+        ({ reason }) => submit("communityVote", { caseId, kind, reason }),
+        [{ key: "reason", label: "事实与依据", type: "textarea", required: true, sensitive: true }],
+        "确认提交核实，属实后扣 1 分。每月首次反悔免责。",
+        undefined,
+        "outline",
+      );
+    }
+  }
 }
 
 export function renderAppearance(view: Details) {
@@ -387,17 +489,28 @@ export function renderMemories(view: Details) {
   );
 }
 
+export interface KycCapabilities {
+  eid: boolean;
+  eidAppId?: string;
+  phone3Elem: boolean;
+  phone3ElemRealtime?: boolean;
+  wechatPhone?: boolean;
+  defaultMethod: "eid" | "phone_3elem";
+}
+
 export interface IdentityInfo {
   realName: string;
   authorized?: boolean;
   isolated?: boolean;
   channel?: string;
+  authLevel?: "eid_face" | "phone_3elem" | "idcard_ocr" | "manual";
   verifiedName?: string;
   maskedName?: string;
   maskedId?: string;
   maskedPhone?: string;
   idCardValidUntil?: string;
   hasIdMaterials?: boolean;
+  capabilities?: KycCapabilities;
 }
 
 export interface DirectInfo {
@@ -410,6 +523,7 @@ export interface DirectInfo {
 export function renderProgressDirect(view: Details) {
   const t = view.thread;
   if (!t || t.assistant.role !== "buyer" || !t.business.demand) return;
+  if (t.business.demand.fields?.kind === "新房") return;
   const info = view.directInfo;
   const visible = Boolean(info?.sellerVisible);
   const exact = info?.exactCount || 0;
@@ -459,13 +573,14 @@ export function renderIdentity(view: Details) {
     unverified:
       "浏览房源与找房咨询无需实名；仅在向同城卖家/经纪人公开需求、发起直连或看房签约等关键操作前需要完成实名核验。",
     expired: "之前的实名核验已超过有效期，请重新完成核验。",
-    failed: "上一次核验信息未能匹配，请核对姓名、身份证号和本人实名手机号后重新提交。",
+    failed: "上一次实名核验未通过，请重新发起核验或核对本人身份信息后重试。",
     revoked: "当前实名状态已撤销，请重新完成核验。",
   };
   const channelLabel: Record<string, string> = {
+    tencent_eid: "微信实人核身（eID数字身份）",
+    tencent_phone_3elem: "运营商三要素自动实名核验",
     tencent_idcard_ocr: "身份证OCR与实名核验",
     broker_kyc: "身份证OCR与实名核验",
-    tencent_phone_3elem: "运营商三要素自动实名核验",
     manual_review: "实名核验专员复核",
     isolated_sample: "隔离联调样例核验",
   };
@@ -487,9 +602,13 @@ export function renderIdentity(view: Details) {
     "fact",
     "核验方式",
     (info.channel && channelLabel[info.channel]) ||
-      (info.isolated ? "隔离联调样例核验" : "身份证OCR实名核验"),
+      (info.isolated
+        ? "隔离联调样例核验"
+        : info.capabilities?.eid
+          ? "微信实人核身（eID数字身份）"
+          : "运营商三要素实名核验"),
   );
-  view.text("证件信息仅用于实名核验，采用加密与单向脱敏处理，平台不保存身份证号明文。");
+  view.text("实名核验通过微信生态权威通道完成，无需上传身份证照片，平台不保存证件原图与人脸影像。");
   if (info.realName !== "verified") {
     const kycKey = view.button(
       info.realName === "unverified" ? "去实名认证" : "重新实名认证",

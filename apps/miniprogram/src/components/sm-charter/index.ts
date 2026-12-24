@@ -9,27 +9,24 @@ Component({
   },
   data: {
     charter: COMMUNITY_CHARTER,
-    reachedBottom: false,
-    checked: false,
-    scrollTarget: "",
+    expanded: 0,
+    full: false,
   },
   observers: {
     mode(value: string) {
-      if (value) this.setData({ reachedBottom: false, checked: false, scrollTarget: "" });
+      if (value) this.setData({ expanded: 0, full: false });
     },
   },
   methods: {
-    reachedEnd() {
-      if (!this.data.reachedBottom) this.setData({ reachedBottom: true });
+    toggleRule(e: WechatMiniprogram.TouchEvent) {
+      const index = Number(e.currentTarget.dataset.index);
+      this.setData({ expanded: this.data.expanded === index ? 0 : index });
     },
-    jumpBottom() {
-      this.setData({ scrollTarget: "charter-bottom", reachedBottom: true });
-    },
-    toggleCheck(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
-      this.setData({ checked: e.detail.value.includes("yes") });
+    toggleAll() {
+      this.setData({ full: !this.data.full, expanded: 0 });
     },
     agree() {
-      if (this.properties.busy || !this.data.checked) return;
+      if (this.properties.busy || this.properties.accepted) return;
       this.triggerEvent("agree");
     },
     close() {

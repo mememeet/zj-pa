@@ -1,4 +1,7 @@
-.kyc-wrap{padding:4px 0 24px;}
+:host{flex:1;min-height:0;display:flex;flex-direction:column;height:100%;}
+.kyc-wrap{flex:1;min-height:0;height:100%;display:flex;flex-direction:column;}
+.kyc-scroll{flex:1;height:0;min-height:0;}
+.kyc-scroll-inner{padding:10px 24px 20px;}
 .kyc-stepper{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:20px;padding:12px 10px;background:var(--sm-secondary);border-radius:16px;}
 .kyc-step{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;color:var(--sm-muted);font-size:11px;}
 .kyc-step-dot{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--sm-line);background:var(--sm-paper);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;}
@@ -55,7 +58,7 @@
 .kyc-alert{font-size:12px;line-height:1.55;padding:8px 10px;border-radius:10px;margin-top:8px;}
 .kyc-alert-danger{background:var(--sm-danger-fill);color:var(--sm-danger);}
 .kyc-alert-warn{background:var(--sm-mist);color:var(--sm-deep);}
-.kyc-footer{display:flex;gap:10px;margin-top:20px;padding-top:12px;border-top:1px solid var(--sm-line);}
+.kyc-footer{flex:none;display:flex;gap:10px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--sm-line);background:var(--sm-paper);}
 .kyc-foot-btn{flex:1;margin:0 !important;}
 .kyc-hint{margin:-4px 0 14px;line-height:1.55;}
 .kyc-loading-note{padding:24px 0;text-align:center;color:var(--sm-muted);font-size:13px;}
@@ -63,3 +66,9 @@
 .kyc-verified-head{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:650;color:var(--sm-ink);margin-bottom:6px;}
 .kyc-cert-preview{margin:-4px 0 12px;padding:8px;border:1rpx solid var(--line);border-radius:14px;background:var(--surface-soft);}
 .kyc-cert-thumb{width:100%;height:180px;border-radius:10px;}
+.kyc-eid-card{border:1px solid var(--sm-line);border-radius:16px;padding:16px;background:var(--sm-secondary);margin-bottom:16px;}
+.kyc-eid-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;color:var(--sm-ink);}
+.kyc-eid-title{font-size:15px;font-weight:650;color:var(--sm-ink);}
+.kyc-eid-desc{font-size:13px;line-height:1.6;color:var(--sm-muted);}
+.kyc-switch-row{margin-top:14px;text-align:center;}
+.kyc-switch-link{display:inline-block;padding:6px 10px;font-size:13px;color:var(--sm-muted);text-decoration:underline;}

@@ -58,7 +58,11 @@ async function dispatch(owner, op, arg, requestId, rpc) {
           enableRecommendations: (value) => typeof value === "boolean",
           recommendationVersion: version,
         }
-      : {};
+      : arg.action === "recommendations"
+        ? {
+            syncShare: (value) => typeof value === "boolean",
+          }
+        : {};
   const allowedKeys = new Set(["action", ...Object.keys(fields), ...Object.keys(optional)]);
   const hasOptionalRec =
     Object.hasOwn(arg, "enableRecommendations") || Object.hasOwn(arg, "recommendationVersion");

@@ -69,10 +69,33 @@ export function fixtureState(scenario = "buyer") {
   ];
   const boot: Bootstrap = {
     overview: { name: scenario === "overview-first" ? "" : "小知" },
+    ...(scenario.startsWith("charter")
+      ? {
+          credit: {
+            account_id: uuid(98),
+            score: 80,
+            score_text: "80分",
+            tier: "good" as const,
+            tier_label: "信用良好",
+            status: "active" as const,
+            restricted_until: null,
+            charter_version: "v2",
+            charter_accepted: false,
+            charter_accepted_at: null,
+            regret_used: false,
+            regret_remaining: 1,
+            regret_used_at: null,
+            next_fee_multiplier: 1,
+          },
+        }
+      : {}),
     assistants: ["empty", "overview-new"].includes(scenario) ? [] : assistants,
     preferences: {
       appearance:
-        scenario === "dark" || scenario === "seller-dark" || scenario === "tiers-dark"
+        scenario === "charter-dark" ||
+        scenario === "dark" ||
+        scenario === "seller-dark" ||
+        scenario === "tiers-dark"
           ? "dark"
           : "light",
       lastAssistant: fixtureIds.buyer,
@@ -675,9 +698,17 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
         grant.revoked = true;
       }
       result = overview();
+    } else if (op === "acceptCharter" && state.boot.credit) {
+      if (!input.agreed || input.version !== "v3") throw Error("请同意最新版本。");
+      Object.assign(state.boot.credit, {
+        charter_version: "v3",
+        charter_accepted: true,
+        charter_accepted_at: new Date().toISOString(),
+      });
+      result = { credit: state.boot.credit };
     } else if (op === "creditProfile") {
       result = {
-        summary: {
+        summary: state.boot.credit || {
           score: 80,
           score_text: "80",
           tier: "good",

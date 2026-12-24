@@ -76,6 +76,15 @@ function button(view: Details, item: MandateCommand): Button {
   return { key, label: item.label, destructive: item.destructive };
 }
 
+export function getBuyerMandateSource(view: Details) {
+  const panel = panels.get(view);
+  const demand = view.thread?.business.demand;
+  if (!panel?.data || !demand || panel.bot !== view.thread?.assistant.id) return undefined;
+  return panel.data.sources.find(
+    (s) => s.kind === "buyer" && s.source === demand.id && s.revision === demand.revision,
+  );
+}
+
 function principal(view: Details, s: Panel["sources"][number]) {
   const seller = s.kind === "seller";
   const row = seller ? view.rows.find((r) => r.key === `listing-${s.source}`) : undefined;
@@ -93,34 +102,26 @@ function principal(view: Details, s: Panel["sources"][number]) {
   const a = s.assignment;
   const model = principalMandate(s);
   const { caption, preview } = model;
-  const actions = model.actions.map((action) => button(view, action));
+  // For buyers, broker recommendations are unified with demand sharing inline on the demand sheet.
+  const commands = seller
+    ? model.actions
+    : model.actions.filter((action) => action.action !== "recommendations");
+  const actions = commands.map((action) => button(view, action));
   if (row) {
     // The thread snapshot can predate a post or revoke on this sheet.
     row.caption = [row.caption?.replace(/ · 经纪人代发$/, ""), caption].filter(Boolean).join(" · ");
     row.actions = [...actions, ...(row.actions || [])];
   } else {
-    view.rows.push({
-      kind: "record",
-      key: `mandate-${s.source}`,
-      label: s.recommendationVersion ? "经纪推荐与委托" : "定向委托",
-      caption: [
-        s.recommendationVersion && (s.recommendations ? "已开启接收推荐" : "未开启接收推荐"),
-        s.recommendationVersion &&
-          s.recommendations &&
-          !demand?.handoff &&
-          "需求尚未共享，同城经纪人暂时无法匹配",
-        caption,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      body:
-        a?.status === "prepared"
-          ? preview
-          : !a && !actions.length
-            ? "暂无已审核的同城经纪人。"
-            : undefined,
-      actions,
-    });
+    if (a || s.inactiveId || actions.length) {
+      view.rows.push({
+        kind: "record",
+        key: `mandate-${s.source}`,
+        label: "定向委托",
+        caption: caption || undefined,
+        body: a?.status === "prepared" ? preview : undefined,
+        actions,
+      });
+    }
     for (const response of s.responses) {
       const label = "查看房源";
       const key = view.command(label, () =>

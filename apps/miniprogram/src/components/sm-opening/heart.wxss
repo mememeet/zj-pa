@@ -1,0 +1,32 @@
+/* Ten frames per row: wake, blink, welcome, land, read, nod. The 3D render
+   includes 9% transparent padding on each side of the measured heart. */
+.heart-frame { position: absolute; inset: -9%; overflow: hidden; }
+.heart-poses { display: block; width: 1000%; height: 600%; }
+.heart-shadow {
+  position: absolute;
+  width: 108%;
+  height: 14.4%;
+  left: -4%;
+  top: 95.9%;
+  opacity: var(--heart-depth, .4);
+  background: radial-gradient(ellipse closest-side, rgba(14,15,26,.2), rgba(14,15,26,.116) 34%, rgba(14,15,26,.03) 68%, transparent);
+}
+.theme-dark .heart-shadow { --heart-depth: 1; }
+@media (prefers-color-scheme: dark) {
+  .theme-system .heart-shadow { --heart-depth: 1; }
+}
+
+.heart-idle .heart-frame { animation: hover-heart 4233ms ease-in-out infinite; }
+.heart-idle .heart-poses { animation: idle-blink 4700ms steps(9, end) infinite; }
+@keyframes hover-heart {
+  0%, 50%, 100% { transform: translateY(0); }
+  25% { transform: translateY(-1.45px); }
+  75% { transform: translateY(1.45px); }
+}
+@keyframes idle-blink {
+  0%, 60%, 64.26%, 100% { transform: translate(0,-16.66667%); }
+  61.42%, 61.78% { transform: translate(-90%,-16.66667%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heart-idle .heart-frame, .heart-idle .heart-poses { animation: none; }
+}

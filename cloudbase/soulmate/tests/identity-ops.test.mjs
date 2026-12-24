@@ -47,7 +47,7 @@ test("055: explicit consent and a current account-bound isolated receipt are bot
   await assert.rejects(pending(buyer), /仅运营/);
   await assert.rejects(call(buyer, "authorizeIdentityReview", authorization), /公约/);
   for (const owner of [buyer, live])
-    await call(owner, "acceptCharter", { version: "v2", agreed: true });
+    await call(owner, "acceptCharter", { version: "v3", agreed: true });
   await assert.rejects(
     call(buyer, "authorizeIdentityReview", { ...authorization, verified: true }),
     /授权/,

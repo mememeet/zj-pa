@@ -9,7 +9,7 @@ const { createService } = require("../functions/soulmate/service.js");
 const { createBrokerVerifier } = require("../functions/soulmate/broker-verification.js");
 const { brokerCity } = require("../functions/soulmate/identity.js");
 
-const agreement = { version: "v2", agreed: true };
+const agreement = { version: "v3", agreed: true };
 const action = (assistantId, channel, action, input = {}) => ({
   assistantId,
   channel,
@@ -38,7 +38,7 @@ test("C01 and D03–05: earlier chats, tools and proposals cannot evade an accou
   });
   await rpc(owner, "draft", { assistantId: buyer, text: "南京两房" });
   await db.query(
-    `UPDATE anjia.account_credit SET charter_version='v1',charter_accepted_at=now()
+    `UPDATE anjia.account_credit SET charter_version='v2',charter_accepted_at=now()
     WHERE account_id=soulmate_web.principal($1)`,
     [owner],
   );
@@ -47,15 +47,31 @@ test("C01 and D03–05: earlier chats, tools and proposals cannot evade an accou
     ["businessRead", action(buyer, "catalog", "catalogSearch", { city: "上海" })],
     ["discoverySearch", { city: "上海" }],
     ["send", { assistantId: buyer, text: "南京两房" }],
-    ["send", { assistantId: buyer.toUpperCase(), text: "南京两房" }],
     ["jobListings", { assistantId: buyer }],
     ["stepStart", { name: "find_properties" }],
     ["overviewApply", { decision: { kind: "route", assistantId: buyer } }],
+  ]) {
+    const result = await db.query("SELECT soulmate_web.identity_requirement($1,$2,$3) AS gate", [
+      owner,
+      op,
+      JSON.stringify(input),
+    ]);
+    assert.equal(result.rows[0].gate, null);
+  }
+  await rpc(owner, "businessRead", search);
+  for (const [op, input] of [
+    ["submitPropertyInquiry", { assistantId: buyer, agreed: true, title: "示例", itemKey: "demo" }],
+    ["directConnect", { assistantId: buyer, action: "replyMeetup" }],
+    ["billing", { assistantId: buyer, action: "confirmDeal", decision: "confirm" }],
+    ["creditFeedback", { kind: "fulfillment" }],
+    ["communityVote", { kind: "approve" }],
+    ["business", action(buyer, "journey", "termsConfirm")],
     ["commitProposal", { business: publish }],
   ])
     await assert.rejects(rpc(owner, op, input), /公约/);
   await assert.rejects(rpc(owner, "acceptCharter", { ...agreement, agreed: false }), /公约/);
   await assert.rejects(rpc(owner, "acceptCharter", { ...agreement, version: "v1" }), /公约/);
+  await assert.rejects(rpc(owner, "acceptCharter", { ...agreement, version: "v2" }), /公约/);
   const accepted = await service.dispatch(owner, { op: "acceptCharter", input: { ...agreement } });
   const again = await rpc(owner, "acceptCharter", agreement);
   assert.equal(again.credit.charter_accepted_at, accepted.credit.charter_accepted_at);

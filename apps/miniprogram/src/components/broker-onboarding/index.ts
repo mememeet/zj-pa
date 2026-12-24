@@ -14,6 +14,7 @@ import {
 import type {
   BrokerFormState,
   BrokerMaterialState,
+  KycMethod,
   OnboardingStep,
 } from "../../lib/broker-onboarding";
 import {
@@ -26,7 +27,9 @@ import {
   returnFieldLabels,
   validateStepLocally,
 } from "../../lib/broker-onboarding";
-import type { IdentityInfo } from "../../lib/detail-settings";
+import type { IdentityInfo, KycCapabilities } from "../../lib/detail-settings";
+import type { EidLaunchSession } from "../../lib/eid-kyc";
+import { cancelPendingEid, launchEidMiniProgram } from "../../lib/eid-kyc";
 import { feedback } from "../../lib/feedback";
 import { districtsForCity, normalizeRegionPicker, YEARS_OPTIONS } from "../../lib/regions";
 
@@ -43,6 +46,17 @@ function fileNameFor(slot: BrokerMaterialSlot, path: string) {
   return `${slot}.${safeExt}`;
 }
 
+function defaultCapabilities(info?: IdentityInfo | null): KycCapabilities {
+  if (info?.capabilities) return info.capabilities;
+  return {
+    eid: Boolean(info?.isolated),
+    phone3Elem: true,
+    phone3ElemRealtime: Boolean(info?.isolated),
+    wechatPhone: false,
+    defaultMethod: info?.isolated ? "eid" : "phone_3elem",
+  };
+}
+
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
@@ -56,6 +70,9 @@ Component({
     steps: ONBOARDING_STEPS,
     stepIndex: 0,
     step: "identity" as OnboardingStep,
+    kycMethod: "phone_3elem" as KycMethod,
+    eidAvailable: false,
+    phoneRealtime: false,
     certTypes: CERT_TYPE_OPTIONS,
     certTypeIndex: 0,
     certTypeLabel: CERT_TYPE_OPTIONS[0].label,
@@ -69,6 +86,7 @@ Component({
     uploadingSlot: "",
     ocrSlot: "",
     verifying: false,
+    verifyingLabel: "",
     submitting: false,
     kycAgreed: false,
     agreed: false,
@@ -87,6 +105,7 @@ Component({
       void this.hydrate();
     },
     detached() {
+      cancelPendingEid();
       this.setData({ "form.idNumber": "" });
     },
   },
@@ -114,6 +133,7 @@ Component({
       for (const f of returnFields) returnMap[f] = true;
 
       let kycInfo = (this.properties.identityInfo || null) as IdentityInfo | null;
+      const needFetch = !kycInfo?.capabilities;
       this.setData({
         form,
         materials,
@@ -129,17 +149,18 @@ Component({
         agreed: false,
         errors: {},
         errorBanner: "",
-        kycLoading: !kycInfo && mode === "broker",
+        kycLoading: needFetch,
       });
 
-      if (!kycInfo && mode === "broker") {
+      if (needFetch) {
         try {
           kycInfo = await call<IdentityInfo>("identityStatus");
         } catch {
-          kycInfo = null;
+          kycInfo = kycInfo || null;
         }
       }
 
+      const caps = defaultCapabilities(kycInfo);
       const kycReady = mode === "broker" && kycInfo?.realName === "verified";
       const nextForm = { ...form };
       if (kycReady) {
@@ -152,8 +173,22 @@ Component({
         kycLoading: false,
         kycReady,
         kycSummary: kycInfo,
+        eidAvailable: caps.eid,
+        phoneRealtime: Boolean(caps.phone3ElemRealtime),
+        kycMethod: caps.defaultMethod === "eid" && caps.eid ? "eid" : "phone_3elem",
         stepIndex: kycReady ? 1 : 0,
         step: kycReady ? "qualification" : "identity",
+      });
+    },
+    switchKycMethod(e: WechatMiniprogram.BaseEvent) {
+      if (this.data.verifying) return;
+      const target = e.currentTarget.dataset.method as KycMethod;
+      if (target !== "eid" && target !== "phone_3elem") return;
+      if (target === "eid" && !this.data.eidAvailable) return;
+      this.setData({
+        kycMethod: target,
+        errors: {},
+        errorBanner: "",
       });
     },
     onInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
@@ -219,7 +254,7 @@ Component({
         if (res?.phone) {
           const nextErrors = { ...this.data.errors };
           delete nextErrors.phone;
-          this.setData({ "form.phone": res.phone, errors: nextErrors });
+          this.setData({ "form.phone": res.phone, errors: nextErrors, errorBanner: "" });
           feedback("已填入微信手机号", "success");
         }
       } catch (err) {
@@ -229,10 +264,7 @@ Component({
       }
     },
     async uploadSlot(e: WechatMiniprogram.BaseEvent) {
-      const slot = e.currentTarget.dataset.slot as
-        | "id_card_front"
-        | "id_card_back"
-        | "qualification_cert";
+      const slot = e.currentTarget.dataset.slot as "qualification_cert";
       if (!slot || this.data.uploadingSlot || this.data.submitting || this.data.verifying) return;
       try {
         const picked = await wx.chooseMedia({
@@ -270,10 +302,7 @@ Component({
         this.setData({ uploadingSlot: "", ocrSlot: "" });
       }
     },
-    async runOcr(
-      slot: "id_card_front" | "id_card_back" | "qualification_cert",
-      materialId: string,
-    ) {
+    async runOcr(slot: "qualification_cert", materialId: string) {
       this.setData({ ocrSlot: slot });
       try {
         const res = await ocrBrokerMaterial(slot, materialId);
@@ -285,39 +314,21 @@ Component({
         const patch: Record<string, unknown> = {};
         const nextErrors = { ...this.data.errors };
         let filled = false;
-        if (slot === "id_card_front") {
-          if (res.name) {
-            patch["form.name"] = res.name;
-            delete nextErrors.name;
-            filled = true;
-          }
-          if (res.idNumber) {
-            patch["form.idNumber"] = res.idNumber;
-            delete nextErrors.idNumber;
-            filled = true;
-          }
-        } else if (slot === "id_card_back") {
-          if (res.validUntil) {
-            patch["form.idCardValidUntil"] = res.validUntil;
-            filled = true;
-          }
-        } else if (slot === "qualification_cert") {
-          if (res.certNo) {
-            patch["form.certNo"] = res.certNo;
-            delete nextErrors.certNo;
-            filled = true;
-          }
-          if (res.validUntil) {
-            patch["form.certValidUntil"] = res.validUntil;
-            filled = true;
-          }
-          if (res.certType) {
-            const idx = CERT_TYPE_OPTIONS.findIndex((x) => x.value === res.certType);
-            if (idx >= 0) {
-              patch.certTypeIndex = idx;
-              patch.certTypeLabel = CERT_TYPE_OPTIONS[idx].label;
-              patch["form.certType"] = res.certType;
-            }
+        if (res.certNo) {
+          patch["form.certNo"] = res.certNo;
+          delete nextErrors.certNo;
+          filled = true;
+        }
+        if (res.validUntil) {
+          patch["form.certValidUntil"] = res.validUntil;
+          filled = true;
+        }
+        if (res.certType) {
+          const idx = CERT_TYPE_OPTIONS.findIndex((x) => x.value === res.certType);
+          if (idx >= 0) {
+            patch.certTypeIndex = idx;
+            patch.certTypeLabel = CERT_TYPE_OPTIONS[idx].label;
+            patch["form.certType"] = res.certType;
           }
         }
         patch.errors = nextErrors;
@@ -337,10 +348,7 @@ Component({
       }
     },
     async previewSlot(e: WechatMiniprogram.BaseEvent) {
-      const slot = e.currentTarget.dataset.slot as
-        | "id_card_front"
-        | "id_card_back"
-        | "qualification_cert";
+      const slot = e.currentTarget.dataset.slot as "qualification_cert";
       const local = this.data.previews[slot];
       if (local) {
         await wx.previewImage({ urls: [local], current: local });
@@ -362,8 +370,42 @@ Component({
     },
     cancel() {
       if (this.data.submitting || this.data.verifying) return;
+      cancelPendingEid();
       this.setData({ "form.idNumber": "" });
       this.triggerEvent("cancel");
+    },
+    applyKycResult(identity: IdentityInfo) {
+      this.setData({ "form.idNumber": "" });
+      if (identity.realName !== "verified") {
+        this.setData({
+          kycSummary: identity,
+          errorBanner: "实名资料已提交，当前待核验完成后再继续。",
+        });
+        if (this.properties.mode === "kyc") {
+          this.triggerEvent("kycverified", { identity });
+        }
+        return;
+      }
+      const nextForm = {
+        ...this.data.form,
+        idNumber: "",
+        name: identity.verifiedName || this.data.form.name,
+        idCardValidUntil: identity.idCardValidUntil || this.data.form.idCardValidUntil,
+      };
+      this.setData({
+        form: nextForm,
+        kycReady: true,
+        kycSummary: identity,
+        errors: {},
+        errorBanner: "",
+        ...(this.properties.mode === "broker"
+          ? { stepIndex: 1, step: "qualification" as OnboardingStep }
+          : {}),
+      });
+      feedback("实名认证已通过", "success");
+      if (this.properties.mode === "kyc") {
+        this.triggerEvent("kycverified", { identity });
+      }
     },
     async submitIdentityStep() {
       if (
@@ -373,64 +415,53 @@ Component({
         this.data.ocrSlot
       )
         return;
-      const errors = validateStepLocally("identity", this.data.form, this.data.materials);
-      if (Object.keys(errors).length) {
-        this.setData({ errors, errorBanner: Object.values(errors)[0] });
-        return;
-      }
       if (!this.data.kycAgreed) {
         this.setData({ errorBanner: "请先勾选同意个人实名核验授权声明。" });
         return;
       }
-      this.setData({ verifying: true, errorBanner: "" });
+
+      if (this.data.kycMethod === "eid") {
+        this.setData({ verifying: true, verifyingLabel: "拉起实人认证…", errorBanner: "" });
+        try {
+          const session = await call<EidLaunchSession>("kycEidInit", { agreed: true });
+          const launchResult = await launchEidMiniProgram(session);
+          this.setData({ verifyingLabel: "确认核验结果…" });
+          const identity = await call<IdentityInfo>("kycEidConfirm", {
+            eidToken: launchResult.eidToken,
+          });
+          this.applyKycResult(identity);
+        } catch (err) {
+          this.setData({
+            errorBanner: err instanceof Error ? err.message : "微信实人核身未完成，请重试。",
+          });
+        } finally {
+          this.setData({ verifying: false, verifyingLabel: "" });
+        }
+        return;
+      }
+
+      const errors = validateStepLocally("identity", this.data.form, this.data.materials, {
+        kycMethod: "phone_3elem",
+      });
+      if (Object.keys(errors).length) {
+        this.setData({ errors, errorBanner: Object.values(errors)[0] });
+        return;
+      }
+      this.setData({ verifying: true, verifyingLabel: "核验中…", errorBanner: "" });
       try {
         const identity = await call<IdentityInfo>("submitKyc", {
           name: this.data.form.name.trim(),
           idNumber: this.data.form.idNumber.trim().toUpperCase(),
-          idCardValidUntil: this.data.form.idCardValidUntil.trim(),
-          materialIds: {
-            id_card_front: this.data.materials.id_card_front?.id,
-            id_card_back: this.data.materials.id_card_back?.id,
-          },
+          phone: this.data.form.phone.trim(),
           agreed: true,
         });
-        this.setData({ "form.idNumber": "" });
-        if (identity.realName !== "verified") {
-          this.setData({
-            kycSummary: identity,
-            errorBanner: "实名资料已提交，当前待核验完成后再继续。",
-          });
-          if (this.properties.mode === "kyc") {
-            this.triggerEvent("kycverified", { identity });
-          }
-          return;
-        }
-        const nextForm = {
-          ...this.data.form,
-          idNumber: "",
-          name: identity.verifiedName || this.data.form.name,
-          idCardValidUntil: identity.idCardValidUntil || this.data.form.idCardValidUntil,
-        };
-        this.setData({
-          form: nextForm,
-          kycReady: true,
-          kycSummary: identity,
-          errors: {},
-          errorBanner: "",
-          ...(this.properties.mode === "broker"
-            ? { stepIndex: 1, step: "qualification" as OnboardingStep }
-            : {}),
-        });
-        feedback("实名认证已通过", "success");
-        if (this.properties.mode === "kyc") {
-          this.triggerEvent("kycverified", { identity });
-        }
+        this.applyKycResult(identity);
       } catch (err) {
         this.setData({
-          errorBanner: err instanceof Error ? err.message : "实名核验失败，请核对证件后重试。",
+          errorBanner: err instanceof Error ? err.message : "实名核验失败，请核对信息后重试。",
         });
       } finally {
-        this.setData({ verifying: false });
+        this.setData({ verifying: false, verifyingLabel: "" });
       }
     },
     async submitApplication() {

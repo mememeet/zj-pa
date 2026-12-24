@@ -176,7 +176,7 @@ const vote = async (person, deal, decision = "confirm", extras = {}) =>
 async function subscribe(person) {
   const order = await person.call("subscribeCheckout", { nonRefundableAck: true });
   assert.equal(order.mode, "local_sandbox");
-  assert.equal(order.amountCents, 3000);
+  assert.equal(order.amountCents, 2900);
   const verify = () =>
     person.call("subscribeVerify", { orderId: order.orderId, sandboxConfirm: true });
   const [first, replay] = await Promise.all([verify(), verify()]);
@@ -220,7 +220,7 @@ test("D23–28: shared expiry, manual trial renewal and no real checkout", async
     /正式收费暂未开放/,
   );
   const status = await buyer.call("status");
-  assert.equal(status.subscriptionFeeCents, 3000);
+  assert.equal(status.subscriptionFeeCents, 2900);
   assert.equal(status.subscriptionDays, 30);
   await assert.rejects(buyer.call("subscribeCheckout"), /模拟订阅/);
   const first = await subscribe(buyer);
@@ -733,7 +733,7 @@ test("D29: authenticated old subscription webhook settles once without implicitl
       wx.env,
     );
   };
-  assert.equal((await hook(3000)).statusCode, 400);
+  assert.equal((await hook(2900)).statusCode, 400);
   assert.equal((await hook(9900, "different_payer")).statusCode, 400);
   assert.equal((await hook(9900)).statusCode, 204);
   assert.equal((await hook(9900)).statusCode, 204);

@@ -73,7 +73,7 @@ export function CreditReviews({
           type="light"
           size="small"
         >
-          {status === "expelled" ? t`已清退` : status === "restricted" ? t`受限` : t`正常`}
+          {status === "expelled" ? t`已停用` : status === "restricted" ? t`受限` : t`正常`}
         </Tag>
       ),
     },
@@ -86,7 +86,7 @@ export function CreditReviews({
             {acct.charter_accepted ? t`已签公约` : t`未签公约`}
           </Tag>
           <Text type="tertiary" size="small">
-            {t`近12月反悔`} {acct.regret_count_12m ?? 0} · {t`履约`} {acct.fulfillment_count ?? 0}
+            {t`本月反悔`} {acct.regret_count_month ?? 0}，{t`履约`} {acct.fulfillment_count ?? 0}
           </Text>
         </div>
       ),
@@ -128,7 +128,7 @@ export function CreditReviews({
           {t`受限账号`} {home?.stats.restrictedAccounts || 0}
         </Tag>
         <Tag color="red" type="light" size="large">
-          {t`已清退账号`} {home?.stats.expelledAccounts || 0}
+          {t`已停用账号`} {home?.stats.expelledAccounts || 0}
         </Tag>
       </div>
 
@@ -164,6 +164,23 @@ export function CreditReviews({
                   <Text size="small">
                     {t`用户申诉理由`}：{ap.appeal_reason}
                   </Text>
+                  {!!ap.dialogue?.length && (
+                    <details>
+                      <summary>{t`关联交易对话（最近 50 条）`}</summary>
+                      {ap.dialogue.map((line, index) => (
+                        <p key={index}>
+                          <strong>
+                            {line.role === "buyer"
+                              ? t`买方`
+                              : line.role === "seller"
+                                ? t`卖方`
+                                : t`经纪人`}
+                          </strong>{" "}
+                          {line.text}
+                        </p>
+                      ))}
+                    </details>
+                  )}
                   <Input
                     maxLength={300}
                     aria-label={t`审核说明（驳回必填）`}
@@ -231,14 +248,14 @@ export function CreditReviews({
                 description={
                   <div className="dc-stack" style={{ gap: 10 }}>
                     <Text strong>
-                      {legacyAccount.owner_hint} · {t`旧反悔记录待逐笔核实`}
+                      {legacyAccount.owner_hint} {t`旧反悔记录待逐笔核实`}
                     </Text>
                     {legacyAccount.legacy_reviews?.map((item) => (
                       <div key={item.id} className="dc-row-between">
                         <div>
                           <Text size="small">
                             {item.reason}（{item.delta}
-                            {t`分`} · {formatTime(item.created_at)}）
+                            {t`分`}，{formatTime(item.created_at)}）
                           </Text>
                         </div>
                         <Button
@@ -266,7 +283,7 @@ export function CreditReviews({
       </div>
 
       <Modal
-        title={creditTarget ? `${t`核实信用事件`} · ${creditTarget.owner_hint}` : t`核实信用事件`}
+        title={creditTarget ? t`核实${creditTarget.owner_hint}的信用事件` : t`核实信用事件`}
         visible={!!creditTarget}
         footer={null}
         width={560}
@@ -306,6 +323,8 @@ function CreditDecisionForm({
   const [confirmed, setConfirmed] = useState(false);
 
   const subjects = (account.subjects ?? []).filter((item) => {
+    if (code === "false_info") return item.reports?.some((v) => v.kind === "false_info");
+    if (code === "concealed_deal") return !!item.case_id;
     if (code === "fake_info_expel") return !!item.listing_id;
     if (code === "info_inaccurate") return !!item.listing_id && !item.second_review;
     return code === "chat_misconduct" ? !!item.case_id : !!item.deal_id;
@@ -327,7 +346,7 @@ function CreditDecisionForm({
     (code === "info_inaccurate" || confirmed) &&
     (code !== "deal_regret_repeat" || !!occurredAt) &&
     (code !== "chat_misconduct" || (!!buyerStatement.trim() && !!sellerStatement.trim())) &&
-    (code !== "payment_overdue" || !!writtenNotice.trim());
+    ((code !== "payment_overdue" && code !== "concealed_deal") || !!writtenNotice.trim());
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -351,6 +370,14 @@ function CreditDecisionForm({
         buyerStatement: buyerStatement.trim(),
         sellerStatement: sellerStatement.trim(),
         unexcused: true,
+      });
+    } else if (code === "concealed_deal") {
+      submit({
+        ...input,
+        writtenNotice: writtenNotice.trim(),
+        receiptChecked: true,
+        objectionChecked: true,
+        intentional: true,
       });
     } else if (code === "payment_overdue") {
       submit({
@@ -416,6 +443,12 @@ function CreditDecisionForm({
             <Input value={evidenceRef} maxLength={200} disabled={busy} onChange={setEvidenceRef} />
           </div>
 
+          {subject?.reports?.map((v) => (
+            <p key={v.kind}>
+              {v.kind === "regret" ? t`反悔扣分票` : t`失实扣分票`}{" "}
+              <Text type="tertiary">{v.reason}</Text>
+            </p>
+          ))}
           {code === "deal_regret_repeat" && (
             <div>
               <Text strong size="small" style={{ display: "block", marginBottom: 6 }}>
@@ -465,7 +498,7 @@ function CreditDecisionForm({
             </>
           )}
 
-          {code === "payment_overdue" && (
+          {(code === "payment_overdue" || code === "concealed_deal") && (
             <div>
               <Text strong size="small" style={{ display: "block", marginBottom: 6 }}>
                 {t`书面告知记录`}
@@ -494,11 +527,15 @@ function CreditDecisionForm({
             >
               {code === "fake_info_expel"
                 ? t`我已独立确认造假属故意且严重`
-                : code === "payment_overdue"
-                  ? t`已核对回执和异议，证实故意拒付并书面告知`
-                  : code === "chat_misconduct"
-                    ? t`已核对双方说明，确认无故爽约`
-                    : t`已核实单方反悔责任，排除协商解除及免责情形`}
+                : code === "concealed_deal"
+                  ? t`已核实隐瞒成交并核对回执、异议及书面告知`
+                  : code === "false_info"
+                    ? t`已核实信息失实及对方投票`
+                    : code === "payment_overdue"
+                      ? t`已核对回执和异议，证实故意拒付并书面告知`
+                      : code === "chat_misconduct"
+                        ? t`已核对双方说明，确认无故爽约`
+                        : t`已核实单方反悔责任，排除协商解除及免责情形`}
             </Checkbox>
           )}
 

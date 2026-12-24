@@ -310,6 +310,9 @@ function inspectBuyerForSeller({ demandSummary = {}, listing, question = "" }) {
 }
 
 function classifyDirectListings(listings = [], demandSummary = {}) {
+  if (demandSummary?.kind === "新房") {
+    return { exact: [], relaxed: [], relaxAdvice: [] };
+  }
   const exact = [],
     relaxed = [];
   for (const item of listings) {
@@ -360,21 +363,30 @@ async function dispatch(
     case "overview": {
       const data = await rpc(owner, op, { assistantId: arg.assistantId, action: "overview" });
       if (data.role === "buyer") {
-        const classified = classifyDirectListings(
-          data.directListings || [],
-          data.demandSummary || {},
-        );
-        data.exactListings = classified.exact;
-        data.relaxedListings = classified.relaxed;
-        data.relaxAdvice = classified.relaxAdvice;
+        if (data.demandSummary?.kind === "新房") {
+          data.directListings = [];
+          data.exactListings = [];
+          data.relaxedListings = [];
+          data.relaxAdvice = [];
+        } else {
+          const classified = classifyDirectListings(
+            data.directListings || [],
+            data.demandSummary || {},
+          );
+          data.exactListings = classified.exact;
+          data.relaxedListings = classified.relaxed;
+          data.relaxAdvice = classified.relaxAdvice;
+        }
       } else if (data.role === "seller") {
         const primaryListing = (data.myListings || [])[0];
-        data.buyerLeads = (data.buyerLeads || []).map((lead) => {
-          const evaluation = primaryListing
-            ? inspectBuyerForSeller({ demandSummary: lead.summary, listing: primaryListing })
-            : null;
-          return { ...lead, evaluation };
-        });
+        data.buyerLeads = (data.buyerLeads || [])
+          .filter((lead) => lead.summary?.kind !== "新房")
+          .map((lead) => {
+            const evaluation = primaryListing
+              ? inspectBuyerForSeller({ demandSummary: lead.summary, listing: primaryListing })
+              : null;
+            return { ...lead, evaluation };
+          });
         data.connects = (data.connects || []).map((c) => ({
           ...c,
           buyerEvaluation: inspectBuyerForSeller({

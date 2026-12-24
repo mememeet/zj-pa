@@ -1,4 +1,5 @@
 <view class="kyc-wrap">
+  <scroll-view class="kyc-scroll" scroll-y enhanced><view class="kyc-scroll-inner">
   <view wx:if="{{mode==='broker'}}" class="kyc-stepper">
     <view
       wx:for="{{steps}}"
@@ -22,58 +23,58 @@
 
   <view wx:if="{{kycLoading}}" class="kyc-loading-note">正在读取实名状态…</view>
 
-  <!-- Step 1: Unified Personal KYC (ID Card Front + Back with Auto OCR) -->
+  <!-- Step 1: Standard WeChat Personal KYC (Tencent eID Half-Screen Primary + Carrier 3-Elem Fallback) -->
   <view wx:elif="{{mode==='kyc' || step==='identity'}}" class="kyc-panel">
-    <view class="kyc-heading">个人实名认证（KYC）</view>
-    <view wx:if="{{mode==='broker'}}" class="sm-caption kyc-hint">你尚未完成个人实名认证，上传身份证正反面完成实名后即可继续执业认证。</view>
+    <view class="kyc-heading">个人实名认证</view>
+    <view wx:if="{{mode==='broker'}}" class="sm-caption kyc-hint">完成个人实名后即可继续执业认证，结果全角色通用。</view>
 
-    <view class="kyc-upload-grid">
-      <view class="kyc-upload-card {{returnMap.id_card_front?'kyc-card-return':''}} {{errors.id_card_front?'kyc-card-error':''}}">
-        <view class="kyc-upload-label">身份证人像面 <text class="kyc-req">必填</text></view>
-        <view wx:if="{{previews.id_card_front || materials.id_card_front}}" class="kyc-uploaded" data-slot="id_card_front" bindtap="previewSlot">
-          <image wx:if="{{previews.id_card_front}}" class="kyc-thumb" src="{{previews.id_card_front}}" mode="aspectFill"/>
-          <view wx:else class="kyc-file-badge"><sm-icon name="shield-check" size="18"/>已上传</view>
+    <block wx:if="{{kycMethod==='eid'}}">
+      <view class="kyc-eid-card">
+        <view class="kyc-eid-head">
+          <sm-icon name="shield-check" size="20"/>
+          <view class="kyc-eid-title">微信实人核身（eID数字身份）</view>
         </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="id_card_front" bindtap="uploadSlot" disabled="{{!!uploadingSlot || !!ocrSlot || verifying}}">
-          {{uploadingSlot==='id_card_front'?'上传中…':ocrSlot==='id_card_front'?'识别中…':(materials.id_card_front?'重新上传':'拍摄/选择')}}
-        </button>
+        <view class="kyc-eid-desc">半屏拉起国家权威 eID 数字身份小程序完成本人刷脸实名，无需上传身份证照片，知己平台不保存证件原图与人脸影像。</view>
+      </view>
+    </block>
+
+    <block wx:else>
+      <view class="sm-field">
+        <label class="sm-field-label">真实姓名</label>
+        <input class="sm-input {{errors.name?'sm-input-error':''}}" value="{{form.name}}" data-key="name" bindinput="onInput" placeholder="请输入本人居民身份证姓名" maxlength="30"/>
+        <view wx:if="{{errors.name}}" class="sm-field-error">{{errors.name}}</view>
       </view>
 
-      <view class="kyc-upload-card {{returnMap.id_card_back?'kyc-card-return':''}} {{errors.id_card_back?'kyc-card-error':''}}">
-        <view class="kyc-upload-label">身份证国徽面 <text class="kyc-req">必填</text></view>
-        <view wx:if="{{previews.id_card_back || materials.id_card_back}}" class="kyc-uploaded" data-slot="id_card_back" bindtap="previewSlot">
-          <image wx:if="{{previews.id_card_back}}" class="kyc-thumb" src="{{previews.id_card_back}}" mode="aspectFill"/>
-          <view wx:else class="kyc-file-badge"><sm-icon name="shield-check" size="18"/>已上传</view>
-        </view>
-        <button class="sm-button sm-outline kyc-mini-btn" data-slot="id_card_back" bindtap="uploadSlot" disabled="{{!!uploadingSlot || !!ocrSlot || verifying}}">
-          {{uploadingSlot==='id_card_back'?'上传中…':ocrSlot==='id_card_back'?'识别中…':(materials.id_card_back?'重新上传':'拍摄/选择')}}
-        </button>
+      <view class="sm-field">
+        <label class="sm-field-label">居民身份证号</label>
+        <input class="sm-input {{errors.idNumber?'sm-input-error':''}}" type="idcard" value="{{form.idNumber}}" data-key="idNumber" bindinput="onInput" placeholder="请输入 18 位身份证号码" maxlength="18"/>
+        <view wx:if="{{errors.idNumber}}" class="sm-field-error">{{errors.idNumber}}</view>
       </view>
-    </view>
 
-    <view class="sm-field">
-      <label class="sm-field-label">真实姓名</label>
-      <input class="sm-input {{errors.name?'sm-input-error':''}}" value="{{form.name}}" data-key="name" bindinput="onInput" placeholder="上传人像面自动识别，可核对修改" maxlength="30"/>
-      <view wx:if="{{errors.name}}" class="sm-field-error">{{errors.name}}</view>
-    </view>
-
-    <view class="sm-field">
-      <label class="sm-field-label">居民身份证号（加密存储，不保存在本地）</label>
-      <input class="sm-input {{errors.idNumber?'sm-input-error':''}}" type="idcard" value="{{form.idNumber}}" data-key="idNumber" bindinput="onInput" placeholder="上传人像面自动识别，可核对修改" maxlength="18"/>
-      <view wx:if="{{errors.idNumber}}" class="sm-field-error">{{errors.idNumber}}</view>
-    </view>
-
-    <view class="sm-field">
-      <label class="sm-field-label">身份证有效期</label>
-      <input class="sm-input" value="{{form.idCardValidUntil}}" data-key="idCardValidUntil" bindinput="onInput" placeholder="上传国徽面自动识别，可核对修改" maxlength="40"/>
-    </view>
+      <view class="sm-field">
+        <label class="sm-field-label">本人实名手机号</label>
+        <view class="phone-field-row">
+          <input class="sm-input grow {{errors.phone?'sm-input-error':''}}" type="number" value="{{form.phone}}" data-key="phone" bindinput="onInput" placeholder="请输入本人实名 11 位手机号" maxlength="11"/>
+          <button class="sm-button sm-outline sm-small phone-quick-btn" open-type="getPhoneNumber" bindgetphonenumber="onWechatPhone" disabled="{{verifying || phoneLoading}}">{{phoneLoading?'获取中…':'微信填入'}}</button>
+        </view>
+        <view wx:if="{{errors.phone}}" class="sm-field-error">{{errors.phone}}</view>
+      </view>
+    </block>
 
     <checkbox-group bindchange="onKycAgree">
       <label class="sm-consent">
         <checkbox value="yes" checked="{{kycAgreed}}" color="#263a76" disabled="{{verifying}}"/>
-        <text>我确认以上为本人真实身份信息，同意授权知己平台进行实名核验（证件号仅用于核验并加密存证，不保留明文）。</text>
+        <text wx:if="{{kycMethod==='eid'}}">我确认本人操作，同意授权通过微信实人核身（eID数字身份）核验我的身份信息，知己平台仅保留脱敏与加密核验凭据。</text>
+        <text wx:else>我确认以上为本人真实身份信息，同意授权知己平台通过运营商三要素完成实名核验（证件号仅用于核验并加密存证，不保留明文）。</text>
       </label>
     </checkbox-group>
+
+    <view wx:if="{{kycMethod==='eid'}}" class="kyc-switch-row">
+      <view class="kyc-switch-link" data-method="phone_3elem" bindtap="switchKycMethod">改用手机号三要素实名核验</view>
+    </view>
+    <view wx:elif="{{eidAvailable}}" class="kyc-switch-row">
+      <view class="kyc-switch-link" data-method="eid" bindtap="switchKycMethod">改用微信实人核身（eID数字身份，推荐）</view>
+    </view>
   </view>
 
   <!-- Step 2: Simplified Individual Broker Qualification & Auto-Approval -->
@@ -173,6 +174,7 @@
       </label>
     </checkbox-group>
   </view>
+  </view></scroll-view>
 
   <view wx:if="{{!kycLoading}}" class="kyc-footer">
     <button class="sm-button sm-outline kyc-foot-btn" bindtap="cancel" disabled="{{submitting || verifying}}">
@@ -185,7 +187,7 @@
       disabled="{{verifying || submitting || !!uploadingSlot || !!ocrSlot || !kycAgreed}}"
     >
       <sm-icon wx:if="{{verifying}}" name="loader-circle" tone="inverse" size="16" spin/>
-      {{verifying?'核验中…':(mode==='kyc'?'确认并核验':'下一步')}}
+      {{verifying?(verifyingLabel || '核验中…'):(kycMethod==='eid'?'开始实人认证':(mode==='kyc'?'确认并核验':'下一步'))}}
     </button>
     <button
       wx:else

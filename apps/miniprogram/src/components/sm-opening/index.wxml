@@ -1,3 +1,4 @@
+<import src="./heart.wxml"/>
 <view wx:if="{{visible}}" class="opening theme-{{appearance}} {{leaving?'leaving':''}}" catchtouchmove="hold" catchtap="hold">
   <view class="curtain" bindanimationend="finish"/>
   <view wx:if="{{stage}}" class="stage" style="{{stage}}">
@@ -5,13 +6,10 @@
       <image class="mark light" src="/assets/opening-mark.png"/>
       <image class="mark dark" src="/assets/opening-mark-on-dark.png"/>
       <view class="companion {{landing?'':'in-place'}}">
-        <view class="hop">
-          <image class="heart" src="/assets/opening-heart.png"/>
-          <image class="eyes" src="/assets/opening-eyes.png" bindanimationend="greeted"/>
-        </view>
+        <view class="hop"><template is="heart"/></view>
       </view>
     </view>
-    <view class="welcome-bubble"><view class="welcome-text">欢迎进入</view><view class="welcome-tail"/></view>
+    <view class="welcome-bubble" bindanimationend="greeted">欢迎进入</view>
     <view class="greeting">
       <view class="motto" aria-label="平权世界，真我空间"><text class="first">平权世界</text><text class="second">，真我空间</text></view>
     </view>

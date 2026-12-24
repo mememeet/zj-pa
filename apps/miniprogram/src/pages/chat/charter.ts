@@ -11,7 +11,7 @@ export const charterActions = {
   agreeCharter(this: ChatPage & { _resolveCharter?: (ok: boolean) => void }) {
     const resolve = this._resolveCharter;
     this._resolveCharter = undefined;
-    this.setData({ charterMode: "", charterAccepted: true });
+    this.setData({ charterMode: "" });
     resolve?.(true);
   },
   closeCharter(this: ChatPage & { _resolveCharter?: (ok: boolean) => void }) {

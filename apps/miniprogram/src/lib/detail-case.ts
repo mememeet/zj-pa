@@ -257,7 +257,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
   }
   if (!ended) {
     view.row("quote", COMMUNITY_CHARTER.chatBrief);
-    view.link("查看完整社区公约", "credit");
+    view.link("社区公约与信用评价", "credit", c.id);
   }
   if (party && data.question) view.row("quote", `买家提问 · ${data.question}`);
   if (party && c.status === "closed" && typeof data.close_reason === "string" && data.close_reason)

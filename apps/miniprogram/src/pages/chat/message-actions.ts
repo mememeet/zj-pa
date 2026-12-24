@@ -146,7 +146,13 @@ export const messageActions = {
         const asset = await upload(this.data.id, file);
         files.shift();
         if (!this._alive) return;
-        this.setData({ attachments: [...this.data.attachments, asset] });
+        const previewUrl = file.mime.startsWith("image/") ? file.path : "";
+        this.setData({
+          attachments: [
+            ...this.data.attachments,
+            { ...asset, ...(previewUrl ? { previewUrl } : {}) },
+          ],
+        });
       }
       if (this._alive) this.update(await call("state", { assistantId: this.data.id }));
     } catch (e) {

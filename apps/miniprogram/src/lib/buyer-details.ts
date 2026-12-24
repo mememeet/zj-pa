@@ -14,6 +14,7 @@ import { fields, names } from "./detail-values";
 import type { Details } from "./details";
 import { intakeSummary } from "./intake";
 import { buyerSummaryFields, hasContact } from "./intake-form";
+import { getBuyerMandateSource, loadMandates } from "./mandates";
 import { describeFit, photoLabel, propertyView, unitArea } from "./property-cards";
 import { renderListingPhotos } from "./seller-home";
 
@@ -360,21 +361,7 @@ export function renderBuyer(panel: Details, t: Thread) {
       panel.facts(personal.fields);
     }
     if (panel.editIntake) panel.button("编辑条件", async () => panel.editIntake?.());
-    if (d.handoff) {
-      panel.action(
-        "撤回共享",
-        async () => {
-          await panel.business(
-            "business",
-            "withdraw",
-            { demand: d.id, revision: d.revision, handoff: d.handoff?.id },
-            "撤回共享",
-          );
-        },
-        [],
-        "确认停止共享这份需求。",
-      );
-    } else if (!panel.editIntake) {
+    else if (!d.handoff) {
       panel.button(
         "编辑条件",
         async (v) => {
@@ -399,27 +386,135 @@ export function renderBuyer(panel: Details, t: Thread) {
         ),
       );
     }
-    if (!d.handoff && !canSendDemand(d.fields))
-      panel.text("此版含无法共享的内容。请先编辑并保存条件，再选择是否共享找房需求。");
-    else if (!d.handoff)
-      panel.action(
-        "共享找房需求",
-        async (v) => {
-          await panel.business(
-            "business",
-            "confirm",
-            {
-              demand: d.id,
+    const source = getBuyerMandateSource(panel);
+    const shared = !!d.handoff;
+    const hasRec = !!source?.recommendationVersion;
+    const recEnabled = hasRec ? !!source.recommendations : false;
+    const allEnabled = shared && (!hasRec || recEnabled);
+    const anyEnabled = shared || recEnabled;
+    const targetCity = d.handoff?.city || d.fields.city || info.fields.city || "";
+    const summaryText = demandSummary(d.fields);
+    const registerStop = () => {
+      const stopKey = panel.command(
+        "停止共享与推荐",
+        async () => {
+          const latest = getBuyerMandateSource(panel);
+          if (latest?.recommendationVersion && latest.recommendations) {
+            await panel.client.call("mandates", {
+              assistantId: t.assistant.id,
+              action: "recommendations",
+              agreed: true,
+              source: d.id,
               revision: d.revision,
-              city: v.city,
-              audience: "approved_city_brokers",
-            },
-            "共享当前版本需求摘要",
-          );
+              recommendationVersion: latest.recommendationVersion,
+              enabled: false,
+            });
+          }
+          if (d.handoff) {
+            await panel.business(
+              "business",
+              "withdraw",
+              { demand: d.id, revision: d.revision, handoff: d.handoff.id },
+              "撤回共享",
+            );
+          }
+          await loadMandates(panel);
         },
-        fields(["city"], info.fields),
-        `我同意向所选城市审核通过的经纪人共享已保存的条件摘要（${demandSummary(d.fields)}），不含私人偏好和对话。接收经纪推荐需单独开启，共享不会变更推荐设置。`,
+        [],
+        "确认停止向同城经纪人共享此版需求并关闭经纪人推荐。",
       );
+      const stopAction = panel.actions.get(stopKey)!;
+      stopAction.inline = true;
+      stopAction.destructive = true;
+      return stopKey;
+    };
+    if (!shared && !canSendDemand(d.fields)) {
+      panel.rows.push({
+        key: "broker-share-inline",
+        kind: "brokerShare",
+        label: "同城经纪人共享与推荐",
+        caption: "暂不可开启",
+        body: "此版含无法共享的内容。请先编辑并保存条件，再开启共享并接收经纪推荐。",
+        selected: false,
+        actions: [],
+      });
+    } else if (!allEnabled) {
+      const consentText = `我同意向${targetCity || "所选城市"}审核通过的经纪人共享上述已保存条件摘要，并接收同城经纪推荐（不含私人偏好和对话）。`;
+      const enableKey = panel.command(
+        "开启共享并接收推荐",
+        async () => {
+          const city = d.handoff?.city || d.fields.city || info.fields.city || "";
+          if (!city) throw Error("请先在找房条件中填写城市。");
+          if (!d.handoff) {
+            await panel.business(
+              "business",
+              "confirm",
+              {
+                demand: d.id,
+                revision: d.revision,
+                city,
+                audience: "approved_city_brokers",
+              },
+              "共享当前版本需求摘要",
+            );
+          }
+          const latest = getBuyerMandateSource(panel);
+          if (latest?.recommendationVersion && !latest.recommendations) {
+            await panel.client.call("mandates", {
+              assistantId: t.assistant.id,
+              action: "recommendations",
+              agreed: true,
+              source: d.id,
+              revision: d.revision,
+              recommendationVersion: latest.recommendationVersion,
+              enabled: true,
+            });
+          }
+          await loadMandates(panel);
+        },
+        [],
+        consentText,
+      );
+      const enableAction = panel.actions.get(enableKey)!;
+      enableAction.inline = true;
+      const rowActions: NonNullable<import("./details").Row["actions"]> = [
+        {
+          key: enableKey,
+          label: anyEnabled ? "同步开启共享与推荐" : "开启共享并接收推荐",
+        },
+      ];
+      if (anyEnabled) {
+        rowActions.push({ key: registerStop(), label: "停止共享与推荐", destructive: true });
+      }
+      panel.rows.push({
+        key: "broker-share-inline",
+        kind: "brokerShare",
+        label: "同城经纪人共享与推荐",
+        caption: shared
+          ? "已共享需求 · 尚未开启经纪推荐"
+          : recEnabled
+            ? "已开启推荐 · 需求尚未共享"
+            : "",
+        body: summaryText ? `共享摘要：${summaryText}` : "",
+        value: consentText,
+        selected: false,
+        actionKey: enableKey,
+        actions: rowActions,
+      });
+    } else {
+      const stopKey = registerStop();
+      panel.rows.push({
+        key: "broker-share-inline",
+        kind: "brokerShare",
+        label: "同城经纪人共享与推荐",
+        caption: targetCity
+          ? `已向${targetCity}审核通过的经纪人共享并接收推荐`
+          : "已开启共享与接收推荐",
+        body: summaryText ? `共享摘要：${summaryText}` : "",
+        selected: true,
+        actions: [{ key: stopKey, label: "停止共享与推荐", destructive: true }],
+      });
+    }
     for (const offer of d.offers || [])
       panel.action(
         `选择 ${offer.name} 跟进`,

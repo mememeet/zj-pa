@@ -23,6 +23,7 @@ export interface BillingStatus {
 }
 
 export interface PlanCard {
+  peerCredit?: string;
   myRole: Party;
   initiatedBy?: "buyer" | "seller";
   status: string;
@@ -64,6 +65,10 @@ export function planActions(card: PlanCard) {
 }
 
 export function planStatus(card: PlanCard, peer: string) {
+  const status = planStatusText(card, peer);
+  return card.peerCredit ? peer + "信用 " + card.peerCredit + " · " + status : status;
+}
+function planStatusText(card: PlanCard, peer: string) {
   if (card.identityReview) return "疑似同一笔对接，核对期间不重复计费";
   if (card.planExpired) return "开通前订阅已到期，请续期或重新选择";
   if (card.reusedPlan) return "同一笔对接沿用原方案，入群不重复收费";
@@ -103,7 +108,7 @@ export function subscriptionView(status: BillingStatus) {
     overlapReview: !!sub?.overlapReview,
     canSubscribe:
       status.payMode === "local_sandbox" &&
-      status.subscriptionFeeCents === 3000 &&
+      status.subscriptionFeeCents === 2900 &&
       status.subscriptionDays === 30,
   };
 }

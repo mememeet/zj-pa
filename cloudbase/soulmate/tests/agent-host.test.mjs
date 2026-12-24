@@ -123,6 +123,56 @@ test("completed sales expose no editable historical draft or pending workflow ac
   assert.deepEqual(detail.pendingWorkflowActions, []);
 });
 
+test("inspect_anjia supplies sellerComparables from sellerMarket for seller turns", async () => {
+  const { createAgentHost } = createRequire(import.meta.url)("../functions/soulmate/agent-host.js");
+  const compareCalls = [];
+  const host = createAgentHost({
+    rpc: async (_owner, op, arg) => {
+      if (op === "jobContext") {
+        return {
+          job: { id: "run-1", source: "chat" },
+          context: {
+            state: {
+              assistant: { id: "seller-bot", role: "seller", facts: {} },
+              messages: [],
+              runs: [],
+              business: { list: [] },
+              assets: [],
+              journeys: {
+                drafts: [
+                  {
+                    id: "draft-1",
+                    revision: 3,
+                    body: { city: "上海", area: "宝山", askingWan: 490 },
+                  },
+                ],
+                cases: [],
+              },
+            },
+          },
+        };
+      }
+      if (op === "sellerMarket") {
+        compareCalls.push(arg);
+        return {
+          city: "上海",
+          list: [{ title: "高境新村 96㎡三房", area: "宝山", rooms: "三房", price_wan: 485 }],
+          catalog: [],
+        };
+      }
+      return {};
+    },
+    runtime: async () => ({ anjiaTools: () => [{ name: "inspect_anjia" }] }),
+  });
+  const scope = { assistantId: "seller-bot", jobId: "run-1", attemptId: randomUUID() };
+  const inspected = await host.tool("fixture", scope, "inspect_anjia", { home: {} }, "inspect");
+  assert.equal(compareCalls.length, 1);
+  assert.equal(compareCalls[0].action, "compare");
+  assert.equal(compareCalls[0].draft, "draft-1");
+  assert.equal(inspected.sellerComparables.city, "上海");
+  assert.equal(inspected.sellerComparables.list.length, 1);
+});
+
 test("cloud chat returns the completed durable receipt even when background wake is configured", async () => {
   const { db, rpc } = await database();
   try {

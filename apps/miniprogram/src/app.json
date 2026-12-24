@@ -19,6 +19,7 @@
   "themeLocation": "theme.json",
   "subpackages": [{ "root": "pkg-net", "name": "net", "pages": ["index"] }],
   "lazyCodeLoading": "requiredComponents",
+  "embeddedAppIdList": ["wx0e2cb0b052a91c92"],
   "usingComponents": {
     "detail-sheet": "/components/detail-sheet/index",
     "sm-icon": "/components/sm-icon/index",

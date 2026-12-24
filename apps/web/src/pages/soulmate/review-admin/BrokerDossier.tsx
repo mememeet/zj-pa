@@ -234,7 +234,7 @@ export function BrokerDossier({ detail, pending, operate, onError }: BrokerDossi
             broker.reviewed_at ? `${t`最近审核`} ${formatTime(broker.reviewed_at)}` : "",
           ]
             .filter(Boolean)
-            .join(" · ")}
+            .join(" ")}
         </Text>
       </div>
 
@@ -248,7 +248,7 @@ export function BrokerDossier({ detail, pending, operate, onError }: BrokerDossi
           </Title>
           <Text type="tertiary" size="small">
             {verification?.provider
-              ? `${t`核验通道`}：${verification.provider} · ${formatTime(verification.checked_at)}`
+              ? `${t`核验通道`}：${verification.provider}（${formatTime(verification.checked_at)}）`
               : t`旧版入驻提交（无机审结构化报告）`}
           </Text>
         </div>

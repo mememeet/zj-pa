@@ -760,8 +760,20 @@ test("buyer exclusivity blocks second broker from board, old offers, new and cac
 });
 
 test("seller protection covers old listing links, changes never extend the term and withdrawal never republishes", async (t) => {
-  const { db, seller, broker, buyer, peer, listing, assign, matches, visibility, opt, invite } =
-    await recommendationFixture(t, "review-room");
+  const {
+    db,
+    seller,
+    broker,
+    buyer,
+    peer,
+    listing,
+    assign,
+    matches,
+    visibility,
+    opt,
+    invite,
+    direct,
+  } = await recommendationFixture(t, "review-room");
   await opt(seller, true);
   await opt(buyer, true);
   assert.deepEqual((await matches(peer)).listings, []);
@@ -770,7 +782,10 @@ test("seller protection covers old listing links, changes never extend the term 
   const ref = await assign(seller);
   await broker.call("accept", ref);
   assert.equal((await matches(peer)).listings.length, 1);
+  const visible = async () => (await direct()).directListings.some((item) => item.id === listing);
+  assert.equal(await visible(), true);
   const { exclusive } = await seller.call("confirmExclusive", ref);
+  assert.equal(await visible(), false);
   assert.deepEqual((await matches(peer)).listings, []);
   assert.deepEqual((await peer.call()).market, []);
   await assert.rejects(matches(peer, invite));

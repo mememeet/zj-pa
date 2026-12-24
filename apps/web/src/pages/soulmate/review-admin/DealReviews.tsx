@@ -87,7 +87,7 @@ function DealReviewCard({
     const dueAt = deal[`${role}_due_at`];
     const refund = deal[`${role}_refund_cents`];
     if (refund && refund > 0) {
-      return `${t`待退 ¥${(refund / 100).toFixed(2)}`} · ${t`核对中`}`;
+      return t`待退 ¥${(refund / 100).toFixed(2)}（核对中）`;
     }
     if (deal.status === "no_deal") return t`无需付款`;
     if (deal.status === "disputed" || deal.status === "proposed" || !confirmed) {
@@ -101,7 +101,7 @@ function DealReviewCard({
     }
     const status = payments[payment] || t`待核对`;
     const fee = (deal.commission_cents / 100).toFixed(2);
-    return `${t`服务费 ¥${fee}`} · ${status}`;
+    return t`服务费 ¥${fee}（${status}）`;
   }
 
   return (

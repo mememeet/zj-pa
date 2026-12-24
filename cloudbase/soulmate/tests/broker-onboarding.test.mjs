@@ -349,7 +349,7 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
     // 2. Unified account KYC -> simplified individual broker onboarding (no re-upload ID, auto-approved)
     await service.dispatch("prod-indiv", {
       op: "acceptCharter",
-      input: { version: "v2", agreed: true },
+      input: { version: "v3", agreed: true },
     });
     const iFront = await uploadKyc(db, service, "prod-indiv", "id_card_front");
     const iBack = await uploadKyc(db, service, "prod-indiv", "id_card_back");

@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { PublicError } = require("./business");
 
 const VALID_PROVINCE_CODES = new Set([
   "11",
@@ -259,6 +260,46 @@ function tc3Signature({ secretId, secretKey, service, host, action, version, reg
   };
 }
 
+function mapTencentApiError(code, rawMessage, scene = "核验") {
+  const c = String(code || "");
+  const m = String(rawMessage || "");
+  if (
+    c.startsWith("AuthFailure") ||
+    c.includes("UnauthorizedOperation") ||
+    c.includes("UnOpenError") ||
+    /未开通|未授权|权限/.test(m)
+  ) {
+    return `${scene}服务尚未开通或权限配置不足，请联系管理员检查腾讯云核验服务配置。`;
+  }
+  if (
+    c.includes("ResourceInsufficient") ||
+    c.includes("FailedOperation.Arrears") ||
+    /余额|欠费|资源包/.test(m)
+  ) {
+    return `${scene}服务额度暂不可用，请稍后重试或联系平台客服。`;
+  }
+  if (c.includes("RequestLimitExceeded") || /频率|限流/.test(m)) {
+    return "当前核验请求较多，请稍后再试。";
+  }
+  if (
+    c.includes("ImageSizeTooLarge") ||
+    c.includes("ImageDecodeFailed") ||
+    /图片过大|解码/.test(m)
+  ) {
+    return "证照图片过大或格式不支持，请压缩至 4MB 以内清晰原图后重试。";
+  }
+  if (c.includes("OcrFailed") || c.includes("NoCardInImage") || c.includes("ImageBlur")) {
+    return "未能清晰识别证件内容，请保持光线充足、边角完整后重试。";
+  }
+  if (c.includes("InvalidParameter") || /参数/.test(m)) {
+    return "提交的身份信息格式有误，请核对后重试。";
+  }
+  if (c === "TIMEOUT" || c === "NETWORK_ERROR") {
+    return `${scene}服务响应超时，请检查网络后重试。`;
+  }
+  return m ? `${scene}失败：${m}` : `${scene}服务暂时不可用，请稍后重试。`;
+}
+
 async function callTencentApi({
   secretId,
   secretKey,
@@ -269,6 +310,7 @@ async function callTencentApi({
   version,
   region,
   payload,
+  scene = "实名核验",
 }) {
   const req = tc3Signature({
     secretId,
@@ -281,16 +323,31 @@ async function callTencentApi({
     payload,
   });
   if (sessionToken) req.headers["X-TC-Token"] = sessionToken;
-  const response = await fetch(req.url, {
-    method: "POST",
-    headers: req.headers,
-    body: req.body,
-    signal: AbortSignal.timeout(15000),
-  });
-  const json = await response.json();
+  let response;
+  try {
+    response = await fetch(req.url, {
+      method: "POST",
+      headers: req.headers,
+      body: req.body,
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (err) {
+    const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
+    const error = new PublicError(
+      mapTencentApiError(isTimeout ? "TIMEOUT" : "NETWORK_ERROR", "", scene),
+    );
+    error.code = isTimeout ? "TIMEOUT" : "NETWORK_ERROR";
+    throw error;
+  }
+  let json;
+  try {
+    json = await response.json();
+  } catch {
+    throw new PublicError(`${scene}服务返回异常，请稍后重试。`);
+  }
   if (!response.ok || json?.Response?.Error) {
     const err = json?.Response?.Error;
-    const error = new Error(err?.Message || "第三方核验服务调用失败");
+    const error = new PublicError(mapTencentApiError(err?.Code, err?.Message, scene));
     error.code = err?.Code || "PROVIDER_ERROR";
     throw error;
   }
@@ -617,6 +674,8 @@ module.exports = {
   validateQrUrl,
   checkItem,
   resolveTencentCreds,
+  callTencentApi,
+  mapTencentApiError,
   createSandboxAdapter,
   createTencentCloudAdapter,
 };

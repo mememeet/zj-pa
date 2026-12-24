@@ -124,3 +124,20 @@
 .deed-upload{display:flex;flex-direction:column;gap:8px;}
 .deed-upload-btn{display:flex;width:100%;min-height:44px;}
 .deed-hint{line-height:1.5;}
+.onboarding-host{flex:1;min-height:0;display:flex;flex-direction:column;}
+.broker-share-card{margin:16px 0 8px;padding:16px;border-radius:18px;border:1px solid var(--sm-line);background:var(--sm-mist);display:flex;flex-direction:column;gap:8px;}
+.broker-share-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.broker-share-title{font-size:15px;font-weight:650;color:var(--sm-ink);}
+.broker-share-badge{font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;background:var(--sm-paper);color:var(--sm-muted);border:1px solid var(--sm-line);flex:none;}
+.broker-share-badge.is-on{color:var(--sm-deep);border-color:var(--sm-blue);}
+.broker-share-summary{font-size:13px;line-height:1.6;color:var(--sm-ink);word-break:break-word;}
+.broker-share-consent{margin:4px 0 2px;}
+.broker-share-actions{display:flex;gap:10px;margin-top:4px;}
+.broker-share-btn{flex:1;min-height:42px;}
+.pinned-sheet-error{flex:none;margin:0 20px 8px;display:flex;align-items:center;gap:8px;padding:10px 14px;}
+.footer-inline-error{margin:0;display:flex;align-items:center;gap:8px;padding:10px 12px;}
+.voice-input-box{display:flex;flex-direction:column;gap:8px;}
+.voice-textarea{min-height:92px;}
+.voice-input-bar{display:flex;justify-content:flex-end;}
+.voice-inline-btn{min-height:34px;padding:4px 12px;}
+.sticky-action-row .sticky-cta{flex:1.4;}

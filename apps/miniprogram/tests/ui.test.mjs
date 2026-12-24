@@ -909,7 +909,8 @@ test("inline intake is opt-in and service seeds never imply credential or consen
   assert.equal(events[0].name, "editintake");
   assert.ok(sheet.data.rows.some((r) => r.label === "工作片区" && r.value === "静安"));
   assert.doesNotMatch(sheet._view.shareText(), /静安|需电梯/);
-  assert.doesNotMatch(action("共享找房需求").consent, /静安|需电梯/);
+  assert.doesNotMatch(action("开启共享并接收推荐").consent, /静安|需电梯/);
+  assert.equal(action("开启共享并接收推荐").inline, true);
   sheet.properties.canEditIntake = false;
   await sheet.open("demand");
   assert.ok(action("编辑条件").fields.length);
@@ -948,7 +949,11 @@ test("seller attachment rows preview only files from this thread and leave busin
   await tap("video");
   assert.equal(events[0].sources[0].url, "https://example.com/video");
   assert.equal(sheet.data.openingAsset, "");
-  await tap(sheet.data.rows.find((r) => r.label === "准备挂牌").key);
+  assert.equal(
+    sheet.data.rows.some((r) => r.label === "准备挂牌"),
+    false,
+  );
+  await tap(sheet.data.stickyAction.key);
   assert.equal(sheet.data.form.label, "准备挂牌");
   assert.equal(writes.length, 0);
   thread.assets = [];

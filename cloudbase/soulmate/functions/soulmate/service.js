@@ -25,103 +25,9 @@ const {
 } = require("./broker-verification");
 
 const roles = new Set(["buyer", "seller", "broker"]);
-const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const publicOps = new Set([
-  "overviewState",
-  "overviewName",
-  "overviewSend",
-  "overviewChoose",
-  "overviewGrant",
-  "overviewRevoke",
-  "overviewRead",
-  "bootstrap",
-  "createAssistant",
-  "preferences",
-  "state",
-  "draft",
-  "send",
-  "retryRun",
-  "cancelRun",
-  "saveMemory",
-  "deleteMemory",
-  "saveConnection",
-  "deleteConnection",
-  "assetIntent",
-  "assetCommit",
-  "assetUrl",
-  "projectQuestion",
-  "newHome",
-  "discoverySearch",
-  "discoveryResolve",
-  "sellerMarket",
-  "mandates",
-  "brokerIntake",
-  "brokerMatch",
-  "directConnect",
-  "contactFeedback",
-  "billing",
-  "metroRoutes",
-  "businessRead",
-  "business",
-  "approveProposal",
-  "rejectProposal",
-  "retryJob",
-  "registerRunner",
-  "worker",
-  "reviewOpsHome",
-  "reviewOperation",
-  "opsHome",
-  "opsBrokerDetail",
-  "opsBrokerMaterial",
-  "opsListingEvidence",
-  "opsOperation",
-  "brokerMaterialIntent",
-  "brokerMaterialCommit",
-  "brokerMaterialUrl",
-  "brokerOcrMaterial",
-  "brokerVerifyStep",
-  "creditProfile",
-  "creditFeedback",
-  "acceptCharter",
-  "identityStatus",
-  "requestIdentityReview",
-  "authorizeIdentityReview",
-  "opsIdentityReviews",
-  "opsReviewIdentity",
-  "submitCreditAppeal",
-  "completeCharterQuiz",
-  "systemMessages",
-  "markSystemMessagesRead",
-]);
 const extras = require("./extras");
-function requireValue(test, message) {
-  if (!test) throw new PublicError(message);
-}
-function string(value, max = 1000) {
-  requireValue(typeof value === "string" && value.trim().length <= max, "输入内容格式或长度有误。");
-  return value.trim();
-}
-function id(value) {
-  requireValue(typeof value === "string" && uuid.test(value), "事项编号无效。");
-  return value;
-}
-function normalizeEvent(event) {
-  requireValue(
-    event &&
-      typeof event === "object" &&
-      JSON.stringify(event).length < (event.op === "worker" ? 650000 : 40000),
-    "请求内容过长。",
-  );
-  requireValue(publicOps.has(event.op) || extras.isExtraOp(event.op), "此操作当前不可用。");
-  const arg = event.input ?? {};
-  requireValue(arg && typeof arg === "object" && !Array.isArray(arg), "输入内容格式有误。");
-  if (arg.assistantId !== undefined) id(arg.assistantId);
-  return {
-    op: event.op,
-    arg,
-    requestId: event.requestId ? id(event.requestId) : crypto.randomUUID(),
-  };
-}
+const { normalizeEvent, requireValue, string, id } = require("./requests/normalize");
+
 function createService({
   rpc,
   box,
@@ -577,8 +483,8 @@ function createService({
         return data;
       }
       requireValue(
-        Array.isArray(arg.stations) && arg.stations.length >= 1 && arg.stations.length <= 4,
-        "请选择一至四项。",
+        Array.isArray(arg.stations) && arg.stations.length >= 1 && arg.stations.length <= 20,
+        "请选择一至二十项。",
       );
       const graph = localMetro();
       requireValue(
@@ -650,6 +556,8 @@ function createService({
           payment_overdue: ["caseId", "dealId", "writtenNotice", ...checks],
           fake_info_expel: ["listingId", "intentional", "severe"],
           info_inaccurate: ["listingId"],
+          false_info: ["caseId"],
+          concealed_deal: ["caseId", "writtenNotice", ...checks],
         };
         const code = string(input.eventCode ?? "", 40);
         requireValue(code === input.eventCode && Object.hasOwn(fields, code), "信用事件类型无效。");
@@ -679,11 +587,11 @@ function createService({
               required(input.sellerStatement),
             "请核实无故爽约和双方说明。",
           );
-        } else if (code === "payment_overdue") {
-          id(input.dealId);
+        } else if (code === "payment_overdue" || code === "concealed_deal") {
+          if (code === "payment_overdue") id(input.dealId);
           requireValue(
             checks.every((key) => input[key] === true) && required(input.writtenNotice),
-            "请核对回执和异议，证实故意拒付并填写书面告知记录。",
+            "请核对回执和异议，核实责任并填写书面告知记录。",
           );
         } else if (code === "fake_info_expel") {
           requireValue(
@@ -753,7 +661,17 @@ function createService({
       );
       return call(op);
     }
-    if (op === "identityStatus" || op === "requestIdentityReview" || op === "opsIdentityReviews") {
+    if (op === "identityStatus") {
+      requireValue(!Object.keys(arg).length, "请使用本人账号申请核验。");
+      const status = await call(op);
+      return {
+        ...status,
+        capabilities: extras.resolveKycCapabilities(process.env, {
+          isolatedSandbox: Boolean(status?.isolated),
+        }),
+      };
+    }
+    if (op === "requestIdentityReview" || op === "opsIdentityReviews") {
       requireValue(!Object.keys(arg).length, "请使用本人账号申请核验。");
       return call(op);
     }
@@ -769,7 +687,27 @@ function createService({
       });
     if (op === "acceptCharter") {
       arg.version = string(arg.version || "", 20);
-      requireValue(arg.agreed === true, "请先勾选同意《知己社区公约》。");
+      requireValue(arg.agreed === true, "请先同意《知己社区公约》。");
+    }
+    if (op === "communityVote") {
+      requireValue(["approve", "regret", "false_info"].includes(arg.kind), "请选择评价类型。");
+      return call(op, {
+        caseId: id(arg.caseId),
+        kind: arg.kind,
+        reason: string(arg.reason || "", 500),
+      });
+    }
+    if (op === "cancelCommitment") {
+      requireValue(
+        arg.confirmed === true && Number.isSafeInteger(arg.version) && arg.version > 0,
+        "请本人确认当前版本的承诺。",
+      );
+      return call(op, { caseId: id(arg.caseId), confirmed: true, version: arg.version });
+    }
+    if (op === "requestJury") return call(op, { ledgerId: id(arg.ledgerId) });
+    if (op === "juryVote") {
+      requireValue(typeof arg.approve === "boolean", "请选择陪审意见。");
+      return call(op, { seatId: id(arg.seatId), approve: arg.approve });
     }
     if (op === "creditFeedback") {
       requireValue(

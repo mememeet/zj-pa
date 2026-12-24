@@ -43,7 +43,7 @@ export function OpsOverview({
       key: "brokers" as const,
       label: t`待审核经纪人`,
       value: stats?.pending || 0,
-      sub: t`累计申请 ${stats?.total || 0} · 已通过 ${stats?.approved || 0}`,
+      sub: t`累计申请 ${stats?.total || 0}，已通过 ${stats?.approved || 0}`,
       icon: <IconUserGroup style={{ color: "var(--dc-brand)" }} />,
     },
     {
@@ -57,7 +57,7 @@ export function OpsOverview({
       key: "credits" as const,
       label: t`待处理信用申诉`,
       value: stats?.pendingAppeals || 0,
-      sub: t`受限 ${stats?.restrictedAccounts || 0} · 清退 ${stats?.expelledAccounts || 0}`,
+      sub: t`受限 ${stats?.restrictedAccounts || 0}，停用 ${stats?.expelledAccounts || 0}`,
       icon: <IconShield style={{ color: "var(--semi-color-warning)" }} />,
     },
     {
@@ -84,7 +84,7 @@ export function OpsOverview({
       tag: t`经纪人入驻`,
       color: "pink",
       title: `${b.name}（${b.city}）`,
-      meta: `${b.broker_type === "individual" ? t`个人经纪人` : b.organization || t`房产中介`} · ${formatTime(b.submitted_at || b.applied_at)}`,
+      meta: `${b.broker_type === "individual" ? t`个人经纪人` : b.organization || t`房产中介`}（${formatTime(b.submitted_at || b.applied_at)}）`,
       tab: "brokers",
     });
   }
@@ -93,8 +93,8 @@ export function OpsOverview({
       key: `listing-${l.id}`,
       tag: t`房源上架`,
       color: "blue",
-      title: `${l.title} · ${l.price_wan} 万`,
-      meta: `${l.city} ${l.area} ${l.rooms} · ${l.evidence?.kind === "asset" ? t`附产权证原件` : l.evidence?.kind === "text" ? t`附产权证号` : t`无附件`}`,
+      title: `${l.title}（${l.price_wan} 万）`,
+      meta: `${l.city} ${l.area} ${l.rooms}，${l.evidence?.kind === "asset" ? t`附产权证原件` : l.evidence?.kind === "text" ? t`附产权证号` : t`无附件`}`,
       tab: "listings",
     });
   }
@@ -103,7 +103,7 @@ export function OpsOverview({
       key: `appeal-${ap.id}`,
       tag: t`信用申诉`,
       color: "orange",
-      title: `${ap.owner_hint} · ${ap.label}`,
+      title: `${ap.owner_hint} ${ap.label}`,
       meta: ap.appeal_reason || t`待运营复核`,
       tab: "credits",
     });
@@ -115,7 +115,7 @@ export function OpsOverview({
       key: `deal-${d.id}`,
       tag: t`成交核对`,
       color: "green",
-      title: `${d.listing_title} · ${d.deal_price_wan} 万`,
+      title: `${d.listing_title}（${d.deal_price_wan} 万）`,
       meta: d.disputed ? t`有异议，待核对` : t`待双方核价`,
       tab: "deals",
     });
@@ -161,22 +161,24 @@ export function OpsOverview({
     <div className="dc-stack">
       <div className="dc-kpi-grid">
         {kpis.map((item) => (
-          <Card
+          <button
+            type="button"
             key={item.key}
-            className="dc-kpi-card"
-            bodyStyle={{ padding: "18px 20px" }}
+            className="text-left"
             onClick={() => onNavigate(item.key)}
           >
-            <div className="dc-kpi-label">
-              <span>{item.label}</span>
-              {item.icon}
-            </div>
-            <div className={`dc-kpi-value ${item.value > 0 ? "accent" : ""}`}>{item.value}</div>
-            <div className="dc-kpi-foot">
-              <span>{item.sub}</span>
-              <IconArrowRight size="small" />
-            </div>
-          </Card>
+            <Card className="dc-kpi-card" bodyStyle={{ padding: "18px 20px" }}>
+              <div className="dc-kpi-label">
+                <span>{item.label}</span>
+                {item.icon}
+              </div>
+              <div className={`dc-kpi-value ${item.value > 0 ? "accent" : ""}`}>{item.value}</div>
+              <div className="dc-kpi-foot">
+                <span>{item.sub}</span>
+                <IconArrowRight size="small" />
+              </div>
+            </Card>
+          </button>
         ))}
       </div>
 

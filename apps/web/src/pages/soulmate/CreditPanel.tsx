@@ -9,6 +9,7 @@ import { COMMUNITY_CHARTER, formatCreditScore } from "@rakazo/contracts/soulmate
 import { Button, OptionSelect, Textarea } from "@rakazo/ui-web";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
+import { CharterRules } from "./CharterRules";
 import { call } from "./client";
 import type { Bootstrap } from "./types";
 import type { CloudClient } from "./use-cloud-action";
@@ -83,6 +84,19 @@ export function CreditPanel({ boot, busy, run, updateBoot, caseId }: Props) {
     });
   };
 
+  const [report, setReport] = useState<{ caseId: string; kind: "regret" | "false_info" } | null>(
+    null,
+  );
+  const [reason, setReason] = useState("");
+  const community = (op: string, input: Record<string, unknown>) => {
+    run(async (client) => {
+      const next = await client.call<CreditProfile>(op, input);
+      setProfile(next);
+      updateBoot({ ...boot, credit: next.summary });
+      setReport(null);
+      setReason("");
+    });
+  };
   const acceptCharter = () => {
     run(async (client) => {
       const res = await client.call<{ credit: CreditSummary }>("acceptCharter", {
@@ -133,12 +147,12 @@ export function CreditPanel({ boot, busy, run, updateBoot, caseId }: Props) {
             {t`累计履约`} {summary?.fulfillment_count ?? 0} {t`次`}
           </span>
           <span>
-            {t`近 12 个月单方反悔`} {summary?.regret_count_12m ?? 0} {t`次`}
+            {t`本月单方反悔`} {summary?.regret_count_month ?? 0} {t`次`}
           </span>
         </div>
         {summary?.status === "expelled" && (
           <p className="sm-inline-error" role="alert">
-            {t`账号已清退。仍可查账、退款或申请复核。`}
+            {t`账号已停用。仍可查账、退款或申请复核。`}
           </p>
         )}
         {summary?.status === "restricted" && (
@@ -148,28 +162,116 @@ export function CreditPanel({ boot, busy, run, updateBoot, caseId }: Props) {
         )}
       </div>
       <section className="flex flex-col gap-3">
+        <h2>{COMMUNITY_CHARTER.title}</h2>
+        <CharterRules />
         {summary && !summary.charter_accepted && (
-          <>
-            <h2>{COMMUNITY_CHARTER.title}</h2>
-            <p className="whitespace-pre-line">{COMMUNITY_CHARTER.shortText}</p>
-          </>
-        )}
-        <details>
-          <summary>{t`查看完整公约`}</summary>
-          <ol className="sm-charter-list">
-            {COMMUNITY_CHARTER.rules.map((rule) => (
-              <li key={rule.index}>
-                <strong>{rule.title}</strong>
-                <span>{rule.detail}</span>
-              </li>
-            ))}
-          </ol>
-        </details>
-        {summary && !summary.charter_accepted && (
-          <Button disabled={busy} onClick={acceptCharter}>{t`我已阅读并同意`}</Button>
+          <Button disabled={busy} onClick={acceptCharter}>{t`同意并继续`}</Button>
         )}
       </section>
 
+      {profile?.jury?.map((task) => (
+        <section key={task.seatId} className="flex flex-col gap-2">
+          <h2>
+            {t`匿名陪审`} <span className="text-muted-foreground">{task.label}</span>
+          </h2>
+          <p>{task.facts}</p>
+          <p>
+            {task.delta} {t`分`}{" "}
+            <span className="text-muted-foreground">
+              {t`关联对话`} {task.messages}，{t`凭据`} {task.evidence}
+            </span>{" "}
+            {task.hasVote ? t`有对方投票` : ""}
+          </p>
+          <p>
+            {t`截止`} {formatDateTime(task.deadline)}
+          </p>
+          <div className="flex gap-2">
+            {[true, false].map((approve) => (
+              <Button
+                key={String(approve)}
+                variant="outline"
+                disabled={busy}
+                onClick={() => community("juryVote", { seatId: task.seatId, approve })}
+              >
+                {approve ? t`支持纠正` : t`维持原处理`}
+              </Button>
+            ))}
+          </div>
+        </section>
+      ))}
+      {profile?.community_cases
+        ?.filter((item) => !caseId || caseId === item.caseId)
+        .map((item) => (
+          <details key={item.caseId} className="sm-credit-feedback">
+            <summary>
+              {item.title}{" "}
+              <span className="text-muted-foreground">
+                {formatDateTime(item.at)} {t`交易与互评`}
+              </span>
+            </summary>
+            <div className="flex flex-col gap-2">
+              {item.canCancel && (
+                <details>
+                  <summary>{t`取消承诺`}</summary>
+                  <p>{t`取消将结束这笔交易。每月首次免责，再次取消对方可投票，核实后扣 1 分。`}</p>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      community("cancelCommitment", {
+                        caseId: item.caseId,
+                        version: item.version,
+                        confirmed: true,
+                      })
+                    }
+                  >{t`确认取消承诺`}</Button>
+                </details>
+              )}
+              {item.completed && (
+                <Button
+                  disabled={busy || item.voted.includes("approve")}
+                  onClick={() =>
+                    community("communityVote", { caseId: item.caseId, kind: "approve" })
+                  }
+                >
+                  {item.voted.includes("approve") ? t`已认可对方履约` : t`认可对方履约`}
+                </Button>
+              )}
+              {(["false_info", "regret"] as const).map(
+                (kind) =>
+                  (kind === "false_info" || item.canReportRegret) && (
+                    <Button
+                      key={kind}
+                      variant="outline"
+                      disabled={busy || item.voted.includes(kind)}
+                      onClick={() => {
+                        setReason("");
+                        setReport({ caseId: item.caseId, kind });
+                      }}
+                    >
+                      {kind === "regret" ? t`再次反悔` : t`信息失实`}{" "}
+                      {item.voted.includes(kind) ? t`已投票` : t`投扣分票`}
+                    </Button>
+                  ),
+              )}
+              {report?.caseId === item.caseId && (
+                <>
+                  <Textarea
+                    aria-label={t`事实与依据`}
+                    placeholder={t`请说明事实与依据`}
+                    value={reason}
+                    maxLength={500}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                  <Button
+                    disabled={busy || !reason.trim()}
+                    onClick={() => community("communityVote", { ...report, reason })}
+                  >{t`提交核实`}</Button>
+                </>
+              )}
+            </div>
+          </details>
+        ))}
       {feedbackCases.length > 0 && (
         <details
           open={!!caseId}
@@ -221,7 +323,7 @@ export function CreditPanel({ boot, busy, run, updateBoot, caseId }: Props) {
                       value={facts}
                       onChange={(event) => setFacts(event.target.value)}
                     />
-                    <p className="sm-muted">{t`仅供核实，无需评分。反馈不会直接改变信用分。`}</p>
+                    <p className="sm-muted">{t`补充履约事实不会代替互评或直接改变信用分。`}</p>
                     <div className="sm-actions">
                       <Button size="sm" disabled={busy || !facts.trim()} onClick={submitFeedback}>
                         {selected.submitted_at ? t`补充反馈` : t`提交履约反馈`}
@@ -257,7 +359,8 @@ export function CreditPanel({ boot, busy, run, updateBoot, caseId }: Props) {
         ) : (
           <div className="sm-credit-ledger wrap-anywhere">
             {ledger.map((item) => {
-              const canAppeal = item.can_appeal || item.can_supplement;
+              const stage = profile?.appealStages?.[item.id];
+              const canAppeal = !stage && (item.can_appeal || item.can_supplement);
               const supplement = !item.can_appeal && !!item.can_supplement;
               const delta = item.effective_delta ?? item.delta;
               return (
@@ -304,6 +407,15 @@ export function CreditPanel({ boot, busy, run, updateBoot, caseId }: Props) {
                       }
                     </p>
                   )}
+                  {stage === "eligible" && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => community("requestJury", { ledgerId: item.id })}
+                    >{t`申请匿名陪审`}</Button>
+                  )}
+                  {stage === "waiting" && <p>{t`已邀请 3 位陪审员，等待陪审意见。`}</p>}
+                  {stage === "offline" && <p>{t`如仍有异议，请整理证据向线下司法机关提出。`}</p>}
                   {canAppeal && appealId !== item.id && (
                     <Button
                       variant="outline"

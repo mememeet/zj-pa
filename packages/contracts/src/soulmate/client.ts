@@ -385,6 +385,7 @@ export type ListingEvidence =
       reference: string;
     };
 export interface Listing {
+  photoCount?: number;
   fit?: PropertyFit;
   brokerPosted?: boolean;
   id: string;

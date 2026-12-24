@@ -183,6 +183,7 @@ export const initialData = {
   billingError: "",
   directRole: "" as "" | "buyer" | "seller",
   directHasDemand: false,
+  directIsNewHome: false,
   directPaused: false,
   directDemandId: "",
   directDemandRevision: 0,
@@ -241,4 +242,5 @@ export const initialData = {
     listing: { id: string; revision: number; title: string; listingLine: string };
   } | null,
   pitchText: "",
+  sellerCompareLoading: false,
 };

@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const { PublicError } = require("./business");
 
 const DEFAULT_FEE_CENTS = 990; // 历史单次兼容默认
-const TRIAL_SUBSCRIPTION_CENTS = 3000;
+const TRIAL_SUBSCRIPTION_CENTS = 2900;
 
 function feeCents(env = process.env) {
   const raw = env.ANJIA_GROUP_FEE_CENTS;

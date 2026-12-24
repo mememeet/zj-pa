@@ -4,7 +4,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
 
-async function load(entry, reply) {
+async function load(entry, reply, initialPage) {
   const calls = [];
   const compiled = await build({
     entryPoints: [new URL(`../src/${entry}`, import.meta.url).pathname],
@@ -20,7 +20,7 @@ async function load(entry, reply) {
     },
   });
   const module = { exports: {} };
-  let page;
+  let page = initialPage;
   const wx = {
     getRandomValues: async ({ length }) => ({
       randomValues: randomFillSync(new Uint8Array(length)).buffer,
@@ -57,7 +57,7 @@ test("home opens the current charter, preserves voice text on refusal and resume
   let accepted = false;
   const { calls, page } = await load("pages/home/index.ts", ({ op, input }) => {
     if (op === "acceptCharter") {
-      assert.equal(input.version, "v2");
+      assert.equal(input.version, "v3");
       assert.equal(input.agreed, true);
       accepted = true;
       return { data: {} };
@@ -70,8 +70,6 @@ test("home opens the current charter, preserves voice text on refusal and resume
   const first = page.submit();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(page.data.charterMode, "confirm");
-  page.expandCharter();
-  assert.equal(page.data.charterFull, true);
   page.closeCharter();
   await first;
   assert.equal(page.data.text, "南京两房");
@@ -113,6 +111,34 @@ test("old session cancellation and manual verification never submit a blocked ac
   await assert.rejects(call("mandates", args), /再次确认/);
   assert.equal(calls.filter((x) => x.op === "mandates").length, 3);
   assert.equal(calls.filter((x) => x.op === "authorizeIdentityReview").length, 1);
+});
+
+test("identity interception opens the in-page standard KYC sheet without replaying the blocked action", async () => {
+  const hostPage = {
+    data: {},
+    setData(patch) {
+      Object.assign(this.data, patch);
+    },
+  };
+  const { calls, wx, call } = await load(
+    "lib/api.ts",
+    ({ op }) => {
+      if (op === "identityStatus") return { data: { realName: "unverified" } };
+      return { error: { message: "请先完成实名核验，再返回原操作确认。" } };
+    },
+    hostPage,
+  );
+  wx.showModal = async (opts) => {
+    assert.equal(opts.confirmText, "去实名认证");
+    return { confirm: true };
+  };
+  await assert.rejects(call("mandates", { action: "grant", revision: 2 }), /完成实名认证/);
+  assert.equal(hostPage.data.sheet, "identity");
+  assert.equal(hostPage.data.sheetId, "verify");
+  assert.deepEqual(
+    calls.map((x) => x.op),
+    ["mandates", "identityStatus"],
+  );
 });
 
 test("creating a private assistant does not sign or request the charter", async () => {

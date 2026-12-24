@@ -16,6 +16,7 @@ function clearDirect(page: ChatPage) {
   page.setData({
     directRole: "",
     directHasDemand: false,
+    directIsNewHome: false,
     directPaused: false,
     directDemandId: "",
     directDemandRevision: 0,
@@ -62,8 +63,22 @@ export const directActions = {
         reasonsText: (item.reasons || []).join(" · "),
         relaxHintsText: (item.relaxHints || []).join(" · "),
       });
-      const directExact = (overview.exactListings || []).map(formatListing);
-      const directRelaxed = (overview.relaxedListings || []).map(formatListing);
+      const demand = this.data.thread?.business?.demand;
+      const changes = this.data.thread?.assistant?.buyer_changes;
+      const activeKind = String(
+        (demand?.id && changes?.id === demand.id ? changes.fields?.kind : undefined) ??
+          demand?.fields?.kind ??
+          (overview.demandSummary as { kind?: string } | undefined)?.kind ??
+          "",
+      ).trim();
+      const directIsNewHome =
+        overview.role === "buyer" &&
+        (activeKind === "新房" ||
+          (!activeKind && this.data.thread?.lastSearch?.kind === "new_home_product"));
+      const directExact = directIsNewHome ? [] : (overview.exactListings || []).map(formatListing);
+      const directRelaxed = directIsNewHome
+        ? []
+        : (overview.relaxedListings || []).map(formatListing);
       const primary = (overview.myListings || [])[0];
       const directSellerPrimary = primary
         ? {
@@ -110,13 +125,14 @@ export const directActions = {
       this.setData({
         directRole: overview.role,
         directHasDemand: !!overview.demandId,
+        directIsNewHome,
         directPaused: !!overview.searchPaused,
         directDemandId: overview.demandId || "",
         directDemandRevision: overview.demandRevision || 0,
         directSellerVisible: !!overview.sellerVisible,
         directExact,
         directRelaxed,
-        directRelaxAdvice: overview.relaxAdvice || [],
+        directRelaxAdvice: directIsNewHome ? [] : overview.relaxAdvice || [],
         directSellerPrimary,
         directBuyerLeads,
         directCards,

@@ -1,7 +1,14 @@
 const crypto = require("node:crypto");
 const { PublicError } = require("../business");
-const { hashIdCard, sealIdCard, resolveTencentCreds } = require("../broker-credentials");
+const {
+  hashIdCard,
+  sealIdCard,
+  resolveTencentCreds,
+  callTencentApi,
+} = require("../broker-credentials");
 
+const DEFAULT_EID_APP_ID = "wx0e2cb0b052a91c92";
+const SANDBOX_SAMPLE_ID = "110105199208184560";
 const ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
 const ID_CHECKS = ["1", "0", "X", "9", "8", "7", "6", "5", "4", "3", "2"];
 
@@ -38,22 +45,51 @@ function maskId(id) {
   const s = String(id || "")
     .trim()
     .toUpperCase();
-  if (s.length < 8) return "****";
+  if (s.length < 8) return "";
   return `${s.slice(0, 4)}**********${s.slice(-4)}`;
 }
 
 function maskPhone(phone) {
   const s = String(phone || "").trim();
-  if (s.length !== 11) return "****";
+  if (s.length !== 11) return "";
   return `${s.slice(0, 3)}****${s.slice(-4)}`;
-}
-
-function sha256Hex(str) {
-  return crypto.createHash("sha256").update(str, "utf8").digest("hex");
 }
 
 function hmac(key, msg, encoding) {
   return crypto.createHmac("sha256", key).update(msg, "utf8").digest(encoding);
+}
+
+function resolveEidConfig(env = process.env) {
+  const merchantId = (env.TENCENT_EID_MERCHANT_ID || env.BROKER_EID_MERCHANT_ID || "").trim();
+  const creds = resolveTencentCreds(env);
+  const appId = (env.TENCENT_EID_APP_ID || DEFAULT_EID_APP_ID).trim();
+  const envVersion = (env.TENCENT_EID_ENV_VERSION || "release").trim();
+  const region = (env.BROKER_VERIFY_REGION || "").trim();
+  return {
+    configured: Boolean(merchantId && creds),
+    merchantId,
+    creds,
+    appId,
+    envVersion: ["develop", "trial", "release"].includes(envVersion) ? envVersion : "release",
+    region,
+  };
+}
+
+function resolveKycCapabilities(env = process.env, { isolatedSandbox = false } = {}) {
+  const eidCfg = resolveEidConfig(env);
+  const creds = resolveTencentCreds(env);
+  const eid = eidCfg.configured || Boolean(isolatedSandbox);
+  const wechatPhone = Boolean(
+    (env.WECHAT_APP_ID || env.WX_APPID || "").trim() && (env.WECHAT_APP_SECRET || "").trim(),
+  );
+  return {
+    eid,
+    eidAppId: eidCfg.appId,
+    phone3Elem: true,
+    phone3ElemRealtime: Boolean(creds) || Boolean(isolatedSandbox),
+    wechatPhone,
+    defaultMethod: eid ? "eid" : "phone_3elem",
+  };
 }
 
 async function verifyTencentPhone3Elem({
@@ -63,70 +99,249 @@ async function verifyTencentPhone3Elem({
   secretId,
   secretKey,
   sessionToken,
+  region,
 }) {
-  const host = "faceid.tencentcloudapi.com";
-  const service = "faceid";
-  const action = "PhoneVerification";
-  const version = "2018-03-01";
-  const payload = JSON.stringify({ IdCard: idNumber, Name: name, Phone: phone });
-  const timestamp = Math.floor(Date.now() / 1000);
-  const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
-  const canonicalHeaders = `content-type:application/json; charset=utf-8\nhost:${host}\nx-tc-action:${action.toLowerCase()}\n`;
-  const signedHeaders = "content-type;host;x-tc-action";
-  const canonicalRequest = [
-    "POST",
-    "/",
-    "",
-    canonicalHeaders,
-    signedHeaders,
-    sha256Hex(payload),
-  ].join("\n");
-  const credentialScope = `${date}/${service}/tc3_request`;
-  const stringToSign = [
-    "TC3-HMAC-SHA256",
-    String(timestamp),
-    credentialScope,
-    sha256Hex(canonicalRequest),
-  ].join("\n");
-  const kDate = hmac(`TC3${secretKey}`, date);
-  const kService = hmac(kDate, service);
-  const kSigning = hmac(kService, "tc3_request");
-  const signature = hmac(kSigning, stringToSign, "hex");
-  const authorization = `TC3-HMAC-SHA256 Credential=${secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
-
-  const headers = {
-    Authorization: authorization,
-    "Content-Type": "application/json; charset=utf-8",
-    Host: host,
-    "X-TC-Action": action,
-    "X-TC-Timestamp": String(timestamp),
-    "X-TC-Version": version,
-  };
-  if (sessionToken) headers["X-TC-Token"] = sessionToken;
-
-  const res = await fetch(`https://${host}/`, {
-    method: "POST",
-    headers,
-    body: payload,
-    signal: AbortSignal.timeout(10000),
+  const body = await callTencentApi({
+    secretId,
+    secretKey,
+    sessionToken,
+    service: "faceid",
+    host: "faceid.tencentcloudapi.com",
+    action: "PhoneVerification",
+    version: "2018-03-01",
+    region,
+    payload: { IdCard: idNumber, Name: name, Phone: phone },
+    scene: "手机号实名核验",
   });
-  const json = await res.json();
-  const body = json?.Response || {};
-  if (body.Error) {
-    throw new PublicError(body.Error.Message || "实名核验服务暂时不可用，请稍后重试。");
-  }
   const matched = String(body.Result) === "0";
   return {
     channel: "tencent_phone_3elem",
     verdict: matched ? "verified" : "failed",
     providerRequestId: String(body.RequestId || ""),
-    reason: String(body.Description || (matched ? "三要素核验一致" : "姓名、证件号或手机号不一致")),
+    reason: String(
+      body.Description || (matched ? "三要素核验一致" : "姓名、身份证号或手机号不一致"),
+    ),
+  };
+}
+
+async function initKycEid(
+  arg,
+  { string, requireValue, call, getVerifier, box, env = process.env } = {},
+) {
+  requireValue(arg.agreed === true, "请先勾选同意实名核验授权声明。");
+  const claimedName = string(arg.name || "", 30);
+  const claimedId = string(arg.idNumber || "", 20).toUpperCase();
+  if (claimedName || claimedId) {
+    requireValue(
+      claimedName.length >= 2 && /^[\u4e00-\u9fa5·•A-Za-z\s]{2,30}$/.test(claimedName),
+      "请填写有效的本人真实姓名。",
+    );
+    requireValue(isValidChinaId(claimedId), "请输入有效的 18 位中国大陆身份证号。");
+  }
+
+  const eidCfg = resolveEidConfig(env);
+  const verifier = typeof getVerifier === "function" ? await getVerifier() : null;
+  const isSandbox = !eidCfg.configured && verifier?.provider === "sandbox";
+
+  let eidToken = "";
+  let channel = "tencent_eid";
+  if (eidCfg.configured) {
+    const inputType = claimedName && claimedId ? "4" : "1";
+    const payload = {
+      MerchantId: eidCfg.merchantId,
+      Config: {
+        InputType: inputType,
+      },
+      ...(claimedName && claimedId ? { Name: claimedName, IdCard: claimedId } : {}),
+    };
+    const res = await callTencentApi({
+      secretId: eidCfg.creds.secretId,
+      secretKey: eidCfg.creds.secretKey,
+      sessionToken: eidCfg.creds.sessionToken,
+      service: "faceid",
+      host: "faceid.tencentcloudapi.com",
+      action: "GetEidToken",
+      version: "2018-03-01",
+      region: eidCfg.region,
+      payload,
+      scene: "微信实人核身（E证通）",
+    });
+    eidToken = String(res.EidToken || "").trim();
+    requireValue(eidToken.length >= 8, "未能创建实人核身会话，请稍后重试。");
+  } else if (isSandbox) {
+    eidToken = `sandbox-eid-${crypto.randomUUID()}`;
+    channel = "isolated_sample";
+  } else {
+    throw new PublicError("微信实人核身（E证通）尚未开通，请改用手机号实名核验。");
+  }
+
+  const claimedIdEncrypted = claimedId && box ? sealIdCard(claimedId, box) : "";
+  await call("createKycEidSession", {
+    eidToken,
+    channel,
+    claimedName,
+    claimedIdEncrypted,
+    ttlSeconds: 600,
+  });
+
+  return {
+    eidToken,
+    appId: eidCfg.appId,
+    envVersion: eidCfg.envVersion,
+    embedded: true,
+    sandbox: isSandbox,
+  };
+}
+
+async function confirmKycEid(
+  arg,
+  { string, requireValue, call, box, idHashSecret, env = process.env } = {},
+) {
+  const eidToken = string(arg.eidToken || "", 200);
+  requireValue(eidToken.length >= 8, "实名核验会话无效，请重新发起。");
+
+  const session = await call("resolveKycEidSession", { eidToken });
+  const salt = idHashSecret || env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt";
+
+  if (session.status === "verified") {
+    const status = await call("identityStatus", {});
+    return {
+      ...status,
+      capabilities: resolveKycCapabilities(env, { isolatedSandbox: Boolean(status?.isolated) }),
+    };
+  }
+
+  let unsealedClaimedId = "";
+  if (session.claimedIdEncrypted && box && typeof box.open === "function") {
+    try {
+      unsealedClaimedId = box.open(session.claimedIdEncrypted).trim().toUpperCase();
+    } catch {
+      unsealedClaimedId = "";
+    }
+  }
+
+  if (session.channel === "isolated_sample") {
+    const finalName = (session.claimedName || "林清").trim();
+    const finalId = isValidChinaId(unsealedClaimedId) ? unsealedClaimedId : SANDBOX_SAMPLE_ID;
+    const idCardHash = hashIdCard(finalId, salt);
+    const saved = await call("recordKycVerification", {
+      channel: "isolated_sample",
+      verdict: "verified",
+      verifiedName: finalName,
+      maskedName: maskName(finalName),
+      maskedId: maskId(finalId),
+      maskedPhone: "",
+      identityHash: idCardHash,
+      idCardHash,
+      idCardEncrypted: box ? sealIdCard(finalId, box) : "",
+      idCardValidUntil: "长期",
+      eidToken,
+      verification: {
+        provider: "sandbox",
+        method: "tencent_eid",
+        checked_at: new Date().toISOString(),
+      },
+      providerRequestId: eidToken,
+      reason: "隔离联调微信实人核身（E证通）通过",
+    });
+    return {
+      ...saved,
+      capabilities: resolveKycCapabilities(env, { isolatedSandbox: true }),
+    };
+  }
+
+  const eidCfg = resolveEidConfig(env);
+  requireValue(eidCfg.configured, "微信实人核身（E证通）服务暂不可用，请稍后重试。");
+
+  const res = await callTencentApi({
+    secretId: eidCfg.creds.secretId,
+    secretKey: eidCfg.creds.secretKey,
+    sessionToken: eidCfg.creds.sessionToken,
+    service: "faceid",
+    host: "faceid.tencentcloudapi.com",
+    action: "GetEidResult",
+    version: "2018-03-01",
+    region: eidCfg.region,
+    payload: {
+      EidToken: eidToken,
+      // Only fetch text verdict/fields; never pull raw ID card or face images to our server.
+      InfoType: "1",
+    },
+    scene: "获取微信实人核身结果",
+  });
+
+  const text = res?.Text || {};
+  const errCodeRaw = text.ErrCode;
+  if (errCodeRaw === undefined || errCodeRaw === null || String(errCodeRaw) === "") {
+    throw new PublicError("尚未完成微信实人核身，请在实人认证页面完成刷脸后返回。");
+  }
+  const errCode = Number(errCodeRaw);
+  const errMsg = String(text.ErrMsg || "").trim();
+  if (errCode !== 0) {
+    if (errCode === -1 || /未完成|取消|未核身/.test(errMsg)) {
+      throw new PublicError("尚未完成微信实人核身，请重新发起并在微信实人页面完成刷脸。");
+    }
+    const failHash = hmac(salt, `eid-fail:${eidToken}`, "hex");
+    await call("recordKycVerification", {
+      channel: "tencent_eid",
+      verdict: "failed",
+      verifiedName: "",
+      maskedName: session.claimedName ? maskName(session.claimedName) : "",
+      maskedId: unsealedClaimedId ? maskId(unsealedClaimedId) : "",
+      maskedPhone: "",
+      identityHash: failHash,
+      eidToken,
+      providerRequestId: String(res.RequestId || ""),
+      reason: errMsg || "微信实人核身未通过",
+    });
+    throw new PublicError(errMsg || "微信实人核身未通过，请确认本人操作后重试。");
+  }
+
+  const finalName = String(text.Name || text.OcrName || session.claimedName || "").trim();
+  const rawId = String(text.IdCard || text.OcrIdCard || unsealedClaimedId || "")
+    .trim()
+    .toUpperCase();
+  const validUntil = String(text.OcrValidDate || "").trim();
+  const hasFullId = isValidChinaId(rawId);
+  const idCardHash = hasFullId
+    ? hashIdCard(rawId, salt)
+    : hmac(salt, `eid-verified:${eidToken}`, "hex");
+  const idCardEncrypted = hasFullId && box ? sealIdCard(rawId, box) : "";
+  const maskedIdValue = hasFullId ? maskId(rawId) : maskId(rawId) || "已实人核验";
+
+  const saved = await call("recordKycVerification", {
+    channel: "tencent_eid",
+    verdict: "verified",
+    verifiedName: finalName,
+    maskedName: finalName ? maskName(finalName) : "已实人认证",
+    maskedId: maskedIdValue,
+    maskedPhone: "",
+    identityHash: idCardHash,
+    idCardHash,
+    idCardEncrypted,
+    idCardValidUntil: validUntil,
+    eidToken,
+    verification: {
+      provider: "tencent-cloud",
+      method: "tencent_eid",
+      live_status: text.LiveStatus ?? null,
+      compare_status: text.CompareStatus ?? null,
+      sim: text.Sim ?? null,
+      checked_at: new Date().toISOString(),
+    },
+    providerRequestId: String(res.RequestId || ""),
+    reason: "微信实人核身（E证通）通过",
+  });
+
+  return {
+    ...saved,
+    capabilities: resolveKycCapabilities(env, { isolatedSandbox: Boolean(saved?.isolated) }),
   };
 }
 
 async function submitKycVerification(
   arg,
-  { id, string, requireValue, call, getVerifier, box, idHashSecret } = {},
+  { id, string, requireValue, call, getVerifier, box, idHashSecret, env = process.env } = {},
 ) {
   requireValue(arg.agreed === true, "请先勾选同意实名核验授权声明。");
   const rawMaterials = arg.materialIds;
@@ -136,8 +351,9 @@ async function submitKycVerification(
     !Array.isArray(rawMaterials) &&
     (rawMaterials.id_card_front || rawMaterials.id_card_back);
 
-  const salt = idHashSecret || process.env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt";
+  const salt = idHashSecret || env.SOULMATE_ENCRYPTION_KEY || "broker-kyc-default-salt";
 
+  // Backward compatibility for older miniprogram builds still uploading ID card images.
   if (hasMaterials) {
     requireValue(
       Boolean(rawMaterials.id_card_front && rawMaterials.id_card_back),
@@ -179,7 +395,7 @@ async function submitKycVerification(
     const idCardEncrypted = box ? sealIdCard(finalId, box) : "";
     const channel = verifier.provider === "sandbox" ? "isolated_sample" : "tencent_idcard_ocr";
 
-    return call("recordKycVerification", {
+    const saved = await call("recordKycVerification", {
       channel,
       verdict: "verified",
       verifiedName: finalName,
@@ -199,6 +415,10 @@ async function submitKycVerification(
       providerRequestId: "",
       reason: "身份证OCR与实名核验一致",
     });
+    return {
+      ...saved,
+      capabilities: resolveKycCapabilities(env, { isolatedSandbox: Boolean(saved?.isolated) }),
+    };
   }
 
   const name = string(arg.name || "", 30);
@@ -214,7 +434,8 @@ async function submitKycVerification(
   const identityHash = hmac(salt, `${name}|${idNumber}|${phone}`, "hex");
   const idCardHash = hashIdCard(idNumber, salt);
   const idCardEncrypted = box ? sealIdCard(idNumber, box) : "";
-  const creds = resolveTencentCreds(process.env);
+  const creds = resolveTencentCreds(env);
+  const verifier = !creds && typeof getVerifier === "function" ? await getVerifier() : null;
 
   let outcome;
   if (creds) {
@@ -225,7 +446,15 @@ async function submitKycVerification(
       secretId: creds.secretId,
       secretKey: creds.secretKey,
       sessionToken: creds.sessionToken,
+      region: (env.BROKER_VERIFY_REGION || "").trim(),
     });
+  } else if (verifier?.provider === "sandbox") {
+    outcome = {
+      channel: "isolated_sample",
+      verdict: "verified",
+      providerRequestId: "",
+      reason: "隔离联调三要素实名核验一致",
+    };
   } else {
     outcome = {
       channel: "manual_review",
@@ -252,13 +481,21 @@ async function submitKycVerification(
   if (outcome.verdict === "failed") {
     throw new PublicError(outcome.reason || "姓名、身份证号与手机号不一致，请核对后重试。");
   }
-  return saved;
+  return {
+    ...saved,
+    capabilities: resolveKycCapabilities(env, { isolatedSandbox: Boolean(saved?.isolated) }),
+  };
 }
 
 module.exports = {
+  DEFAULT_EID_APP_ID,
   isValidChinaId,
   maskName,
   maskId,
   maskPhone,
+  resolveEidConfig,
+  resolveKycCapabilities,
+  initKycEid,
+  confirmKycEid,
   submitKycVerification,
 };

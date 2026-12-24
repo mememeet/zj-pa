@@ -58,7 +58,7 @@
     <view wx:if="{{accountPlan.overlapReview}}" class="sm-caption">旧订阅有重叠，按较晚到期日保留权益，重复付款待核对。</view>
     <view class="sm-caption sub-note">问在售、发意向免费。开聊前可选订阅或本人按成交总价付 1‰。</view>
     <view wx:if="{{accountPlan.canSubscribe}}" class="match-actions">
-      <button class="sm-button sm-outline sm-small" bindtap="openSubscribeSheet" disabled="{{busy}}">{{accountPlan.active ? '模拟续期' : '模拟开通'}} · ¥30 / 30 天</button>
+      <button class="sm-button sm-outline sm-small" bindtap="openSubscribeSheet" disabled="{{busy}}">{{accountPlan.active ? '模拟续期' : '模拟开通'}} · ¥29 / 30 天</button>
     </view>
     <view wx:else class="sm-caption">正式价格未定，暂不开放购买</view>
   </view>
@@ -121,8 +121,8 @@
     </view>
   </view>
 </view>
-<view wx:if="{{(directRole === 'buyer' && (directExact.length || directRelaxed.length || directCards.length)) || (directRole === 'seller' && (directSellerPrimary || directCards.length))}}" class="match-deck">
-  <view wx:if="{{directRole === 'buyer' && (directExact.length || directRelaxed.length)}}" class="match-card">
+<view wx:if="{{(directRole === 'buyer' && ((!directIsNewHome && (directExact.length || directRelaxed.length)) || directCards.length)) || (directRole === 'seller' && (directSellerPrimary || directCards.length))}}" class="match-deck">
+  <view wx:if="{{directRole === 'buyer' && !directIsNewHome && (directExact.length || directRelaxed.length)}}" class="match-card">
     <view class="match-head">
       <text class="card-label">房东直售 · 无经纪人自助找房</text>
       <text class="match-pill">{{directExact.length ? '符合条件 ' + directExact.length + ' 套' : directRelaxed.length ? '相近 ' + directRelaxed.length + ' 套' : directPaused ? '已暂停找房' : '暂无同城直售'}}</text>
@@ -224,9 +224,9 @@
     </view>
   </view>
 </view>
-<view wx:if="{{intake.available && !handoffError && !busy}}" id="intake-form">
-  <button wx:if="{{!intakeOpen}}" class="resume-intake" bindtap="toggleIntake" hover-class="sm-row-pressed"><sm-icon name="pencil" size="15" tone="deep"/>{{intake.fresh?'填写':'编辑'}}{{intake.title}}</button>
-  <view wx:else class="intake-box">
+<view wx:if="{{intake.available && !handoffError && operation !== 'send'}}" id="intake-form">
+  <button wx:if="{{!intakeOpen && (intake.role !== 'seller' || intake.fresh)}}" class="resume-intake" bindtap="toggleIntake" hover-class="sm-row-pressed"><sm-icon name="pencil" size="15" tone="deep"/>{{intake.fresh?'填写':'编辑'}}{{intake.title}}</button>
+  <view wx:elif="{{intakeOpen}}" class="intake-box">
     <view class="intake-heading"><text>{{intake.title}}</text><button class="fold-form" bindtap="toggleIntake">{{intake.fresh?'先聊聊':'收起'}}</button></view>
     <view class="intake-grid">
       <block wx:for="{{extraFields?[intake.basic,intake.optional]:[intake.basic]}}" wx:key="index" wx:for-item="group">
@@ -248,10 +248,32 @@
     </view>
     <view class="intake-tools">
       <button wx:if="{{intake.more}}" bindtap="toggleExtras">{{extraFields?'收起': '＋ '}}{{intake.more}}</button>
-      <button wx:if="{{intake.role==='seller'}}" bindtap="attach"><sm-icon name="paperclip" size="15"/>照片、视频或资料</button>
+    </view>
+    <view wx:if="{{intake.role==='seller'}}" class="intake-media">
+      <view class="intake-media-head">
+        <text class="intake-media-label">房屋实拍照片 / 视频（选填）</text>
+        <text wx:if="{{attachments.length}}" class="sm-caption">已添加 {{attachments.length}} 份</text>
+      </view>
+      <view class="intake-media-grid">
+        <view wx:for="{{attachments}}" wx:key="id" class="intake-media-tile">
+          <image wx:if="{{item.previewUrl}}" class="intake-media-thumb" src="{{item.previewUrl}}" mode="aspectFill"/>
+          <view wx:else class="intake-media-file"><sm-icon name="{{item.mime==='video/mp4'?'video':'file-text'}}" size="18" tone="deep"/><text class="intake-media-name">{{item.name}}</text></view>
+          <button class="intake-media-remove" data-id="{{item.id}}" bindtap="removeAttachment" disabled="{{operation==='upload'}}" aria-label="移除{{item.name}}"><sm-icon name="x" size="12" tone="inverse"/></button>
+        </view>
+        <view wx:if="{{operation==='upload'}}" class="intake-media-tile is-uploading">
+          <sm-icon name="loader-circle" size="18" tone="deep" spin/>
+          <text class="intake-media-status">{{uploadCount || '上传中'}}</text>
+        </view>
+        <button wx:if="{{attachments.length < 8}}" class="intake-media-add" bindtap="attach" disabled="{{operation==='upload' || busy}}" hover-class="sm-pressed">
+          <sm-icon name="plus" size="18" tone="deep"/>
+          <text>{{operation==='upload'?'上传中…':'添加照片/视频'}}</text>
+        </button>
+      </view>
+      <view wx:if="{{operation==='upload' && uploadingName}}" class="sm-caption intake-upload-note">正在上传 {{uploadingName}}（{{uploadCount}}）</view>
+      <view wx:if="{{uploadError}}" class="sm-inline-error intake-upload-error">{{uploadError}}<button class="sm-button sm-text-button sm-small" bindtap="uploadFiles">重试上传</button><button class="sm-button sm-text-button sm-small" bindtap="cancelUpload">取消</button></view>
     </view>
     <view class="intake-note">{{intake.note}}</view>
-    <button class="sm-button sm-button-primary intake-submit" bindtap="submitIntake" hover-class="sm-pressed" disabled="{{busy || outgoing || voiceOpen}}">{{intake.action}}</button>
+    <button class="sm-button sm-button-primary intake-submit" bindtap="submitIntake" hover-class="sm-pressed" disabled="{{busy || outgoing || voiceOpen}}">{{operation==='upload'?'等待图片上传完成…':intake.action}}</button>
   </view>
 </view>
 <view class="message-bottom" id="thread-bottom"/></scroll-view>
@@ -263,15 +285,24 @@
 <button wx:if="{{unreadAnchor}}" class="sm-button sm-outline sm-small new-reply" bindtap="showLatest">{{sendError ? '查看发送状态' : '查看新回复'}}</button>
 <view wx:if="{{handoffError}}" class="sm-inline-error">{{handoffError}}<button class="sm-button sm-text-button" bindtap="receiveHandoff">重试发送原话</button></view><view class="composer-area {{keyboard?'keyboard-active':''}}">
 <view wx:if="{{notice}}" class="domain-notice {{noticeLeaving?'leaving':''}}" role="status" aria-live="polite">{{notice}}</view>
+<block wx:if="{{!(intake.available && intakeOpen && intake.role==='seller')}}">
 <view class="attachments" wx:if="{{attachments.length}}"><view wx:for="{{attachments}}" wx:key="id"><sm-icon name="paperclip" size="12"/><text class="attachment-name">{{item.name}}</text><button data-id="{{item.id}}" bindtap="removeAttachment" aria-label="移除素材"><sm-icon name="x" size="12"/></button></view></view><sm-state wx:if="{{operation==='upload'}}" compact label="正在上传 {{uploadingName}}" note="{{uploadCount}}"/><view wx:if="{{uploadError}}" class="sm-inline-error">{{uploadError}}<button class="sm-button sm-text-button sm-small" bindtap="uploadFiles">重试上传</button><button class="sm-button sm-text-button sm-small" bindtap="cancelUpload">取消上传</button></view>
+</block>
 <sm-voice id="voice" open="{{voiceOpen}}" bindlistening="listening" bindclose="closeVoice" bindresult="voiceResult"/>
 <view wx:if="{{!voiceOpen}}" class="composer"><button class="sm-button sm-icon-button sm-secondary" bindtap="attach" disabled="{{busy}}" aria-label="添加图片或文件" hover-class="sm-pressed"><sm-icon name="{{operation==='upload'?'loader-circle':'plus'}}" spin="{{operation==='upload'}}" size="20"/></button><textarea focus="{{focusInput}}" value="{{text}}" bindinput="input" bindblur="saveDraft" bindkeyboardheightchange="keyboard" placeholder="{{operation==='send' ? '可先写下一条' : '向小安提问'}}" aria-label="向小安提问" maxlength="6000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
 <button class="sm-button sm-icon-button" bindtap="voice" aria-label="语音输入" disabled="{{loading||busy||switching}}" hover-class="sm-pressed"><sm-icon name="mic" size="20"/></button>
 <button class="sm-button sm-button-primary sm-icon-button" bindtap="send" disabled="{{busy || switching || outgoing || (!text && !attachments.length)}}" aria-label="发送消息" hover-class="sm-pressed"><sm-icon name="arrow-up" tone="inverse" size="20"/></button></view></view></block>
 </view><sm-sidebar id="sidebar" open="{{sidebar}}" busy="{{busy||switching}}" active-id="{{id}}" bindclose="closeSidebar" bindhome="home" bindcreate="create" bindselect="selectAssistant" bindpanel="panel" bindoverview="total"/>
-<detail-sheet case-groups="{{caseGroups}}" broker-seed="{{brokerSeed}}" can-edit-intake="{{true}}" viewing-note="{{viewingNote}}" direct-info="{{ { hasDemand: directHasDemand, sellerVisible: directSellerVisible, exactCount: directExact.length, relaxedCount: directRelaxed.length } }}" binddirectchange="syncDirectVisible" bindcompareorder="compareOrder" bindchooseproperty="chooseProperty" bindeditintake="editIntake" bindsellerphotos="sellerPhotos" id="details" kind="{{sheet}}" record-id="{{sheetId}}" assistant-id="{{id}}" bindclose="close" bindthreadchange="threadchange" bindlogout="logout" bindappearance="appearance"/>
-<sm-charter mode="{{charterMode}}" accepted="{{charterAccepted}}" busy="{{busy}}" bindagree="agreeCharter" bindclose="closeCharter"/>
-<sm-sheet open="{{!!selectedProposal}}" title="{{selectedProposal.label}}" busy="{{busy}}" bindclose="closeProposal"><scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-muted">小安已整理好建议。核对后，由你决定是否执行。</view><view class="proposal-details"><view wx:for="{{selectedProposal.summary}}" wx:key="label" class="sm-fact"><view class="label">{{item.label}}</view><view class="value">{{item.value}}</view></view></view><view wx:if="{{proposalError}}" class="sm-inline-error">{{proposalError}}</view><checkbox-group bindchange="proposalConsent"><label class="sm-consent"><checkbox value="yes" checked="{{proposalConsent}}" color="#263a76" disabled="{{busy}}"/><text>我已核对以上内容、对象和授权范围，确认执行本次操作。</text></label></checkbox-group><view class="sm-actions"><button class="sm-button sm-button-primary" data-accept="true" bindtap="decideProposal" disabled="{{busy || !proposalConsent}}"><sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>确认执行</button><button class="sm-button sm-outline" data-accept="false" bindtap="decideProposal" disabled="{{busy}}">取消这条建议</button></view></view></scroll-view></sm-sheet><sm-sheet open="{{!!selectedSuggestion}}" title="发起三方撮合" busy="{{busy}}" bindclose="closeInviteSheet"><scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-muted">双方免费查看并接受意向，再各自确认方案入群。经纪人协助入群不另收费。</view><view class="proposal-details"><view class="sm-fact"><view class="label">匹配房源</view><view class="value">{{selectedSuggestion.listing.title}} · {{selectedSuggestion.listingLine}}</view></view><view class="sm-fact"><view class="label">买家需求</view><view class="value">{{selectedSuggestion.demandLine}}</view></view><view class="sm-fact"><view class="label">匹配依据</view><view class="value">{{selectedSuggestion.reasonsText}}</view></view></view><view class="sm-field"><label class="sm-field-label">给买卖双方的简短说明（选填）</label><textarea class="sm-textarea" value="{{inviteNote}}" bindinput="inputInviteNote" placeholder="例如：这套南桥三房含实拍图和视频，与预算很贴近，建议三方沟通细节。" maxlength="300" auto-height disabled="{{busy}}"/></view><view class="sm-actions"><button class="sm-button sm-button-primary" bindtap="confirmInvite" disabled="{{busy}}" hover-class="sm-pressed">确认发起撮合</button><button class="sm-button sm-outline" bindtap="closeInviteSheet" disabled="{{busy}}">取消</button></view></view></scroll-view></sm-sheet>
+<detail-sheet case-groups="{{caseGroups}}" broker-seed="{{brokerSeed}}" can-edit-intake="{{true}}" viewing-note="{{viewingNote}}" direct-info="{{ { hasDemand: directHasDemand, sellerVisible: directSellerVisible, exactCount: directExact.length, relaxedCount: directRelaxed.length } }}" binddirectchange="syncDirectVisible" bindcompareorder="compareOrder" bindchooseproperty="chooseProperty" bindeditintake="editIntake" bindsellerphotos="sellerPhotos" bindsellercompare="querySellerComparables" id="details" kind="{{sheet}}" record-id="{{sheetId}}" assistant-id="{{id}}" bindclose="close" bindthreadchange="threadchange" bindlogout="logout" bindappearance="appearance"/>
+<sm-charter id="charter" mode="{{charterMode}}" accepted="{{charterAccepted}}" busy="{{busy}}" bindagree="agreeCharter" bindclose="closeCharter"/>
+<sm-sheet open="{{!!selectedProposal}}" title="{{selectedProposal.label}}" busy="{{busy}}" bindclose="closeProposal">
+  <scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-muted">小安已整理好建议。核对后，由你决定是否执行。</view><view class="proposal-details"><view wx:for="{{selectedProposal.summary}}" wx:key="label" class="sm-fact"><view class="label">{{item.label}}</view><view class="value">{{item.value}}</view></view></view><view wx:if="{{proposalError}}" class="sm-inline-error">{{proposalError}}</view></view></scroll-view>
+  <view slot="footer" class="sm-sheet-footer"><checkbox-group bindchange="proposalConsent"><label class="sm-consent"><checkbox value="yes" checked="{{proposalConsent}}" color="#263a76" disabled="{{busy}}"/><text>我已核对以上内容、对象和授权范围，确认执行本次操作。</text></label></checkbox-group><view class="sm-actions"><button class="sm-button sm-button-primary" data-accept="true" bindtap="decideProposal" disabled="{{busy || !proposalConsent}}"><sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>确认执行</button><button class="sm-button sm-outline" data-accept="false" bindtap="decideProposal" disabled="{{busy}}">取消这条建议</button></view></view>
+</sm-sheet>
+<sm-sheet open="{{!!selectedSuggestion}}" title="发起三方撮合" busy="{{busy}}" bindclose="closeInviteSheet">
+  <scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-muted">双方免费查看并接受意向，再各自确认方案入群。经纪人协助入群不另收费。</view><view class="proposal-details"><view class="sm-fact"><view class="label">匹配房源</view><view class="value">{{selectedSuggestion.listing.title}} · {{selectedSuggestion.listingLine}}</view></view><view class="sm-fact"><view class="label">买家需求</view><view class="value">{{selectedSuggestion.demandLine}}</view></view><view class="sm-fact"><view class="label">匹配依据</view><view class="value">{{selectedSuggestion.reasonsText}}</view></view></view><view class="sm-field"><label class="sm-field-label">给买卖双方的简短说明（选填）</label><textarea class="sm-textarea" value="{{inviteNote}}" bindinput="inputInviteNote" placeholder="例如：这套南桥三房含实拍图和视频，与预算很贴近，建议三方沟通细节。" maxlength="300" auto-height disabled="{{busy}}"/></view></view></scroll-view>
+  <view slot="footer" class="sm-sheet-footer"><view class="sm-actions"><button class="sm-button sm-button-primary" bindtap="confirmInvite" disabled="{{busy}}" hover-class="sm-pressed">确认发起撮合</button><button class="sm-button sm-outline" bindtap="closeInviteSheet" disabled="{{busy}}">取消</button></view></view>
+</sm-sheet>
 <sm-sheet open="{{!!billingSheet}}" title="{{billingSheet.title}}" busy="{{busy}}" bindclose="closeBillingSheet">
   <scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content">
     <view wx:if="{{billingSheet.kind !== 'subscribe_only'}}" class="proposal-details compact-details">
@@ -281,14 +312,14 @@
     </view>
     <view wx:if="{{billingSheet.reusedPlan}}" class="sm-muted">本次仅确认入群，原方案不变，不重复收费。</view>
     <view wx:elif="{{billingSheet.kind === 'subscribe_only'}}" class="sm-summary">
-      <view class="sm-title">模拟 ¥30 / 30 天</view>
+      <view class="sm-title">模拟 ¥29 / 30 天</view>
       <view class="sm-muted">主账号下已具备资格的角色共用，手动续期。{{accountPlan.active ? '当前截止 ' + accountPlan.expiresText : '模拟回执确认后生效'}}。不改变已开通事项的方案。</view>
     </view>
     <block wx:else>
       <view class="plan-card {{billingPlan === 'subscription' ? 'is-selected' : ''}}" data-plan="subscription" bindtap="selectBillingPlan">
         <view class="match-head">
           <text class="plan-title">{{accountPlan.active ? '使用现有订阅' : '主账号订阅'}}</text>
-          <text class="plan-price sm-numeric">{{accountPlan.active ? '本笔 ¥0' : accountPlan.canSubscribe ? '模拟 ¥30 / 30 天' : '暂不可购'}}</text>
+          <text class="plan-price sm-numeric">{{accountPlan.active ? '本笔 ¥0' : accountPlan.canSubscribe ? '模拟 ¥29 / 30 天' : '暂不可购'}}</text>
         </view>
         <view class="sm-muted plan-desc">{{accountPlan.active ? '有效至 ' + accountPlan.expiresText : accountPlan.canSubscribe ? '单独模拟开通，手动续期。开通后再确认本次方案。' : '正式价格未定，暂不开放购买。'}}</view>
         <view class="sm-caption">主账号下已具备资格的角色共用，订阅覆盖本笔成交服务费。</view>
@@ -303,20 +334,29 @@
       <view class="sm-caption">会话开通前可改或撤回。开通时锁定，之后买订阅不抵扣本笔。</view>
     </block>
     <view wx:if="{{billingError}}" class="sm-inline-error">{{billingError}}</view>
-    <block wx:if="{{billingPlan}}">
-      <checkbox-group bindchange="toggleBillingConsent"><label class="sm-consent">
-        <checkbox value="yes" checked="{{billingConsent}}" disabled="{{busy}}"/>
-        <text wx:if="{{billingPurchase}}">我了解订阅开通后不退款。本次仅模拟，不会实际扣款。</text>
-        <text wx:else>我已核对房源，同意以此方案{{billingSheet.kind === 'broker_match' ? '加入三方群' : '开通直聊'}}。</text>
-      </label></checkbox-group>
-      <button class="sm-button sm-button-primary" bindtap="confirmBillingAction" disabled="{{busy || !billingConsent}}" hover-class="sm-pressed">
-        <sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>
-        {{billingPurchase ? '确认模拟订阅 ¥30' : billingSheet.reusedPlan ? '确认入群' : '确认本人方案'}}
-      </button>
-    </block>
   </view></scroll-view>
+  <view wx:if="{{billingPlan}}" slot="footer" class="sm-sheet-footer">
+    <checkbox-group bindchange="toggleBillingConsent"><label class="sm-consent">
+      <checkbox value="yes" checked="{{billingConsent}}" disabled="{{busy}}"/>
+      <text wx:if="{{billingPurchase}}">我了解订阅开通后不退款。本次仅模拟，不会实际扣款。</text>
+      <text wx:else>我已核对房源，同意以此方案{{billingSheet.kind === 'broker_match' ? '加入三方群' : '开通直聊'}}。</text>
+    </label></checkbox-group>
+    <button class="sm-button sm-button-primary" bindtap="confirmBillingAction" disabled="{{busy || !billingConsent}}" hover-class="sm-pressed">
+      <sm-icon wx:if="{{busy}}" name="loader-circle" tone="inverse" size="16" spin/>
+      {{billingPurchase ? '确认模拟订阅 ¥29' : billingSheet.reusedPlan ? '确认入群' : '确认本人方案'}}
+    </button>
+  </view>
 </sm-sheet>
-<sm-sheet open="{{!!inspectSheet}}" title="小安房源核查报告" busy="{{busy}}" bindclose="closeInspectSheet"><scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-summary"><view class="sm-caption">买家 Agent 自助核查 · 无经纪人</view><view class="sm-title">{{inspectSheet.listing.title}}</view><view class="sm-muted">{{inspectSheet.listingLine}}</view></view><view class="proposal-details"><view class="sm-fact"><view class="label">综合结论</view><view class="value">{{inspectSheet.report.conclusion}}</view></view><view class="sm-fact"><view class="label">价格参考</view><view class="value">{{inspectSheet.report.priceAssessment}}</view></view><view wx:if="{{inspectSheet.report.commuteNote}}" class="sm-fact"><view class="label">通勤核对</view><view class="value">{{inspectSheet.report.commuteNote}}</view></view><view class="sm-fact"><view class="label">已核实公开项</view><view class="value"><view wx:for="{{inspectSheet.report.verified}}" wx:key="*this" class="report-line">✓ {{item}}</view></view></view><view class="sm-fact"><view class="label">待向卖家核实项</view><view class="value"><view wx:for="{{inspectSheet.report.gaps}}" wx:key="*this" class="report-line">· {{item}}</view></view></view><view class="sm-fact"><view class="label">资料边界</view><view class="value">{{inspectSheet.report.privacyNotice}}</view></view></view><block wx:if="{{inspectSheet.canRequest}}"><view class="sm-field"><label class="sm-field-label">发给卖家的核实问题（免费发出，开聊前可用订阅或按成交总价付 1‰）</label><textarea class="sm-textarea" value="{{directQuestion}}" bindinput="inputDirectQuestion" placeholder="例如：请问是否满五唯一、产权无抵押，周末方便看房吗？" maxlength="500" auto-height disabled="{{busy}}"/></view><view class="sm-actions"><button class="sm-button sm-button-primary" bindtap="submitDirectRequest" disabled="{{busy}}" hover-class="sm-pressed">免费向卖家发起直连</button><button class="sm-button sm-outline" bindtap="closeInspectSheet" disabled="{{busy}}">先再看看</button></view></block><view wx:else class="sm-actions"><button class="sm-button sm-outline" bindtap="closeInspectSheet">关闭报告</button></view></view></scroll-view></sm-sheet>
-<sm-sheet open="{{!!buyerEvalSheet}}" title="{{buyerEvalSheet.title || '小安买家核查'}}" bindclose="closeBuyerEvalSheet"><scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-summary"><view class="sm-caption">卖家 Agent 公开资料评估 · 无经纪人</view><view class="sm-title sm-numeric">公开条件核对</view><view class="sm-muted">{{buyerEvalSheet.evaluation.recommendation}}</view></view><view class="proposal-details"><view class="sm-fact"><view class="label">买家公开需求</view><view class="value">{{buyerEvalSheet.demandLine}}</view></view><view class="sm-fact"><view class="label">预算匹配度</view><view class="value">{{buyerEvalSheet.evaluation.budgetFit}}</view></view><view wx:if="{{buyerEvalSheet.question}}" class="sm-fact"><view class="label">买家本次提问</view><view class="value">{{buyerEvalSheet.question}}</view></view><view wx:if="{{buyerEvalSheet.evaluation.focusPoints.length}}" class="sm-fact"><view class="label">重点关注</view><view class="value"><view wx:for="{{buyerEvalSheet.evaluation.focusPoints}}" wx:key="*this" class="report-line">· {{item}}</view></view></view><view class="sm-fact"><view class="label">沟通建议</view><view class="value"><view wx:for="{{buyerEvalSheet.evaluation.replyTips}}" wx:key="*this" class="report-line">· {{item}}</view></view></view><view class="sm-fact"><view class="label">隐私边界</view><view class="value">{{buyerEvalSheet.evaluation.privacyNotice}}</view></view></view><view class="sm-actions"><button class="sm-button sm-outline" bindtap="closeBuyerEvalSheet">知道了</button></view></view></scroll-view></sm-sheet>
-<sm-sheet open="{{!!pitchSheet}}" title="向同城买家投递房源" busy="{{busy}}" bindclose="closePitchSheet"><scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-muted">免费投递已审核的公开房源。对方接受后，开聊前各自选择订阅或按成交总价付 1‰。</view><view class="proposal-details"><view class="sm-fact"><view class="label">我的房源</view><view class="value">{{pitchSheet.listing.title}} · {{pitchSheet.listing.listingLine}}</view></view><view class="sm-fact"><view class="label">买家公开需求</view><view class="value">{{pitchSheet.lead.demandLine}}</view></view></view><view class="sm-field"><label class="sm-field-label">给买家的简短房源介绍（请勿包含联系方式）</label><textarea class="sm-textarea" value="{{pitchText}}" bindinput="inputPitchText" maxlength="400" auto-height disabled="{{busy}}"/></view><view class="sm-actions"><button class="sm-button sm-button-primary" bindtap="confirmPitchToBuyer" disabled="{{busy}}" hover-class="sm-pressed">免费投递给买家</button><button class="sm-button sm-outline" bindtap="closePitchSheet" disabled="{{busy}}">取消</button></view></view></scroll-view></sm-sheet>
+<sm-sheet open="{{!!inspectSheet}}" title="小安房源核查报告" busy="{{busy}}" bindclose="closeInspectSheet">
+  <scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-summary"><view class="sm-caption">买家 Agent 自助核查 · 无经纪人</view><view class="sm-title">{{inspectSheet.listing.title}}</view><view class="sm-muted">{{inspectSheet.listingLine}}</view></view><view class="proposal-details"><view class="sm-fact"><view class="label">综合结论</view><view class="value">{{inspectSheet.report.conclusion}}</view></view><view class="sm-fact"><view class="label">价格参考</view><view class="value">{{inspectSheet.report.priceAssessment}}</view></view><view wx:if="{{inspectSheet.report.commuteNote}}" class="sm-fact"><view class="label">通勤核对</view><view class="value">{{inspectSheet.report.commuteNote}}</view></view><view class="sm-fact"><view class="label">已核实公开项</view><view class="value"><view wx:for="{{inspectSheet.report.verified}}" wx:key="*this" class="report-line">✓ {{item}}</view></view></view><view class="sm-fact"><view class="label">待向卖家核实项</view><view class="value"><view wx:for="{{inspectSheet.report.gaps}}" wx:key="*this" class="report-line">· {{item}}</view></view></view><view class="sm-fact"><view class="label">资料边界</view><view class="value">{{inspectSheet.report.privacyNotice}}</view></view></view><view wx:if="{{inspectSheet.canRequest}}" class="sm-field"><label class="sm-field-label">发给卖家的核实问题（免费发出，开聊前可用订阅或按成交总价付 1‰）</label><textarea class="sm-textarea" value="{{directQuestion}}" bindinput="inputDirectQuestion" placeholder="例如：请问是否满五唯一、产权无抵押，周末方便看房吗？" maxlength="500" auto-height disabled="{{busy}}"/></view></view></scroll-view>
+  <view slot="footer" class="sm-sheet-footer"><view wx:if="{{inspectSheet.canRequest}}" class="sm-actions"><button class="sm-button sm-button-primary" bindtap="submitDirectRequest" disabled="{{busy}}" hover-class="sm-pressed">免费向卖家发起直连</button><button class="sm-button sm-outline" bindtap="closeInspectSheet" disabled="{{busy}}">先再看看</button></view><view wx:else class="sm-actions"><button class="sm-button sm-outline" bindtap="closeInspectSheet">关闭报告</button></view></view>
+</sm-sheet>
+<sm-sheet open="{{!!buyerEvalSheet}}" title="{{buyerEvalSheet.title || '小安买家核查'}}" bindclose="closeBuyerEvalSheet">
+  <scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-summary"><view class="sm-caption">卖家 Agent 公开资料评估 · 无经纪人</view><view class="sm-title sm-numeric">公开条件核对</view><view class="sm-muted">{{buyerEvalSheet.evaluation.recommendation}}</view></view><view class="proposal-details"><view class="sm-fact"><view class="label">买家公开需求</view><view class="value">{{buyerEvalSheet.demandLine}}</view></view><view class="sm-fact"><view class="label">预算匹配度</view><view class="value">{{buyerEvalSheet.evaluation.budgetFit}}</view></view><view wx:if="{{buyerEvalSheet.question}}" class="sm-fact"><view class="label">买家本次提问</view><view class="value">{{buyerEvalSheet.question}}</view></view><view wx:if="{{buyerEvalSheet.evaluation.focusPoints.length}}" class="sm-fact"><view class="label">重点关注</view><view class="value"><view wx:for="{{buyerEvalSheet.evaluation.focusPoints}}" wx:key="*this" class="report-line">· {{item}}</view></view></view><view class="sm-fact"><view class="label">沟通建议</view><view class="value"><view wx:for="{{buyerEvalSheet.evaluation.replyTips}}" wx:key="*this" class="report-line">· {{item}}</view></view></view><view class="sm-fact"><view class="label">隐私边界</view><view class="value">{{buyerEvalSheet.evaluation.privacyNotice}}</view></view></view></view></scroll-view>
+  <view slot="footer" class="sm-sheet-footer"><view class="sm-actions"><button class="sm-button sm-outline" bindtap="closeBuyerEvalSheet">知道了</button></view></view>
+</sm-sheet>
+<sm-sheet open="{{!!pitchSheet}}" title="向同城买家投递房源" busy="{{busy}}" bindclose="closePitchSheet">
+  <scroll-view class="proposal-sheet" scroll-y><view class="proposal-sheet-content"><view class="sm-muted">免费投递已审核的公开房源。对方接受后，开聊前各自选择订阅或按成交总价付 1‰。</view><view class="proposal-details"><view class="sm-fact"><view class="label">我的房源</view><view class="value">{{pitchSheet.listing.title}} · {{pitchSheet.listing.listingLine}}</view></view><view class="sm-fact"><view class="label">买家公开需求</view><view class="value">{{pitchSheet.lead.demandLine}}</view></view></view><view class="sm-field"><label class="sm-field-label">给买家的简短房源介绍（请勿包含联系方式）</label><textarea class="sm-textarea" value="{{pitchText}}" bindinput="inputPitchText" maxlength="400" auto-height disabled="{{busy}}"/></view></view></scroll-view>
+  <view slot="footer" class="sm-sheet-footer"><view class="sm-actions"><button class="sm-button sm-button-primary" bindtap="confirmPitchToBuyer" disabled="{{busy}}" hover-class="sm-pressed">免费投递给买家</button><button class="sm-button sm-outline" bindtap="closePitchSheet" disabled="{{busy}}">取消</button></view></view>
+</sm-sheet>
 <sm-feedback/><sm-opening appearance="{{appearance}}" waiting="{{loading}}" bindretry="refresh"/></view>

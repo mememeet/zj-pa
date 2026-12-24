@@ -35,17 +35,23 @@ const SELLER_DETAIL_FORM_FIELDS: Array<{ key: SellerDetailKey; label: string }> 
   { key: "showingTime", label: "授权咨询时可见的看房时段（选填）" },
 ];
 
-function prices({ body: b }: SellerHome) {
-  const asking = b.askingWan ?? (b.intake ? undefined : b.price);
-  return [
-    b.netWan && `期望到手价 ${b.netWan}万`,
-    asking && `挂牌价 ${asking}万`,
-    b.unclassifiedWan && `期望价格 ${b.unclassifiedWan}万`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+export interface SellerCardView {
+  kind: "seller";
+  label: string;
+  icon: string;
+  title: string;
+  note?: string;
+  price?: string;
+  secondaryPrice?: string;
+  meta?: string;
+  badge?: string;
+  hasDraft?: boolean;
+  isPublished?: boolean;
+  canCompare?: boolean;
+  photoCount?: number;
 }
-export function sellerCard(t: Thread) {
+
+export function sellerCard(t: Thread): SellerCardView | undefined {
   if (t.assistant.role !== "seller") return;
   const homes = privateHomes(t.journeys.drafts).filter((d) => homeSummary(d).visible);
   const history = (t.business.list || []).filter((l: MarketListing) => !l.corrected);
@@ -53,30 +59,41 @@ export function sellerCard(t: Thread) {
   const listings = current.length || homes.length ? current : history;
   const count = homes.length + listings.length;
   if (!count && !t.business.questions?.length) return;
-  const card = { kind: "seller", label: "我的房屋", icon: "building-2" };
-  if (count > 1) return { ...card, title: `${count} 套房屋` };
+  const card = { kind: "seller" as const, label: "我的房屋", icon: "building-2" };
+  if (count > 1) return { ...card, title: `${count} 套房屋`, canCompare: !!sellerCompareTarget(t) };
   const home = homes[0];
   if (home) {
-    const { title, layout } = homeSummary(home);
+    const { title, layout, publicFields } = homeSummary(home);
+    const b = home.body;
+    const asking = b.askingWan ?? (b.intake ? undefined : b.price);
     return {
       ...card,
       label: "我的房屋 · 仅自己可见",
+      badge: "未上架",
       title: title || "查看房屋",
-      note: [
-        layout,
-        home.body.features?.slice(0, 36),
-        "下一步：语音补细节 / 上传产权证挂牌或选经纪人",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      price: prices(home),
+      meta: layout || "",
+      note: b.features?.slice(0, 48) || "",
+      price: asking
+        ? `${asking}万`
+        : b.unclassifiedWan
+          ? `${b.unclassifiedWan}万`
+          : b.netWan
+            ? `到手 ${b.netWan}万`
+            : "",
+      secondaryPrice: b.netWan && asking ? `期望到手 ${b.netWan}万` : "",
+      hasDraft: true,
+      canCompare: Boolean(b.city && publicFields.price),
+      photoCount: b.photoAssetIds?.length || 0,
     };
   }
-  const l = listings[0];
+  const l: MarketListing | undefined = listings[0];
+  const active = l?.status === "published";
   return {
     ...card,
+    badge: l ? status(l.status || "pending") : "",
     title: l?.title || "房屋咨询",
-    price: l?.price_wan ? `挂牌价 ${l.price_wan}万` : "",
+    meta: l ? [l.city, l.area, l.rooms].filter(Boolean).join(" · ") : "",
+    price: l?.price_wan ? `${l.price_wan}万` : "",
     note: l
       ? [
           status(l.status || "pending"),
@@ -85,6 +102,9 @@ export function sellerCard(t: Thread) {
           .filter(Boolean)
           .join(" · ")
       : "",
+    isPublished: active,
+    canCompare: Boolean(l && (active || l.status === "pending")),
+    photoCount: l?.photoCount || 0,
   };
 }
 type MarketListing = Listing & {
@@ -97,25 +117,49 @@ type MarketListing = Listing & {
   videoCount?: number;
 };
 
-const photoKey = (id: string) => `photo-${id}`;
-const videoKey = (id: string) => `video-${id}`;
+export interface SellerComparison {
+  city: string;
+  list: Pick<MarketListing, "title" | "city" | "area" | "rooms" | "price_wan" | "brokerPosted">[];
+  catalog: {
+    title: string;
+    city: string;
+    area: string;
+    kind: string;
+    bedrooms?: number;
+    price_min_wan?: number;
+    price_max_wan?: number;
+    area_min_sqm?: number;
+  }[];
+}
+
+export function sellerCompareTarget(
+  t: Thread,
+): { draft: string; revision: number } | { listing: string; revision: number } | null {
+  if (t.assistant.role !== "seller") return null;
+  const home = privateHomes(t.journeys.drafts).find((d) => {
+    const { visible, publicFields } = homeSummary(d);
+    return visible && d.body.city && publicFields.price;
+  });
+  if (home) return { draft: home.id, revision: home.revision };
+  const listing = (t.business.list || []).find(
+    (l: MarketListing) => !l.corrected && (l.status === "published" || l.status === "pending"),
+  );
+  if (listing) return { listing: listing.id, revision: listing.revision };
+  return null;
+}
 
 export function sellerPreview(action: Action | undefined, values: Record<string, string>) {
   if (action?.label !== "准备挂牌") return "";
-  const photos = action.fields
-    ?.filter((f) => f.key.startsWith("photo-") && values[f.key] === "public")
-    .map((f) => f.label.replace(/^照片 · /, ""));
-  const videos = action.fields
-    ?.filter((f) => f.key.startsWith("video-") && values[f.key] === "public")
-    .map((f) => f.label.replace(/^视频 · /, ""));
+  const photos = action.publicPhotos || [];
+  const videos = action.publicVideos || [];
   return [
     "审核通过后面向同城买家公开，默认经纪人不可见（上架后可随时开启经纪人可见或定向委托）",
     values.title,
     [values.city, values.area, values.rooms].filter(Boolean).join(" · "),
     values.price && `挂牌价 ${values.price} 万元`,
     values.facts,
-    photos?.length ? `公开照片 · ${photos.join("、")}` : "不公开照片",
-    videos?.length ? `公开视频 · ${videos.join("、")}` : "不公开视频",
+    photos.length ? `公开照片 · ${photos.join("、")}` : "暂未上传照片",
+    videos.length ? `公开视频 · ${videos.join("、")}` : "",
     "产权证核验资料和期望到手价不公开",
   ]
     .filter(Boolean)
@@ -154,19 +198,29 @@ export function renderPrivateHomes(view: Details, t: Thread) {
   for (const home of homes) {
     const { title, layout, publicFields } = homeSummary(home);
     const b = home.body;
-    view.rows.push({
-      key: home.id,
-      kind: "record",
-      label: title || "我的房屋",
-      caption: [layout, "仅自己可见"].filter(Boolean).join(" · "),
-      price: prices(home),
-      body: [b.features, b.facts, b.plan].filter(Boolean).join(" · "),
-    });
-    privateViewingTime(view, home);
+    const asking = b.askingWan ?? (b.intake ? undefined : b.price);
+    view.heading(title || "我的房屋");
+    if (asking || b.netWan || b.unclassifiedWan) {
+      view.row(
+        "price",
+        asking
+          ? `${asking}万`
+          : b.unclassifiedWan
+            ? `${b.unclassifiedWan}万`
+            : `到手 ${b.netWan}万`,
+        [b.netWan && asking ? `期望到手 ${b.netWan}万` : "", "仅自己可见"]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    }
+    if (layout) view.row("fact", "面积与户型", layout);
+    const overviewLine = [b.features, b.facts, b.plan].filter(Boolean).join(" · ");
+    if (overviewLine) view.row("fact", "房屋概况", overviewLine);
     const features = [b.orientation, b.floor, b.decoration, b.transport, b.surroundings].filter(
       Boolean,
     );
-    if (features.length) view.text(features.join(" · "));
+    if (features.length) view.row("fact", "补充特征", features.join(" · "));
+    privateViewingTime(view, home);
     const canonical = canonicalFromSellerHome(home);
     const showingTime = canonical.transaction?.transactionTermsAndShowing?.showingAvailability;
     const sections = formatPropertySections(canonical, "private");
@@ -179,8 +233,8 @@ export function renderPrivateHomes(view: Details, t: Thread) {
       label: "卖房步骤",
       steps: [
         { label: "1. 登记房屋基本信息", done: true },
-        { label: "2. 语音补充细节 / 上传实拍图（选填）", done: hasDetails },
-        { label: "3. 上传产权证，自主挂牌或指定经纪人代卖", done: false },
+        { label: "2. 补充房屋细节 / 上传实拍图（选填）", done: hasDetails },
+        { label: "3. 上传产权证，自主挂牌或委托经纪人", done: false },
       ],
     });
     for (const section of sections) {
@@ -195,11 +249,12 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         );
     }
     const comp = computePropertyCompleteness(canonical);
+    let enrichKey = "";
     if (comp.missingR1Fields.length || comp.missingR2Fields.length || showingTime) {
       const enrichFields: Field[] = [
         {
           key: "voiceNote",
-          label: "语音 / 一段话补充房屋细节",
+          label: "一句话描述房屋亮点",
           type: "voiceText",
           required: false,
           value: "",
@@ -212,7 +267,7 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           value: f.key === "showingTime" ? showingTime : "",
         })),
       ];
-      const enrichKey = view.button(
+      enrichKey = view.command(
         "完善房屋细节",
         async (values) => {
           const quotes: Partial<Record<SellerDetailKey, string>> = {};
@@ -263,15 +318,12 @@ export function renderPrivateHomes(view: Details, t: Thread) {
           );
         },
         enrichFields,
-        undefined,
-        "mic",
-        "outline",
       );
       const enrichAction = view.actions.get(enrichKey)!;
       enrichAction.formId = `${home.id}-${home.revision}-details`;
       enrichAction.submitLabel = "保存细节";
       enrichAction.voiceGuide = {
-        title: "语音说说房子情况，自动整理成档案",
+        title: "补充房屋细节",
         prompt: SELLER_VOICE_GUIDE,
         fieldKey: "voiceNote",
         collapseRest: true,
@@ -307,16 +359,6 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         !!a.file_id &&
         ["image/jpeg", "image/png", "image/webp"].includes(a.mime),
     );
-    for (const photo of photos)
-      form.push({
-        key: photoKey(photo.id),
-        label: `照片 · ${photo.name}`,
-        value: "private",
-        options: [
-          { value: "private", label: "仅自己可见" },
-          { value: "public", label: "随挂牌公开" },
-        ],
-      });
     const videos = (t.assets || []).filter(
       (a) =>
         b.videoAssetIds?.includes(a.id) &&
@@ -324,16 +366,6 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         !!a.file_id &&
         a.mime === "video/mp4",
     );
-    for (const video of videos)
-      form.push({
-        key: videoKey(video.id),
-        label: `视频 · ${video.name}`,
-        value: "private",
-        options: [
-          { value: "private", label: "仅自己可见" },
-          { value: "public", label: "随挂牌公开" },
-        ],
-      });
     if (!b.evidence_ref)
       form.push({
         key: "evidence_ref",
@@ -342,22 +374,12 @@ export function renderPrivateHomes(view: Details, t: Thread) {
         required: true,
         sensitive: true,
       });
-    const key = view.button(
+    const approvedPhotos = photos.slice(0, 8).map((a) => a.id);
+    const approvedVideos = videos.slice(0, 3).map((a) => a.id);
+    const key = view.command(
       "准备挂牌",
       async (values) => {
-        const approvedPhotos = photos
-          .filter((a) => values[photoKey(a.id)] === "public")
-          .map((a) => a.id);
-        if (approvedPhotos.length > 8) throw Error("最多公开 8 张房屋照片。");
-        const approvedVideos = videos
-          .filter((a) => values[videoKey(a.id)] === "public")
-          .map((a) => a.id);
-        if (approvedVideos.length > 3) throw Error("最多公开 3 段房屋视频。");
-        const review = Object.fromEntries(
-          form
-            .filter((f) => !f.key.startsWith("photo-") && !f.key.startsWith("video-"))
-            .map((f) => [f.key, values[f.key]]),
-        );
+        const review = Object.fromEntries(form.map((f) => [f.key, values[f.key]]));
         await view.business(
           "journey",
           "draftSubmit",
@@ -371,99 +393,29 @@ export function renderPrivateHomes(view: Details, t: Thread) {
       },
       form,
       (showingTime ? `我同意在授权咨询中展示看房时段「${showingTime}」。` : "") +
-        "我确认本人身份、房屋发布权及预览内容，已检查所选照片与视频不含私人信息，同意提交产权核验与挂牌。",
-      "building-2",
-      "primary",
+        "我确认本人身份、房屋发布权及预览内容，已上传的房屋照片/视频将随挂牌公开（不含产权证与私人资料），同意提交产权核验与挂牌。",
     );
     const action = view.actions.get(key)!;
     action.formId = `${home.id}-${home.revision}`;
     action.submitLabel = "提交产权核验并挂牌";
+    action.publicPhotos = photos.slice(0, 8).map((a) => a.name);
+    action.publicVideos = videos.slice(0, 3).map((a) => a.name);
     view.stickyAction = {
       key,
-      label: "上传产权证 · 挂牌或指定经纪人",
+      label: "上传产权并上架",
       icon: "building-2",
     };
-    view.text(
-      "完成产权核验后，可直接面向同城买家自主挂牌，也可选择同城已审核经纪人进行定向委托代卖。",
-    );
-    if (b.city && publicFields.price)
-      renderComparison(view, t, { draft: home.id, revision: home.revision });
+    if (b.intake && view.editIntake) view.action("编辑房屋信息", async () => view.editIntake?.());
+    if (b.city && publicFields.price && view.sellerCompare)
+      view.action("查同城参考", async () => view.sellerCompare?.());
+    if (enrichKey) {
+      view.stickySecondaryAction = {
+        key: enrichKey,
+        label: "补充细节",
+        icon: "mic",
+      };
+    }
   }
-}
-
-interface Comparison {
-  city: string;
-  list: Pick<MarketListing, "title" | "city" | "area" | "rooms" | "price_wan" | "brokerPosted">[];
-  catalog: {
-    title: string;
-    city: string;
-    area: string;
-    kind: string;
-    bedrooms?: number;
-    price_min_wan?: number;
-    price_max_wan?: number;
-    area_min_sqm?: number;
-  }[];
-}
-
-// A reloaded thread or changed listing must not reuse old market cards.
-const comparison = new WeakMap<Thread, { id: string; result: Comparison }>();
-
-function renderComparison(
-  view: Details,
-  t: Thread,
-  target: { listing: string; revision: number } | { draft: string; revision: number },
-) {
-  const id = "draft" in target ? target.draft : target.listing;
-  const current = comparison.get(t);
-  if (current?.id !== id) {
-    view.action("查看同类房源", async () => {
-      const result = await view.client.call<Comparison>("sellerMarket", {
-        assistantId: t.assistant.id,
-        action: "compare",
-        ...target,
-      });
-      comparison.set(t, { id, result });
-    });
-    return;
-  }
-  const { city, list, catalog } = current.result;
-  view.heading(`${city} · 同类房源`);
-  if (!list.length && !catalog.length) view.text("暂无同城公开房源。");
-  for (const [index, l] of list.entries()) {
-    view.rows.push({
-      kind: "record",
-      key: `peer-${index}`,
-      label: l.title,
-      caption: [l.area, l.rooms].filter(Boolean).join(" · "),
-      badge: l.brokerPosted ? "经纪人代发" : "在售挂牌",
-      price: `${l.price_wan} 万元`,
-    });
-  }
-  if (catalog.length) view.heading("市场参考 · 在售情况待核实");
-  catalog.forEach((c, index) => {
-    const low = c.price_min_wan,
-      high = c.price_max_wan;
-    const price =
-      low && high && low !== high
-        ? `${low}–${high} 万元`
-        : low
-          ? `${low} 万元${low === high ? "" : "起"}`
-          : "价格待核实";
-    view.rows.push({
-      kind: "record",
-      key: `catalog-${index}`,
-      label: c.title,
-      caption: [c.area, c.bedrooms && `${c.bedrooms}室`, c.area_min_sqm && `${c.area_min_sqm}㎡`]
-        .filter(Boolean)
-        .join(" · "),
-      badge: c.kind === "new_home_product" ? "新房参考" : "二手房参考",
-      price,
-    });
-  });
-  view.action("收起同类房源", async () => {
-    comparison.delete(t);
-  });
 }
 
 export function renderListingPhotos(view: Details, l: MarketListing) {
@@ -626,7 +578,8 @@ function listingRow(view: Details, t: Thread, l: MarketListing, changed?: (state
   });
   const time = t.journeys.drafts?.find((d) => d.listing_id === l.id)?.body.viewingTime;
   if (time) view.row("fact", "可看时间 · 仅自己可见", time);
-  if (active || pending) renderComparison(view, t, target);
+  if ((active || pending) && view.sellerCompare)
+    view.action("查同城参考", async () => view.sellerCompare?.());
 }
 
 export function renderSeller(view: Details, t: Thread, changed?: (state: Thread) => void) {

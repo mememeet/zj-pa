@@ -22,7 +22,7 @@ describe("Web 身份确认", () => {
         ]),
       ).toEqual([true, true]);
       expect(await resolveIdentityAccess(charter, request, true)).toBe(false);
-      expect(calls).toEqual(["charter", ["acceptCharter", { version: "v2", agreed: true }]]);
+      expect(calls).toEqual(["charter", ["acceptCharter", { version: "v3", agreed: true }]]);
     } finally {
       close();
     }

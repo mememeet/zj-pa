@@ -123,7 +123,10 @@ export function directStatusLabel(c: DirectConnectCard): string {
   if (c.identityReview) return planStatus(c, peer);
   if (c.myPayment === "paid" && !c.myBillingMode) return `你已支付 ¥${fee} · 等待${peer}回应`;
   if (c.initiatedBy === c.myRole && !c.peerIntentAccepted && !c.myBillingMode && !c.myOrderId) {
-    return `已免费发出直连 · 等待${peer}回应`;
+    return (
+      (c.peerCredit ? peer + "信用 " + c.peerCredit + " · " : "") +
+      `已免费发出直连 · 等待${peer}回应`
+    );
   }
   return planStatus(c, peer);
 }

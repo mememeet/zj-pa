@@ -192,7 +192,7 @@ export function ListingReviews({
       </div>
 
       <Modal
-        title={rejectTarget ? `${t`退回房源`} · ${rejectTarget.title}` : t`退回房源`}
+        title={rejectTarget ? t`退回房源「${rejectTarget.title}」` : t`退回房源`}
         visible={!!rejectTarget}
         okText={t`确认退回`}
         cancelText={t`取消`}

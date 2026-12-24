@@ -16,6 +16,7 @@ import { navigationLayout } from "../../lib/theme";
 Page({
   data: {
     opening: false,
+    greetHome: false,
     notice: "",
     noticeLeaving: false,
     appearance: "system",
@@ -26,7 +27,6 @@ Page({
     sheet: "",
     charter: COMMUNITY_CHARTER,
     charterMode: "",
-    charterFull: false,
     charterAccepted: false,
     charterBusy: false,
     mapScale: 1,
@@ -83,7 +83,6 @@ Page({
   viewCharter() {
     this.setData({
       charterMode: "read",
-      charterFull: true,
       charterAccepted: !!boot()?.credit?.charter_accepted,
     });
   },
@@ -91,7 +90,6 @@ Page({
     if (!this._visible) return Promise.resolve(false);
     this.setData({
       charterMode: "confirm",
-      charterFull: false,
       charterAccepted: false,
       focusInput: false,
       status: "",
@@ -100,14 +98,11 @@ Page({
       this._resolveCharter = resolve;
     });
   },
-  expandCharter() {
-    this.setData({ charterFull: true });
-  },
   async agreeCharter() {
     if (this._resolveCharter) {
       const resolve = this._resolveCharter;
       this._resolveCharter = undefined;
-      this.setData({ charterMode: "", charterAccepted: true });
+      this.setData({ charterMode: "" });
       resolve(true);
       return;
     }
@@ -115,7 +110,7 @@ Page({
     this.setData({ charterBusy: true });
     try {
       await call("acceptCharter", { version: COMMUNITY_CHARTER.version, agreed: true });
-      wx.removeStorageSync("soulmate:charter:dismissed");
+      wx.removeStorageSync("soulmate:charter:dismissed:" + boot()?.credit?.account_id);
       if (this._alive) this.setData({ charterMode: "", charterAccepted: true });
     } catch (e) {
       toast(e);
@@ -128,7 +123,10 @@ Page({
     this._resolveCharter?.(false);
     this._resolveCharter = undefined;
     if (mode === "welcome") {
-      wx.setStorageSync("soulmate:charter:dismissed", COMMUNITY_CHARTER.version);
+      wx.setStorageSync(
+        "soulmate:charter:dismissed:" + boot()?.credit?.account_id,
+        COMMUNITY_CHARTER.version,
+      );
     }
     if (mode) this.setData({ charterMode: "" });
   },
@@ -144,18 +142,26 @@ Page({
       return;
     const credit = boot()?.credit;
     if (!credit || credit.charter_accepted) return;
-    if (wx.getStorageSync("soulmate:charter:dismissed") === COMMUNITY_CHARTER.version) return;
-    this.setData({ charterMode: "welcome", charterFull: true, charterAccepted: false });
+    if (
+      wx.getStorageSync("soulmate:charter:dismissed:" + boot()?.credit?.account_id) ===
+      COMMUNITY_CHARTER.version
+    )
+      return;
+    this.setData({ charterMode: "welcome", charterAccepted: false });
   },
   openingVisibility(e: WechatMiniprogram.CustomEvent<{ visible: boolean }>) {
-    this.setData({ opening: e.detail.visible });
-    if (!e.detail.visible) this.maybePromptCharter();
+    const opening = e.detail.visible;
+    this.setData({ opening, greetHome: !opening && this._visible && !this.data.error });
+    if (!opening) this.maybePromptCharter();
+  },
+  endGreeting() {
+    this.setData({ greetHome: false });
   },
   onHide() {
     this.closeCharter();
     clearNotice(this);
     this._visible = false;
-    this.setData({ focusInput: false, voiceOpen: false, keyboardHeight: 0 });
+    this.setData({ focusInput: false, voiceOpen: false, keyboardHeight: 0, greetHome: false });
     this._x?.stop();
     this._y?.stop();
     this.saveCamera();
@@ -450,6 +456,7 @@ Page({
     wx.removeStorageSync("soulmate:entered");
     this.setData({
       entered: false,
+      greetHome: false,
       sheet: "",
       name: "",
       nameRequired: false,

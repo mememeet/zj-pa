@@ -1,6 +1,7 @@
 import { boot, bootstrap, call, openAsset, submitContactFeedback, toast } from "../../lib/api";
-import { buyerView, propertyChoice, shareDocument, sharePreview } from "../../lib/buyer-details";
-import type { Action, Field, Row } from "../../lib/details";
+import type { shareDocument } from "../../lib/buyer-details";
+import { buyerView, propertyChoice, sharePreview } from "../../lib/buyer-details";
+import type { Action, Field } from "../../lib/details";
 import { Details } from "../../lib/details";
 import { feedback } from "../../lib/feedback";
 import { intakeSummary } from "../../lib/intake";
@@ -8,17 +9,8 @@ import { districtsForCity, isValidMainlandPhone } from "../../lib/regions";
 import { sellerPreview } from "../../lib/seller-home";
 import { formPickerMethods } from "./form-pickers";
 import { calculateMortgage, loanAmount, mortgageFields } from "./mortgage";
-import { openOrSharePdf } from "./share-pdf";
+import { galleryTabs, propertyMediaMethods } from "./property-media";
 
-function galleryTabs(gallery: Row[]) {
-  const groups = [...new Set(gallery.map((x) => x.group || "参考图"))];
-  const priority = ["户型图", "区位与周边", "楼栋分布", "样板间"];
-  return [
-    "全部",
-    ...priority.filter((x) => groups.includes(x)),
-    ...groups.filter((x) => !priority.includes(x)),
-  ];
-}
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
@@ -36,6 +28,7 @@ Component({
     transition: "",
     rows: [],
     stickyAction: null as { key: string; label: string; icon?: string } | null,
+    stickySecondaryAction: null as { key: string; label: string; icon?: string } | null,
     currentKind: "",
     currentCase: "",
     newHomeItem: "",
@@ -53,6 +46,7 @@ Component({
     fieldErrors: {},
     focused: "",
     consent: false,
+    brokerShareAgreed: false,
     canShare: false,
     sharing: false,
     shareText: "",
@@ -67,6 +61,8 @@ Component({
     gallery: [] as import("../../lib/details").Row[],
     expandedChecklist: "",
     scrollTop: 0,
+    scrollIntoField: "",
+    errorIsIdentity: false,
     filter: { city: "", district: "", query: "" },
     filterAreas: districtsForCity("上海"),
     formAreas: districtsForCity("上海"),
@@ -170,6 +166,7 @@ Component({
         onboardingOpen: false,
         expandedChecklist: "",
         sharing: false,
+        brokerShareAgreed: false,
         fieldErrors: {},
         focused: "",
         scrollTop: 0,
@@ -210,9 +207,11 @@ Component({
             : undefined;
         view.brokerSeed = t?.assistant.role === "broker" ? this.properties.brokerSeed : undefined;
         view.editIntake =
-          this.properties.canEditIntake && t?.assistant.role === "buyer"
+          this.properties.canEditIntake && ["buyer", "seller"].includes(t?.assistant.role || "")
             ? () => this.triggerEvent("editintake")
             : undefined;
+        view.sellerCompare =
+          t?.assistant.role === "seller" ? () => this.triggerEvent("sellercompare") : undefined;
         view.chooseProperty = (property) => {
           if (generation === this._generation && view === this._view)
             this.triggerEvent("chooseproperty", property);
@@ -240,6 +239,14 @@ Component({
         view.thread = t;
         this._view = view;
         await this.navigate(kind, id);
+        if (
+          kind === "identity" &&
+          id === "verify" &&
+          view.identityInfo?.realName !== "verified" &&
+          generation === this._generation
+        ) {
+          this.openKycVerify();
+        }
         if (
           kind === "broker" &&
           t &&
@@ -274,6 +281,7 @@ Component({
         onboardingOpen: false,
         expandedChecklist: "",
         sharing: false,
+        brokerShareAgreed: false,
         fieldErrors: {},
         focused: "",
       });
@@ -286,6 +294,20 @@ Component({
             items: (view as Details).compared().map(propertyChoice),
           });
         if (kind === "album") this.setData({ albumOpen: true });
+        if (kind === "seller" && (id === "publish" || id === "broker") && !back) {
+          const prep = [...(view as Details).actions.values()].find((a) => a.label === "准备挂牌");
+          if (prep) {
+            this.showForm(
+              id === "broker"
+                ? {
+                    ...prep,
+                    note: "上传产权证审核通过后，即可开启同城经纪人可见或定向委托代卖。",
+                  }
+                : prep,
+            );
+            return;
+          }
+        }
         const scrollTop = back ? this._positions[this.pageKey()] || 0 : 0;
         this.setData({
           scrollTop,
@@ -349,6 +371,7 @@ Component({
         photoGroup: "全部",
         rows,
         stickyAction: (view as Details).stickyAction,
+        stickySecondaryAction: (view as Details).stickySecondaryAction,
         currentKind: view.kind,
         currentCase:
           view.kind === "case" &&
@@ -487,6 +510,22 @@ Component({
         this.openKycVerify();
         return;
       }
+      if (action.inline) {
+        if (action.destructive) {
+          const answer = await wx.showModal({
+            title: action.label,
+            content: action.consent || "确认执行此操作？",
+            confirmText: "确认停止",
+          });
+          if (!answer.confirm) return;
+        } else if (action.consent && !this.data.brokerShareAgreed) {
+          this.setData({ error: "请先勾选同意后再开启。" });
+          return;
+        }
+        await this.perform(action, {}, key);
+        this.setData({ brokerShareAgreed: false });
+        return;
+      }
       if (action.fields?.length || action.consent) {
         this.showForm(action);
         return;
@@ -611,6 +650,7 @@ Component({
         consent: false,
         expandedChecklist: "",
         sharing: false,
+        brokerShareAgreed: false,
         fieldErrors: {},
         error: "",
         scrollTop: 0,
@@ -697,8 +737,16 @@ Component({
     consent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
       this.setData({ consent: e.detail.value.includes("yes") });
     },
+    toggleBrokerShareConsent(e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
+      this.setData({ brokerShareAgreed: e.detail.value.includes("yes"), error: "" });
+    },
     editBlockedMessage() {
-      this.setData({ contactBlockId: "", error: "", editDraft: true });
+      this.setData({ contactBlockId: "", error: "", errorIsIdentity: false, editDraft: true });
+    },
+    openIdentityStatus() {
+      if (this.data.busy || !this._view) return;
+      this._stack.push({ kind: this._view.kind, id: this._view.id });
+      void this.navigate("identity");
     },
     async reportContactBlock() {
       const { contactBlockId, busy, form } = this.data;
@@ -747,7 +795,18 @@ Component({
           field.type === "brokerDocument" ? this._documents[field.key] || "" : value;
       }
       if (Object.keys(errors).length) {
-        this.setData({ fieldErrors: errors, error: "请核对标出的内容。" });
+        const firstKey = Object.keys(errors)[0];
+        this.setData(
+          {
+            fieldErrors: errors,
+            error: "请核对标出的内容。",
+            errorIsIdentity: false,
+            scrollIntoField: "",
+          },
+          () => {
+            if (firstKey) this.setData({ scrollIntoField: `field-${firstKey}` });
+          },
+        );
         return;
       }
       await this.perform(this._action, values, "form");
@@ -756,7 +815,7 @@ Component({
       const generation = this._generation,
         view = this._view,
         formKey = key === "form" ? this._formKey : undefined;
-      this.setData({ busy: true, pendingKey: key, error: "" });
+      this.setData({ busy: true, pendingKey: key, error: "", errorIsIdentity: false });
       try {
         await action.run(values);
         if (generation !== this._generation) return;
@@ -772,12 +831,16 @@ Component({
         this.paint();
         if (action.fields?.length || action.consent) feedback("操作成功", "success");
       } catch (e) {
-        if (generation === this._generation)
+        if (generation === this._generation) {
+          const message = e instanceof Error ? e.message : "暂时无法完成，内容已保留。";
           this.setData({
-            error: e instanceof Error ? e.message : "暂时无法完成，内容已保留。",
+            error: message,
+            errorIsIdentity: /实名待核对|实名核验/.test(message),
             contactBlockId: (e as { contactBlockId?: string })?.contactBlockId || "",
             loading: false,
           });
+          if (!this.data.form) feedback(message, "error");
+        }
       } finally {
         if (generation === this._generation) this.setData({ busy: false, pendingKey: "" });
       }
@@ -829,115 +892,7 @@ Component({
     retry() {
       void this.open(this.properties.kind, this.properties.recordId);
     },
-    share() {
-      if (this.data.form || this.data.busy) return;
-      const shareDoc = shareDocument(this._view);
-      if (!shareDoc) return;
-      this._positions[this.pageKey()] = this._scroll;
-      this.setData({
-        transition: "slide-in",
-        sharing: true,
-        shareText: shareDoc.text,
-        shareDoc,
-        pdfBusy: false,
-        copied: false,
-        scrollTop: 0,
-      });
-    },
-    async runPdf(mode: "share" | "preview") {
-      if (!this.data.sharing || this.data.pdfBusy || !this.data.shareDoc) return;
-      this.setData({ pdfBusy: true });
-      try {
-        await openOrSharePdf(this.data.shareDoc, mode);
-      } catch (e) {
-        toast(e);
-      } finally {
-        this.setData({ pdfBusy: false });
-      }
-    },
-    sharePdf() {
-      void this.runPdf("share");
-    },
-    previewPdf() {
-      void this.runPdf("preview");
-    },
-    sellerPhotos() {
-      if (!this.data.busy && this._view.kind === "seller") this.triggerEvent("sellerphotos");
-    },
-    checklist(e: WechatMiniprogram.BaseEvent) {
-      const key = e.currentTarget.dataset.key;
-      this.setData({
-        expandedChecklist: this.data.expandedChecklist === key ? "" : key,
-      });
-    },
-    async selectedMap() {
-      if (this.data.busy || this._navigating || !this._view.selection.size) return;
-      this._mapFocus = -1;
-      await this._view.navigate("propertyMap");
-    },
-    async mapDetail(e: WechatMiniprogram.CustomEvent<{ index: number }>) {
-      if (this._navigating || this._view.kind !== "propertyMap") return;
-      const item = (this._view as Details).compared()[e.detail.index];
-      if (!item) return;
-      this._mapFocus = e.detail.index;
-      await this._view.navigate("listing", item.key);
-    },
-    toggleAlbum() {
-      this.setData({ albumOpen: !this.data.albumOpen, photoGroup: "全部" });
-    },
-    async openAlbum(e: WechatMiniprogram.BaseEvent) {
-      if (this.data.busy || this._navigating) return;
-      const row = (this._view as Details).rows.find((r) => r.key === e.currentTarget.dataset.key);
-      if (row?.kind === "property" && row.propertyKey)
-        await this._view.navigate("album", row.propertyKey);
-    },
-    failedCover(e: WechatMiniprogram.BaseEvent) {
-      const key = e.currentTarget.dataset.key;
-      if (this._view.kind === "compare") {
-        this.setData({
-          compareTitles: this.data.compareTitles.map((x: { key: string; image?: string }) =>
-            x.key === key && x.image === e.currentTarget.dataset.url ? { ...x, image: "" } : x,
-          ),
-        });
-        return;
-      }
-      const row = (this._view as Details).rows.find((r) => r.key === key);
-      if (row && row.image === e.currentTarget.dataset.url) {
-        row.image = undefined;
-        this.setData({
-          rows: this.data.rows.map((x: Row) => (x.key === key ? { ...x, image: "" } : x)),
-        });
-      }
-    },
-    chooseGroup(e: WechatMiniprogram.BaseEvent) {
-      this.setData({ photoGroup: e.currentTarget.dataset.group });
-    },
-    failedImage(e: WechatMiniprogram.BaseEvent) {
-      const gallery = this.data.gallery.flatMap((x: Row) =>
-        x.image !== e.currentTarget.dataset.url
-          ? [x]
-          : x.original && x.original !== x.image
-            ? [{ ...x, image: x.original, original: undefined }]
-            : [],
-      );
-      const photoTabs = galleryTabs(gallery);
-      this.setData({
-        gallery,
-        photoTabs,
-        photoGroup: photoTabs.includes(this.data.photoGroup) ? this.data.photoGroup : "全部",
-      });
-    },
-    preview(e: WechatMiniprogram.BaseEvent) {
-      wx.previewImage({
-        current:
-          this.data.gallery.find((x: Row) => x.image === e.currentTarget.dataset.url)?.original ||
-          e.currentTarget.dataset.url,
-        fail: () => toast(Error("原图暂时无法打开，请稍后再试。")),
-        urls: this.data.gallery
-          .filter((x: Row) => this.data.photoGroup === "全部" || x.group === this.data.photoGroup)
-          .map((x: Row) => x.original || x.image!),
-      });
-    },
+    ...propertyMediaMethods,
     async compare() {
       if (
         this.data.busy ||

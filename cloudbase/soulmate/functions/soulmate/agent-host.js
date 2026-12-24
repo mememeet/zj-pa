@@ -27,32 +27,7 @@ const bound = (value, max = 24000) => {
   const text = JSON.stringify(value);
   return text.length <= max ? value : { notice: "资料较长，请缩小范围后再读取。" };
 };
-// The model needs stable item keys and comparable facts, not media links or raw imports.
-function referenceSummary({ list = [], pending = [], similar = [], total, unknown_excluded }) {
-  const compact = (items) =>
-    items.slice(0, 12).map((item) => ({
-      key: item.key,
-      fit: item.fit,
-      title: item.title?.slice(0, 80),
-      kind: item.kind,
-      district: item.district,
-      bedrooms: item.bedrooms,
-      units: item.units || undefined,
-      availability: item.availability || undefined,
-      price_min_wan: item.availability ? undefined : item.price_min_wan,
-      area_min_sqm: item.area_min_sqm,
-      area_max_sqm: item.area_max_sqm,
-      block: item.attributes?.subdistrict?.slice?.(0, 36),
-      station: item.attributes?.station?.slice?.(0, 48),
-    }));
-  return {
-    total,
-    list: compact(list),
-    pending: compact(pending),
-    similar: compact(similar),
-    unknown_excluded,
-  };
-}
+const { referenceSummary } = require("./agent/reference-summary");
 function isShowingQuestion(text, state) {
   if (
     state.assets?.length ||
@@ -64,6 +39,21 @@ function isShowingQuestion(text, state) {
   return /^(?:请问|我想问下)?(?:在[\p{Script=Han}]{2,6})?(?:第一次|首次)?(?:看房|带看)(?:前|时)?(?:怎么准备|如何准备|准备什么|准备哪些|注意什么|注意事项|检查清单|准备清单|怎么检查|如何检查)[呢啊吗？?。]*$/u.test(
     text,
   );
+}
+function sellerCompareTarget(state) {
+  if (state.assistant?.role !== "seller") return null;
+  const draft = (state.journeys?.drafts || []).find(
+    (d) =>
+      !d.listing_id &&
+      d.body?.city &&
+      (d.body.askingWan || d.body.price || d.body.unclassifiedWan || d.body.netWan),
+  );
+  if (draft) return { draft: draft.id, revision: draft.revision };
+  const listing = (state.business?.list || []).find(
+    (l) => !l.corrected && (l.status === "published" || l.status === "pending"),
+  );
+  if (listing) return { listing: listing.id, revision: listing.revision };
+  return null;
 }
 function currentCaseData(data = {}) {
   const value = structuredClone(data);
@@ -274,12 +264,34 @@ function createAgentHost({
           typeof lib.computePropertyCompleteness === "function"
             ? lib.computePropertyCompleteness(lib.canonicalFromSellerHome(editableDrafts[0]))
             : undefined;
+        let sellerComparables;
+        const compareTarget = sellerCompareTarget(state);
+        if (compareTarget) {
+          try {
+            const comp = await rpc(
+              owner,
+              "sellerMarket",
+              { assistantId: scope.assistantId, action: "compare", ...compareTarget },
+              null,
+            );
+            if (comp && (comp.list?.length || comp.catalog?.length)) {
+              sellerComparables = {
+                city: comp.city || "",
+                list: (comp.list || []).slice(0, 6),
+                catalog: (comp.catalog || []).slice(0, 6),
+              };
+            }
+          } catch {
+            // Charter may not be accepted yet or target changed; omit comparables cleanly.
+          }
+        }
         result = {
           role: state.assistant.role,
           ...(broker?.readOnly || turn.readOnly ? { readOnly: true } : {}),
           ...(broker?.checklist ? { privateChecklistSaved: false } : {}),
           ...(broker?.draft ? { sellerMandate: broker.mandate?.summary || null } : {}),
           ...(sellerCompleteness ? { propertyCompleteness: sellerCompleteness } : {}),
+          ...(sellerComparables ? { sellerComparables } : {}),
           projectEvidence: context.guides?.map(({ name, facts, citation, item_key, units }) => ({
             name,
             ...(state.assistant.role === "buyer" ? { key: item_key } : {}),

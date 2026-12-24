@@ -4,4 +4,4 @@
 .sheet-control{height:44px;width:44px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:50%;}
 .sheet-name{min-width:0;flex:1;font-weight:650;font-size:17px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
 .handle+.sheet-name{padding-left:10px;}
-.sheet-slot{flex:1;min-height:0;overflow:hidden;}@media(prefers-reduced-motion:reduce){.sheet-frame{transform:none!important;opacity:var(--sheet-opacity);transition-property:opacity;}.sheet-backdrop{backdrop-filter:none;}}
+.sheet-slot{flex:1;min-height:0;overflow:hidden;}.sheet-footer-slot{flex:none;}@media(prefers-reduced-motion:reduce){.sheet-frame{transform:none!important;opacity:var(--sheet-opacity);transition-property:opacity;}.sheet-backdrop{backdrop-filter:none;}}

@@ -429,7 +429,7 @@ export function NewHomeAdmin({ refresh }: { refresh: number }) {
                       title={
                         <div className="dc-row-between">
                           <Title heading={5} style={{ margin: 0 }}>
-                            {[o.source.project, o.phase, o.layout].filter(Boolean).join(" · ")}
+                            {[o.source.project, o.phase, o.layout].filter(Boolean).join(" ")}
                           </Title>
                           <Tag
                             color={
@@ -464,19 +464,19 @@ export function NewHomeAdmin({ refresh }: { refresh: number }) {
                               key: t`接待机构`,
                               value: [o.agency, desk?.label, t`${o.timeout_minutes} 分钟`]
                                 .filter(Boolean)
-                                .join(" · "),
+                                .join(" "),
                             },
                             {
                               key: t`户型总价`,
-                              value: `${o.area_sqm} ㎡ · ${t`${o.total_wan} 万元`} · ${o.price_basis}`,
+                              value: `${o.area_sqm} ㎡，${t`${o.total_wan} 万元`}，${o.price_basis}`,
                             },
                             {
                               key: t`授权依据`,
-                              value: `${o.scope} · ${o.authority_ref} (${time(o.valid_from)} – ${time(o.valid_until)})`,
+                              value: `${o.scope}，${o.authority_ref} (${time(o.valid_from)} – ${time(o.valid_until)})`,
                             },
                             {
                               key: t`可售证明`,
-                              value: `${o.sale_proof} · ${t`截至`} ${time(o.sale_until)}`,
+                              value: `${o.sale_proof}，${t`截至`} ${time(o.sale_until)}`,
                             },
                             ...(o.review_ref ? [{ key: t`复核依据`, value: o.review_ref }] : []),
                           ]}
@@ -570,7 +570,7 @@ export function NewHomeAdmin({ refresh }: { refresh: number }) {
                       title={
                         <div className="dc-row-between">
                           <Title heading={5} style={{ margin: 0 }}>
-                            {[c.project, c.phase, c.layout].filter(Boolean).join(" · ")}
+                            {[c.project, c.phase, c.layout].filter(Boolean).join(" ")}
                           </Title>
                           <Tag color={c.timedOut ? "red" : "blue"} type="light" size="small">
                             {c.timedOut ? t`接待超时` : states[c.state] || c.state}
@@ -583,14 +583,14 @@ export function NewHomeAdmin({ refresh }: { refresh: number }) {
                         <Descriptions
                           size="small"
                           data={[
-                            { key: t`机构与接待`, value: `${c.agency} · ${c.receiver}` },
+                            { key: t`机构与接待`, value: `${c.agency}，${c.receiver}` },
                             {
                               key: t`渠道与更新人`,
-                              value: `${c.channel} · ${c.updater}`,
+                              value: `${c.channel}，${c.updater}`,
                             },
                             {
                               key: t`报备与回执`,
-                              value: `${time(c.submittedAt)} · ${c.receipt || t`待回执`}`,
+                              value: `${time(c.submittedAt)}，${c.receipt || t`待回执`}`,
                             },
                             {
                               key: t`到访与带看`,
@@ -609,7 +609,7 @@ export function NewHomeAdmin({ refresh }: { refresh: number }) {
                                       c.outcome && outcomes[c.outcome],
                                     ]
                                       .filter(Boolean)
-                                      .join(" · "),
+                                      .join(" "),
                                   },
                                 ]
                               : []),

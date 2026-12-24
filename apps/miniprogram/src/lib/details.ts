@@ -25,6 +25,7 @@ import {
   renderAccount,
   renderAppearance,
   renderCharterSection,
+  renderCommunity,
   renderIdentity,
   renderMemories,
   renderModels,
@@ -33,80 +34,20 @@ import {
   renderProgressDirect,
 } from "./detail-settings";
 import { beijingTime, names, status, titles } from "./detail-values";
+import type { Action, DetailClient, Field, Row } from "./details/types";
 import { intakeSummary } from "./intake";
 import { findMandateListing, hasMandateWork, loadMandates, renderMandates } from "./mandates";
 import { propertyView } from "./property-cards";
 import { renderSeller, sellerCard } from "./seller-home";
 
-export interface Field {
-  key: string;
-  label: string;
-  type?: string;
-  value?: string;
-  required?: boolean;
-  options?: { value: string; label: string }[];
-  when?: { key: string; value: string };
-  sensitive?: boolean;
-}
-export interface Action {
-  formId?: string;
-  note?: string;
-  submitLabel?: string;
-  label: string;
-  fields?: Field[];
-  consent?: string;
-  voiceGuide?: { title: string; prompt: string; fieldKey: string; collapseRest?: boolean };
-  run: (values: Record<string, string>) => Promise<void>;
-}
-export interface Row {
-  propertyKey?: string;
-  key: string;
-  kind:
-    | "text"
-    | "heading"
-    | "action"
-    | "transit"
-    | "map"
-    | "checklist"
-    | "image"
-    | "fact"
-    | "record"
-    | "property"
-    | "radio"
-    | "connector"
-    | "toggle"
-    | "summary"
-    | "timeline"
-    | "quote"
-    | "price";
-  label: string;
-  value?: string;
-  image?: string;
-  original?: string;
-  group?: string;
-  marker?: { latitude: number; longitude: number; id: number; title: string };
-  selectable?: boolean;
-  selected?: boolean;
-  icon?: string;
-  caption?: string;
-  body?: string;
-  price?: string;
-  badge?: string;
-  actionKey?: string;
-  selectionKey?: string;
-  actions?: { key: string; label: string; destructive?: boolean }[];
-  steps?: { label: string; done: boolean }[];
-  variant?: "primary" | "outline" | "text" | "row";
-}
-export interface DetailClient {
-  call<T = Thread>(op: string, input?: Record<string, unknown>): Promise<T>;
-}
+export type { Action, DetailClient, Field, Row } from "./details/types";
 
 export class Details {
   kind = "";
   id = "";
   rows: Row[] = [];
   stickyAction: { key: string; label: string; icon?: string } | null = null;
+  stickySecondaryAction: { key: string; label: string; icon?: string } | null = null;
   title = "";
   calendarAccess: boolean | undefined;
   actions = new Map<string, Action>();
@@ -128,8 +69,11 @@ export class Details {
   creditProfile: CreditProfile | undefined;
   identityInfo: IdentityInfo | undefined;
   directInfo?: DirectInfo;
+  sellerCompare?: () => void;
   onDirectChange?: (sellerVisible: boolean) => void;
   showCharter = false;
+  charterRule = 0;
+  communityId = "";
   showFeedback = false;
   feedbackMessage = "";
   systemMessages: SystemMessagesResponse | undefined;
@@ -446,6 +390,7 @@ export class Details {
     this.rows = [];
     this.actions.clear();
     this.stickyAction = null;
+    this.stickySecondaryAction = null;
     this.title = titles[this.kind] || "详情";
     const t = this.thread,
       b = this.boot,
@@ -580,13 +525,14 @@ export class Details {
         value: `${tierLabel} · 满分 100 分（初始 80 分）`,
       });
       this.row("fact", "累计履约", `${summary?.fulfillment_count ?? 0} 次`);
-      this.row("fact", "近 12 个月单方反悔", `${summary?.regret_count_12m ?? 0} 次`);
-      this.row("fact", "社区公约状态", accepted ? "已阅读并同意" : "尚未阅读并同意");
+      this.row("fact", "本月单方反悔", `${summary?.regret_count_month ?? 0} 次`);
+      this.row("fact", "社区公约状态", accepted ? "已同意" : "尚未同意");
       if (summary?.status === "expelled") {
-        this.text("账号已清退。仍可查账、退款或申请复核。");
+        this.text("账号已停用。仍可查账、退款或申请复核。");
       } else if (summary?.status === "restricted") {
         this.text("仅暂停新的收费对接。结清或纠错后解除，原有事项仍可办理。");
       }
+      renderCommunity(this);
       renderCharterSection(this, accepted);
       const feedbackCases = (this.creditProfile?.feedback_cases || []).filter(
         (item) => !this.id || item.case_id === this.id,
@@ -605,7 +551,7 @@ export class Details {
         );
         if (this.showFeedback) {
           if (this.feedbackMessage) this.text(this.feedbackMessage);
-          this.text("仅供核实，无需评分。反馈不会直接改变信用分。");
+          this.text("补充履约事实不会代替互评或直接改变信用分。");
           for (const item of feedbackCases) {
             this.row(
               "fact",
@@ -658,7 +604,8 @@ export class Details {
       for (const item of ledger) {
         const delta = item.effective_delta ?? item.delta;
         const sign = delta > 0 ? `+${delta}` : String(delta);
-        const appeal = creditAppealAction(item);
+        const stage = this.creditProfile?.appealStages?.[item.id];
+        const appeal = stage ? null : creditAppealAction(item);
         const deadline =
           item.appeal_deadline && item.can_appeal
             ? `复核截止 ${beijingTime(item.appeal_deadline)}`
@@ -685,6 +632,22 @@ export class Details {
             .filter(Boolean)
             .join(" · "),
         );
+        if (stage === "eligible") {
+          this.button(
+            "申请陪审 · " + item.label,
+            async () => {
+              this.creditProfile = await this.client.call<CreditProfile>("requestJury", {
+                ledgerId: item.id,
+              });
+              this.render();
+            },
+            [],
+            "邀请 3 位信用不低于 90 分的用户查看匿名摘要，至少 2 人一致形成结果。",
+            undefined,
+            "outline",
+          );
+        } else if (stage === "waiting") this.text("已邀请 3 位陪审员，等待陪审意见。");
+        else if (stage === "offline") this.text("如仍有异议，请整理证据向线下司法机关提出。");
         if (appeal) {
           this.button(
             `${appeal.label} · ${item.label}`,

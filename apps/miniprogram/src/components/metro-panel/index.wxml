@@ -6,8 +6,9 @@
 <view wx:if="{{expanded}}" class="metro-body">
  <view wx:if="{{loading}}" class="sm-caption">正在加载位置…</view>
  <view wx:if="{{error}}" class="sm-field-error" role="alert">{{error}}</view>
+ <view wx:elif="{{notice}}" class="sm-caption">{{notice}}</view>
  <map wx:if="{{pins.length}}" class="map {{overview?'overview-map':''}}" latitude="{{center.latitude}}" longitude="{{center.longitude}}" markers="{{pins}}" scale="{{center.scale}}" show-location="{{false}}" bindmarkertap="locate" bindcallouttap="locate" aria-label="房源或参考地铁站位置"/>
- <view wx:elif="{{!dirty && !loading && !error}}" class="sm-muted">暂无已核实的位置，可在房源详情中查看地址信息。</view>
+ <view wx:elif="{{!dirty && !loading && !error && !notice}}" class="sm-muted">暂无已核实的位置，可在房源详情中查看地址信息。</view>
  <block wx:if="{{overview}}">
   <view wx:for="{{rows}}" wx:key="index" class="map-house {{item.index===selected?'chosen':''}}">
    <button class="map-number" data-index="{{item.index}}" bindtap="choose" aria-label="定位第{{item.ord}}项" aria-pressed="{{item.index===selected}}" disabled="{{!item.start && !items[item.index].marker}}"><text>{{item.ord}}</text></button>
@@ -17,7 +18,7 @@
    </button>
   </view>
  </block>
- <button wx:if="{{pins.length}}" class="native" bindtap="openMap">在地图中查看{{overview?'第'+rows[selected].ord+'项位置':'位置'}}<sm-icon name="external-link" tone="deep" size="15"/></button>
+ <button wx:if="{{pins.length}}" class="native" bindtap="openMap">在地图中查看{{overview?'第'+selectedOrd+'项位置':'位置'}}<sm-icon name="external-link" tone="deep" size="15"/></button>
  <view wx:if="{{pins.length}}" class="sm-caption">标有「地铁」的是参考站点，项目位置仅展示已核实坐标。</view>
 </view>
 </view>

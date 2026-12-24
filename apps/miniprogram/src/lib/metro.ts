@@ -54,7 +54,9 @@ export function routeView(items: MetroItem[], plan: Plan, selected?: number, ove
         ? "项目位置已核实"
         : row.start
           ? "参考地铁站 · " + row.start.name
-          : "位置待核实",
+          : items[row.index].station
+            ? "参考地铁站 · " + items[row.index].station
+            : "位置待核实",
       label:
         row.stops === 0
           ? "同站"
@@ -139,9 +141,12 @@ export function routeView(items: MetroItem[], plan: Plan, selected?: number, ove
     dottedLine: true,
   }));
   const points = lines.length ? lines.flatMap((l) => l.points) : pins;
+  const selectedIndex = overview ? focus : (current?.index ?? -1);
+  const selectedRow = rows.find((x) => x.index === selectedIndex) || current;
   return {
     rows,
-    selected: overview ? focus : (current?.index ?? -1),
+    selected: selectedIndex,
+    selectedOrd: selectedRow?.ord || 1,
     legs,
     pins,
     lines,

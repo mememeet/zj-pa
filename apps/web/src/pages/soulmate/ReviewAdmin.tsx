@@ -14,6 +14,7 @@ import {
 import { Banner, Button, Empty, Layout, Nav, Spin, Tag, Typography } from "@douyinfe/semi-ui-19";
 import { useLingui } from "@lingui/react/macro";
 import type { OpsBrokerDetail, OpsHome } from "@rakazo/contracts/soulmate-client";
+import { SectionHeading } from "@rakazo/ui-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ContactFeedbackAdmin } from "./ContactFeedbackAdmin";
 import { bootstrap, call, onSessionExpired, sessionScope, signedIn } from "./client";
@@ -324,9 +325,11 @@ export function ReviewAdmin() {
       <Layout>
         <Header className="dc-header">
           <div className="dc-header-left">
-            <h1 className="dc-header-title">{tabTitles[activeTab]}</h1>
+            <SectionHeading as="h2" variant="heading" className="dc-header-title">
+              {tabTitles[activeTab]}
+            </SectionHeading>
             <Tag color={opsMode === "isolated" ? "blue" : "green"} type="light" shape="circle">
-              {opsMode === "isolated" ? t`隔离联调模式 · 无真实支付` : t`正式运营模式`}
+              {opsMode === "isolated" ? t`隔离联调模式（无真实支付）` : t`正式运营模式`}
             </Tag>
           </div>
           <div className="dc-header-actions">

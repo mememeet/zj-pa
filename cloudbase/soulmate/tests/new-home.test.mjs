@@ -39,7 +39,7 @@ async function setup(t) {
         )
       ).rows[0].ok
     ) {
-      await rpc(owner, "acceptCharter", { version: "v2", agreed: true });
+      await rpc(owner, "acceptCharter", { version: "v3", agreed: true });
       await db.query(
         `INSERT INTO soulmate_web.identity_review(namespace,actor,capability,status,decided_at,valid_until,evidence_ref)
         VALUES('anjia_workbench',$1,'real_name','verified',now(),now()+interval '1 day',gen_random_uuid())`,

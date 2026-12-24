@@ -1,6 +1,7 @@
 import { COMMUNITY_CHARTER } from "@rakazo/contracts/soulmate-client";
 import { Dialog, DialogContent, DialogTitle } from "@rakazo/ui-web/components/ui/dialog";
 import { useEffect, useRef, useState } from "react";
+import { CharterRules } from "./CharterRules";
 import type { IdentityPrompt } from "./identity-access";
 import { bindIdentityPrompts } from "./identity-access";
 import "./identity.css";
@@ -34,16 +35,6 @@ export function IdentityAccess({ home = false }: { home?: boolean }) {
   const status = prompt?.kind === "review" ? prompt.status : null;
   const pending = status?.realName === "pending" && status.authorized;
   const charter = COMMUNITY_CHARTER;
-  const rules = (
-    <ol className="id-rules">
-      {charter.rules.map((rule) => (
-        <li key={rule.index}>
-          <strong>{rule.title}</strong>
-          <p>{rule.detail}</p>
-        </li>
-      ))}
-    </ol>
-  );
   return (
     <>
       {home && (
@@ -100,16 +91,8 @@ export function IdentityAccess({ home = false }: { home?: boolean }) {
                 )}
                 <p>原内容已保留，核验通过后仍需你确认提交。</p>
               </>
-            ) : prompt?.kind === "read" ? (
-              rules
             ) : (
-              <>
-                <p>{charter.shortText}</p>
-                <details>
-                  <summary>查看完整公约</summary>
-                  {rules}
-                </details>
-              </>
+              <CharterRules />
             )}
           </div>
           <div className="id-actions">
@@ -120,10 +103,10 @@ export function IdentityAccess({ home = false }: { home?: boolean }) {
             ) : (
               <>
                 <button type="button" onClick={() => finish(false)}>
-                  暂时返回
+                  {status ? "暂时返回" : "稍后再看"}
                 </button>
                 <button type="button" className="id-primary" onClick={() => finish(true)}>
-                  {status ? "授权本次核验" : "我已阅读并同意"}
+                  {status ? "授权本次核验" : "同意并继续"}
                 </button>
               </>
             )}

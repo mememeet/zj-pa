@@ -104,13 +104,12 @@ test("buyer consent uses only the saved public summary for each scope, including
     const { actions } = await view("demand", {
       sources: [{ ...source, summary, recommendationVersion: 1 }],
     });
-    const [grant, recommendations] = [...actions.values()];
+    const [grant] = [...actions.values()];
     assert.deepEqual(
       grant.fields[1].options.map((option) => option.value),
       ["prepare", "post"],
     );
-    for (const action of [grant, recommendations])
-      assert.ok(action.consent.includes(room ? `上海，${room}，500万` : "上海，500万"));
+    assert.ok(grant.consent.includes(room ? `上海，${room}，500万` : "上海，500万"));
   }
   const { actions, rows } = await view("demand", {
     sources: [
@@ -124,25 +123,84 @@ test("buyer consent uses only the saved public summary for each scope, including
     ],
   });
   assert.equal(rows[0].body, "上海，500万");
-  assert.equal(rows[0].label, "经纪推荐与委托");
-  assert.match(rows[0].caption, /未开启接收推荐/);
+  assert.equal(rows[0].label, "定向委托");
   const consent = (label) => [...actions.values()].find((action) => action.label === label).consent;
   assert.doesNotMatch(consent("确认代发"), /三房/);
-  assert.match(consent("接收经纪推荐"), /至少三房/);
 });
 
-test("opting into recommendations does not imply a buyer shared the saved demand", async () => {
-  const { panel, rows, renderMandates, calls } = await view("demand", {
-    sources: [{ ...source, recommendations: true, recommendationVersion: 2 }],
-  });
-  assert.match(rows[0].caption, /已开启接收推荐.*尚未共享/);
-  assert.equal(calls.length, 1);
-  panel.thread.business.demand.handoff = { id: "confirmed", city: "上海" };
-  rows.length = 0;
-  renderMandates(panel);
-  assert.match(rows[0].caption, /已开启接收推荐/);
-  assert.doesNotMatch(rows[0].caption, /尚未共享/);
-  assert.equal(calls.length, 1);
+test("buyer inline broker share unifies demand sharing and broker recommendations", async () => {
+  const Details = await loadDetails();
+  const calls = [];
+  let handoff = null;
+  let recommendations = false;
+  const thread = {
+    assistant: { id: "bot", role: "buyer", facts: {} },
+    business: {
+      demand: {
+        id: source.source,
+        revision: 3,
+        fields: { city: "上海", budget: "500万", rooms: "三居" },
+        get handoff() {
+          return handoff;
+        },
+      },
+    },
+    assets: [],
+    journeys: { drafts: [], cases: [] },
+  };
+  const client = {
+    async call(op, arg) {
+      calls.push({ op, arg });
+      if (op === "mandates" && arg.action === "list") {
+        return {
+          sources: [{ ...source, recommendations, recommendationVersion: 2 }],
+          requests: [],
+          work: [],
+        };
+      }
+      if (op === "mandates" && arg.action === "recommendations") {
+        recommendations = arg.enabled;
+        return { recommendations, recommendationVersion: 3 };
+      }
+      if (op === "business" && arg.action === "confirm") {
+        handoff = { id: "h1", city: arg.input.city };
+        return { state: thread, result: { id: "h1" } };
+      }
+      if (op === "business" && arg.action === "withdraw") {
+        handoff = null;
+        return { state: thread, result: {} };
+      }
+      return { sources: [], requests: [], work: [] };
+    },
+  };
+  const buyer = new Details(client, {}, thread, () => {});
+  await buyer.load("demand");
+  const shareRow = () => buyer.rows.find((r) => r.kind === "brokerShare");
+  assert.ok(shareRow());
+  assert.equal(shareRow().selected, false);
+  const enableCmd = buyer.actions.get(shareRow().actions[0].key);
+  assert.equal(enableCmd.inline, true);
+  await enableCmd.run({});
+  buyer.render();
+  assert.equal(shareRow().selected, true);
+  assert.ok(calls.some((c) => c.op === "business" && c.arg.action === "confirm"));
+  assert.ok(
+    calls.some(
+      (c) => c.op === "mandates" && c.arg.action === "recommendations" && c.arg.enabled === true,
+    ),
+  );
+  const stopCmd = buyer.actions.get(shareRow().actions[0].key);
+  assert.equal(stopCmd.inline, true);
+  assert.equal(stopCmd.destructive, true);
+  await stopCmd.run({});
+  buyer.render();
+  assert.equal(shareRow().selected, false);
+  assert.ok(calls.some((c) => c.op === "business" && c.arg.action === "withdraw"));
+  assert.ok(
+    calls.some(
+      (c) => c.op === "mandates" && c.arg.action === "recommendations" && c.arg.enabled === false,
+    ),
+  );
 });
 
 test("broker groups agency by client, scope controls post and visible rows omit raw identifiers", async () => {
@@ -402,7 +460,7 @@ test("exclusive confirmation is separate from posting and scoped to the saved ro
     sources: [{ ...source, assignment: assigned }],
   });
   const command = [...actions.values()].find((a) => a.label === "确认专属服务");
-  assert.match(command.consent, /经纪人甲.*500万.*72 小时.*直连.*撤回/);
+  assert.match(command.consent, /经纪人甲.*500万.*隐藏 72 小时.*撤回/);
   assert.doesNotMatch(rows[0].caption, /专属跟进中|北京时间/);
   await command.run({ revision: "9", exclusiveVersion: "3", broker: "intruder" });
   assert.deepEqual(calls[1].arg, {

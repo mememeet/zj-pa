@@ -34,7 +34,7 @@ const { outputFiles } = await build({
 const denied = { error: { message: "请先阅读并同意《知己社区公约》。" } };
 const credit = (accepted) => ({
   charter_accepted: accepted,
-  charter_version: accepted ? "v2" : "",
+  charter_version: accepted ? "v3" : "",
 });
 
 function chat(role, { accepted = false, summary = true, storage = new Map() } = {}) {
@@ -132,12 +132,12 @@ function chat(role, { accepted = false, summary = true, storage = new Map() } = 
     const promise = originalConfirmCharter();
     menus.push({
       mode: page.data.charterMode,
-      itemList: ["查看完整公约", "我已阅读并同意", "暂时返回"],
+      itemList: ["查看完整公约", "同意并继续", "稍后再看"],
     });
     while (choices.length) {
       const choice = choices.shift();
       if (choice === 0) {
-        modals.push({ title: "知己社区公约", content: "12. 知己能替你做什么" });
+        modals.push({ title: "知己社区公约", content: "10. 我们不完美" });
         continue;
       }
       if (choice === 1) page.agreeCharter();
@@ -202,13 +202,9 @@ test("viewing and returning keeps the unsent text and file across restart, retry
   first.page.data.attachments = first.state.assets;
   first.choices.push(0, 2);
   await first.page.send();
-  assert.deepEqual(Array.from(first.menus[0].itemList), [
-    "查看完整公约",
-    "我已阅读并同意",
-    "暂时返回",
-  ]);
+  assert.deepEqual(Array.from(first.menus[0].itemList), ["查看完整公约", "同意并继续", "稍后再看"]);
   assert.equal(first.modals[0].title, "知己社区公约");
-  assert.match(first.modals[0].content, /12\. 知己能替你做什么/);
+  assert.match(first.modals[0].content, /10\. 我们不完美/);
   assert.equal(first.calls.filter((c) => c.op === "acceptCharter").length, 0);
   assert.equal(first.state.messages.length, 1);
   const restarted = chat("buyer", { storage });
@@ -224,7 +220,7 @@ test("viewing and returning keeps the unsent text and file across restart, retry
     requests.map((c) => c.op),
     ["send", "acceptCharter", "send"],
   );
-  assert.deepEqual({ ...requests[1].input }, { version: "v2", agreed: true });
+  assert.deepEqual({ ...requests[1].input }, { version: "v3", agreed: true });
   assert.equal(requests[0].requestId, requests[2].requestId);
   assert.equal(restarted.menus.length, 1);
   assert.equal(restarted.page.data.outgoing, null);

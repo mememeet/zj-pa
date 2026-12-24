@@ -1,0 +1,6 @@
+<template name="heart">
+  <view class="heart-shadow"/>
+  <view class="heart-frame" aria-hidden="true">
+    <image class="heart-poses" src="/assets/heart-poses.png"/>
+  </view>
+</template>

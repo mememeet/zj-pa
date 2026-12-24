@@ -3,7 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
 
-async function load(file) {
+async function load(file, globals = {}) {
   const result = await build({
     entryPoints: [new URL(`../src/${file}`, import.meta.url).pathname],
     bundle: true,
@@ -17,11 +17,14 @@ async function load(file) {
     exports: mod.exports,
     require: () => ({}),
     console,
+    setTimeout,
+    clearTimeout,
+    ...globals,
   });
   return mod.exports;
 }
 
-test("miniprogram simplified personal broker onboarding uses 2-step KYC + qualification flow without selfie or agency fields", async () => {
+test("miniprogram personal KYC uses eID half-screen or carrier 3-element flow without ID card photo uploads", async () => {
   const mod = await load("lib/broker-onboarding.ts");
   const {
     ONBOARDING_STEPS,
@@ -44,11 +47,18 @@ test("miniprogram simplified personal broker onboarding uses 2-step KYC + qualif
   assert.equal(form.name, "张明");
   assert.equal(form.serviceArea, "浦东");
 
-  // Step 1 (identity): requires front/back ID photos, name, valid 18-digit ID (no selfie)
-  const idErrors = validateStepLocally("identity", form, {});
+  // Step 1 (eID primary): no local form fields or ID photos required
+  assert.equal(
+    Object.keys(validateStepLocally("identity", form, {}, { kycMethod: "eid" })).length,
+    0,
+  );
+
+  // Step 1 (carrier 3-element fallback): validates name, 18-digit ID, 11-digit phone; no ID photos
+  const idErrors = validateStepLocally("identity", form, {}, { kycMethod: "phone_3elem" });
   assert.ok(idErrors.idNumber);
-  assert.ok(idErrors.id_card_front);
-  assert.ok(idErrors.id_card_back);
+  assert.ok(idErrors.phone);
+  assert.equal(idErrors.id_card_front, undefined);
+  assert.equal(idErrors.id_card_back, undefined);
   assert.equal(idErrors.face_snapshot, undefined);
 
   // Step 2 (qualification): requires city, phone, qualification cert & certNo; no agency fields
@@ -58,29 +68,11 @@ test("miniprogram simplified personal broker onboarding uses 2-step KYC + qualif
   assert.ok(qualErrors.qualification_cert);
   assert.equal(qualErrors.organization, undefined);
   assert.equal(qualErrors.licenseCreditCode, undefined);
-  assert.equal(qualErrors.business_license, undefined);
-  assert.equal(qualErrors.employment_proof, undefined);
 
   form.phone = "13800138000";
   form.certNo = "BJ202600888";
   form.idNumber = "11010519920818456X";
   const materials = {
-    id_card_front: {
-      id: "m1",
-      slot: "id_card_front",
-      file_id: "f1",
-      name: "a.jpg",
-      mime: "image/jpeg",
-      size_bytes: 10,
-    },
-    id_card_back: {
-      id: "m2",
-      slot: "id_card_back",
-      file_id: "f2",
-      name: "b.jpg",
-      mime: "image/jpeg",
-      size_bytes: 10,
-    },
     qualification_cert: {
       id: "m3",
       slot: "qualification_cert",
@@ -90,7 +82,10 @@ test("miniprogram simplified personal broker onboarding uses 2-step KYC + qualif
       size_bytes: 10,
     },
   };
-  assert.equal(Object.keys(validateStepLocally("identity", form, materials)).length, 0);
+  assert.equal(
+    Object.keys(validateStepLocally("identity", form, {}, { kycMethod: "phone_3elem" })).length,
+    0,
+  );
   assert.equal(Object.keys(validateStepLocally("qualification", form, materials)).length, 0);
 
   // Reusing account KYC omits plaintext idNumber and only sends qualification_cert
@@ -112,4 +107,69 @@ test("miniprogram simplified personal broker onboarding uses 2-step KYC + qualif
     [...returnFieldLabels(["qualification_cert", "id_card_front"])],
     ["执业资格证", "身份证人像面"],
   );
+});
+
+test("eid-kyc launches half-screen eID mini program, falls back to full navigation, and resolves on App.onShow", async () => {
+  const launched = [];
+  const wx = {
+    openEmbeddedMiniProgram(opts) {
+      launched.push({ kind: "embedded", opts });
+      opts.success?.();
+    },
+    navigateToMiniProgram(opts) {
+      launched.push({ kind: "full", opts });
+      opts.success?.();
+    },
+  };
+  const { launchEidMiniProgram, handleEidAppShow } = await load("lib/eid-kyc.ts", { wx });
+
+  // Half-screen happy path
+  const pending = launchEidMiniProgram({
+    eidToken: "eid-tok-123",
+    appId: "wx0e2cb0b052a91c92",
+    embedded: true,
+    sandbox: false,
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(launched.length, 1);
+  assert.equal(launched[0].kind, "embedded");
+  assert.equal(launched[0].opts.appId, "wx0e2cb0b052a91c92");
+  assert.equal(launched[0].opts.extraData.eidToken, "eid-tok-123");
+
+  handleEidAppShow({
+    referrerInfo: { appId: "wx0e2cb0b052a91c92", extraData: { verifyDone: true } },
+  });
+  const res = await pending;
+  assert.equal(res.eidToken, "eid-tok-123");
+  assert.equal(res.sandbox, false);
+
+  // Fallback when embedded fails with unsupported error
+  wx.openEmbeddedMiniProgram = (opts) =>
+    opts.fail?.({ errMsg: "openEmbeddedMiniProgram:fail unsupported" });
+  const fallback = launchEidMiniProgram({
+    eidToken: "eid-tok-456",
+    appId: "wx0e2cb0b052a91c92",
+    embedded: true,
+    sandbox: false,
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(launched.length, 2);
+  assert.equal(launched[1].kind, "full");
+  handleEidAppShow({});
+  const fallbackRes = await fallback;
+  assert.equal(fallbackRes.eidToken, "eid-tok-456");
+
+  // User cancel rejects cleanly without fallback
+  wx.openEmbeddedMiniProgram = (opts) =>
+    opts.fail?.({ errMsg: "openEmbeddedMiniProgram:fail cancel" });
+  await assert.rejects(
+    launchEidMiniProgram({
+      eidToken: "eid-tok-789",
+      appId: "wx0e2cb0b052a91c92",
+      embedded: true,
+      sandbox: false,
+    }),
+    /已取消/,
+  );
+  assert.equal(launched.length, 2);
 });

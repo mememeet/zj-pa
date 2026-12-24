@@ -1,4 +1,5 @@
 import { appearance } from "./lib/api";
+import { handleEidAppShow } from "./lib/eid-kyc";
 import { requestOpening } from "./lib/opening";
 import { initialize } from "./lib/transport";
 
@@ -9,5 +10,7 @@ App({
     wx.onThemeChange(() => appearance());
     requestOpening();
   },
-  onShow() {},
+  onShow(options) {
+    handleEidAppShow(options);
+  },
 });

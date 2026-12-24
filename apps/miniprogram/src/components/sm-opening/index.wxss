@@ -1,3 +1,4 @@
+@import "./heart.wxss";
 .opening {
   position: fixed;
   inset: 0;
@@ -24,51 +25,37 @@
   width: 390px;
   height: 844px;
 }
-.brand, .hop, .heart { position: absolute; inset: 0; width: 100%; height: 100%; }
+.brand, .hop { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mark { position: absolute; left: 93px; top: 288px; width: 204px; height: 184.26px; }
 .companion { position: absolute; left: 123px; top: 259px; width: 144px; height: 144px; }
 .hop { transform-origin: 50% 91.6%; }
-.eyes { position: absolute; left: 45.9px; top: 51.66px; width: 52.2px; height: 28.8px; }
 .greeting { position: absolute; top: 438px; width: 100%; text-align: center; }
 .welcome-bubble {
   position: absolute;
-  left: 242px;
-  top: 214px;
-  padding: 7px 14px;
-  border-radius: 18px 18px 18px 4px;
-  background: #f4f6fc;
-  border: 1px solid #d7e1f7;
-  box-shadow: 0 6px 20px rgba(25, 36, 64, 0.08);
-  transform-origin: 0 100%;
+  left: 83px;
+  top: 215px;
+  width: 94px;
+  line-height: 32px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: .5px;
+  border-radius: 16px;
+  color: #191a20;
+  background: #f2f2f2;
+  transform-origin: 70% 100%;
 }
-.theme-dark .welcome-bubble {
-  background: #232836;
-  border-color: #364059;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-}
-@media (prefers-color-scheme: dark) {
-  .theme-system .welcome-bubble {
-    background: #232836;
-    border-color: #364059;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-  }
-}
-.welcome-text { font-size: 13px; line-height: 20px; letter-spacing: 1px; font-weight: 550; white-space: nowrap; }
-.welcome-tail {
+.welcome-bubble::before, .welcome-bubble::after {
+  content: "";
   position: absolute;
-  left: 2px;
-  bottom: -5px;
-  width: 9px;
-  height: 9px;
+  border-radius: 50%;
   background: inherit;
-  border-left: 1px solid #d7e1f7;
-  border-bottom: 1px solid #d7e1f7;
-  transform: rotate(-28deg);
-  border-bottom-left-radius: 2px;
 }
-.theme-dark .welcome-tail { border-color: #364059; }
+.welcome-bubble::before { width: 13px; height: 13px; left: 50px; top: 27px; }
+.welcome-bubble::after { width: 7px; height: 7px; left: 64px; top: 42px; }
+.theme-dark .welcome-bubble { background: #2c2d33; color: #f8f8fb; }
 @media (prefers-color-scheme: dark) {
-  .theme-system .welcome-tail { border-color: #364059; }
+  .theme-system .welcome-bubble { background: #2c2d33; color: #f8f8fb; }
 }
 .motto { margin-top: 0; font-size: 25px; line-height: 40px; letter-spacing: 2.1px; font-weight: 600; }
 
@@ -85,7 +72,7 @@
 .reconnect button { margin: 0; padding: 0 15px; color: inherit; background: transparent; font-size: 14px; }
 
 /* Hold at frame 251 until the destination has painted its initial data. */
-.brand, .mark, .companion, .hop, .eyes, .welcome-bubble, .first, .second, .greeting, .curtain {
+.brand, .mark, .companion, .hop, .heart-poses, .heart-frame, .heart-shadow, .welcome-bubble, .first, .second, .greeting, .curtain {
   animation-duration: 4183ms;
   animation-timing-function: cubic-bezier(.33333,0,.66667,1);
   animation-fill-mode: both;
@@ -94,7 +81,9 @@
 .mark { animation-name: dissolve; }
 .companion { animation-name: travel; }
 .hop { animation-name: bounce; }
-.eyes { animation-name: look; }
+.heart-poses { animation-name: look; animation-timing-function: steps(9, end); }
+.heart-frame { animation-name: lift; }
+.heart-shadow { animation-name: cast; }
 .welcome-bubble { animation-name: welcome; }
 .first { animation-name: equality; }
 .second { animation-name: space; }
@@ -104,12 +93,12 @@
   29.482%, 100% { opacity: 1; }
 }
 @keyframes dissolve {
-  0%, 60.956% { opacity: 1; }
-  64.94%, 100% { opacity: 0; }
+  0%, 59.761% { opacity: 1; }
+  64.143%, 100% { opacity: 0; }
 }
 @keyframes travel {
-  0%, 60.956% { transform: translate(-63.173px,122.809px) scale(.169739); }
-  70.518%, 100% { transform: translate(0,0) scale(1); }
+  0%, 60.558% { animation-timing-function: cubic-bezier(.45,0,.55,1); transform: translate(-63.173px,122.809px) scale(.169739); }
+  71.315%, 100% { transform: translate(0,0) scale(1); }
 }
 @keyframes bounce {
   0%, 40.637%, 48.606%, 59.363%, 61.355%, 100% { transform: translateY(0) scale(1); }
@@ -119,18 +108,29 @@
   45.418% { transform: translateY(-38.3px) scale(1); animation-timing-function: cubic-bezier(.33333,0,.66667,.33333); }
   54.98% { transform: translateY(-72.17px) scale(1); animation-timing-function: cubic-bezier(.33333,0,.66667,.33333); }
 }
+/* At rest the first column is identical in every row. Switch rows there. */
 @keyframes look {
-  0%, 35.857% { transform: translate(0px,0px) scaleY(1); }
-  38.645%, 40.239% { transform: translate(10.8px,-3.15px) scaleY(1); }
-  43.825%, 70.518% { transform: translate(0px,0px) scaleY(1); }
-  71.713%, 72.112% { transform: translate(0px,0px) scaleY(0.095); }
-  74.104%, 84.064% { transform: translate(0px,0px) scaleY(1); }
-  89.243% { transform: translate(0px,-1.8px) scaleY(0.91); }
-  95.219%, 100% { transform: translate(0px,0px) scaleY(1); }
+  0%, 34.66% { transform: translate(0,0); }
+  40.24%, 41.43% { transform: translate(-90%,0); }
+  47.81% { transform: translate(0,0); animation-timing-function: step-end; }
+  70.52% { transform: translate(0,-16.66667%); }
+  72.11%, 72.51% { transform: translate(-90%,-16.66667%); }
+  75.30% { transform: translate(0,-16.66667%); animation-timing-function: step-end; }
+  75.31% { transform: translate(0,-33.33333%); }
+  81.67%, 83.27% { transform: translate(-90%,-33.33333%); }
+  92.43%, 100% { transform: translate(0,-33.33333%); }
+}
+@keyframes cast {
+  0%, 60.56% { opacity: 0; }
+  72%, 100% { opacity: var(--heart-depth, .4); }
+}
+@keyframes lift {
+  0%, 71.3% { transform: translateY(0); }
+  97%, 100% { transform: translateY(-1.9px); }
 }
 @keyframes welcome {
-  0%, 71.5% { opacity: 0; transform: scale(.72) translate(-6px, 8px); }
-  76.5%, 100% { opacity: 1; transform: scale(1) translate(0, 0); }
+  0%, 71.71% { opacity: 0; transform: translateY(5px) scale(.945); }
+  77.69%, 100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes equality {
   0%, 75.299% { opacity: 0; }
@@ -142,24 +142,25 @@
 }
 
 /* Frames 251–330. The same face lands on the map or fades over the restored page. */
-.leaving .companion, .leaving .eyes, .leaving .greeting, .leaving .welcome-bubble, .leaving .curtain { animation-duration: 1317ms; }
+.leaving .companion, .leaving .heart-poses, .leaving .heart-frame, .leaving .greeting, .leaving .welcome-bubble, .leaving .curtain { animation-duration: 1317ms; }
 .leaving .companion { animation-name: land; }
 .leaving .in-place, .leaving .curtain { animation-name: uncover; }
-.leaving .eyes { animation-name: glance; }
+.leaving .heart-poses { animation-name: glance; }
+.leaving .heart-frame { animation-name: settle; }
 .leaving .greeting, .leaving .welcome-bubble { animation-name: goodbye; }
 @keyframes land {
-  0%, 29.114% { transform: translate(0,0) scale(1); }
-  69.62%, 100% { transform: translate(var(--land-x),var(--land-y)) scale(var(--land-scale)); }
+  0%, 27.85% { transform: translate(0,0) scale(1); animation-timing-function: cubic-bezier(.45,0,.55,1); }
+  73.42%, 100% { transform: translate(var(--land-x),var(--land-y)) scale(var(--land-scale)); }
+}
+@keyframes settle {
+  0%, 25% { transform: translateY(-1.9px); }
+  51% { transform: translateY(-7px); }
+  73.42%, 100% { transform: translateY(0); }
 }
 @keyframes glance {
-  0% { transform: translate(0,0) scaleY(1); }
-  11.392% { transform: translate(11.7px,9px) scaleY(0.97); }
-  25.316% { transform: translate(10.8px,8.55px) scaleY(1); }
-  43.038% { transform: translate(9.9px,8.1px) scaleY(1); }
-  68.354% { transform: translate(6.3px,7.2px) scaleY(1); }
-  72.152% { transform: translate(6.3px,7.2px) scaleY(1); }
-  86.076% { transform: translate(0px,0px) scaleY(1.032); }
-  94.937%, 100% { transform: translate(0px,0px) scaleY(1); }
+  0% { transform: translate(0,-50%); }
+  24%, 60.76% { transform: translate(-90%,-50%); }
+  97.47%, 100% { transform: translate(0,-50%); }
 }
 @keyframes goodbye {
   0%, 27.848% { opacity: 1; }
@@ -171,10 +172,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .brand, .mark, .hop, .companion, .welcome-bubble, .first, .second { animation: none; }
+  .brand, .mark, .hop, .companion, .heart-frame, .heart-poses, .heart-shadow, .first, .second { animation: none; }
   .brand .mark { display: none; }
-  .eyes { animation: still 1ms both; }
-  .leaving .eyes { animation: none; }
+  .leaving .heart-frame, .leaving .heart-poses { animation: none; }
+  .welcome-bubble { animation: still 1ms both; }
   .leaving .curtain, .leaving .greeting, .leaving .welcome-bubble, .leaving .companion { animation: fade 150ms linear both; }
 }
 @keyframes still { from { opacity: 1; } to { opacity: 1; } }

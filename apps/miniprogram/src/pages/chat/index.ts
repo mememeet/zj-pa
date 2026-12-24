@@ -29,7 +29,8 @@ import { clearOverview, overviewState } from "../../lib/overview";
 import { searchPresentation, visualReplies } from "../../lib/property-cards";
 import type { Choice } from "../../lib/property-choice";
 import { choiceAction } from "../../lib/property-choice";
-import { sellerCard } from "../../lib/seller-home";
+import type { SellerComparison } from "../../lib/seller-home";
+import { sellerCard, sellerCompareTarget } from "../../lib/seller-home";
 import { shellStyle } from "../../lib/theme";
 import { billingActions } from "./billing";
 import { matchActions } from "./broker-match";
@@ -306,8 +307,29 @@ Page({
     const confirmed = thread.business.demand?.fields.city
       ? ""
       : confirmedSummary(thread.assistant, thread.business.demand?.fields);
+    const sellerHome = thread.assistant.role === "seller" ? sellerCard(thread) : undefined;
+    const sellerIntakeRe = /^房屋信息\r?\n(?:[\s\S]*\r?\n)?保存到我的房屋$/u;
+    const userMessages = thread.messages.filter((m) => m.kind === "user");
+    const lastUserMessage = userMessages[userMessages.length - 1];
+    const sellerIntakeMessages = userMessages.filter((m) => sellerIntakeRe.test(m.body.trim()));
+    const showInitialSellerCard =
+      !!sellerHome &&
+      !thread.business.list?.length &&
+      ((sellerIntakeMessages.length === 1 && lastUserMessage === sellerIntakeMessages[0]) ||
+        (sellerIntakeMessages.length === 0 && userMessages.length === 1));
     const card =
-      thread.assistant.role === "seller" ? sellerCard(thread) : intakeCard(thread, confirmed);
+      thread.assistant.role === "seller"
+        ? showInitialSellerCard
+          ? {
+              kind: sellerHome.kind,
+              icon: sellerHome.icon,
+              label: sellerHome.label,
+              title: sellerHome.title,
+              note: [sellerHome.meta, sellerHome.note].filter(Boolean).join(" · "),
+              price: [sellerHome.price, sellerHome.secondaryPrice].filter(Boolean).join(" · "),
+            }
+          : undefined
+        : intakeCard(thread, confirmed);
     if (!presentation && thread.lastSearch?.hasPublished)
       cards.push({
         kind: "properties",
@@ -431,7 +453,7 @@ Page({
           : "",
       summary:
         confirmed ||
-        (seller && cards.find((c) => c.kind === "seller")?.title) ||
+        sellerHome?.title ||
         thread.journeys.cases[0]?.title ||
         thread.business.list?.[0]?.title ||
         "还在了解你的安家期待",
@@ -703,6 +725,37 @@ Page({
       }),
     );
     this.setData({ messages });
+  },
+  async querySellerComparables() {
+    const thread = this.data.thread as Thread | null;
+    if (!thread || this.data.busy || this.data.sellerCompareLoading) return;
+    const target = sellerCompareTarget(thread);
+    if (!target) {
+      this.close();
+      return showNotice(this, "请先填写房屋所在城市与价格");
+    }
+    this.close();
+    const id = this.data.id;
+    const generation = this._generation;
+    this.setData({ sellerCompareLoading: true });
+    let checked = false;
+    try {
+      const result = await call<SellerComparison>("sellerMarket", {
+        assistantId: id,
+        action: "compare",
+        ...target,
+      });
+      if (!this._alive || this.data.id !== id || generation !== this._generation) return;
+      checked = true;
+      if (!result?.list?.length && !result?.catalog?.length)
+        showNotice(this, "暂无同城参考房源，正在让小安为你进一步分析");
+    } catch (e) {
+      if (this._alive && this.data.id === id) toast(e);
+    } finally {
+      if (this._alive && this.data.id === id) this.setData({ sellerCompareLoading: false });
+    }
+    if (!checked || !this._alive || this.data.id !== id || generation !== this._generation) return;
+    await this.send("请结合同城参考房源，对比我的挂牌价、单价和户型情况，给我定价与卖点建议。");
   },
   open(e: WechatMiniprogram.BaseEvent) {
     this.savePosition();

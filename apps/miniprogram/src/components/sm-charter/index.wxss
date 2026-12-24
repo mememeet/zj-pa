@@ -1,17 +1,15 @@
 .charter-panel{height:100%;display:flex;flex-direction:column;}
-.charter-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;}
 .charter-scroll{height:0;flex:1;}
-.charter-body{display:flex;flex-direction:column;gap:18px;padding:16px 24px 28px;font-size:14px;line-height:1.75;}
-.charter-lead{padding:14px 16px;border-radius:14px;background:var(--sm-mist);color:var(--sm-ink);font-size:13px;line-height:1.7;}
-.charter-rule{display:flex;flex-direction:column;gap:4px;}
-.charter-heading{font-size:14px;font-weight:650;color:var(--sm-ink);}
-.charter-detail{color:var(--sm-muted);font-size:13px;line-height:1.75;}
-.charter-end-marker{height:12px;}
-.charter-fade{position:absolute;left:0;right:0;bottom:0;height:36px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--sm-paper));}
+.charter-body{display:flex;flex-direction:column;padding:8px 22px 18px;font-size:14px;line-height:1.75;}
+.charter-lead{margin:0 0 8px;color:var(--sm-ink);font-size:13px;line-height:1.5;}
+.charter-rule{display:flex;flex-direction:column;border-top:1px solid var(--sm-line);}
+.charter-detail{padding:0 0 14px 32px;color:var(--sm-muted);font-size:13px;line-height:1.75;}
 .charter-footer{flex:none;display:flex;flex-direction:column;gap:10px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--sm-line);background:var(--sm-paper);}
-.charter-hint-row{display:flex;align-items:center;justify-content:center;}
-.charter-check{display:flex;align-items:center;gap:8px;font-size:13px;line-height:1.5;padding:2px 0;}
-.charter-check checkbox{flex:none;transform:scale(.82);transform-origin:left center;margin-right:-4px;}
 .charter-btn-row{display:flex;gap:10px;}
 .charter-grow{flex:1;}
 .charter-accepted-bar{display:flex;align-items:center;justify-content:center;gap:6px;padding:4px 0;font-size:13px;font-weight:550;color:var(--sm-deep);}
+.charter-heading{display:flex;align-items:center;width:100%;min-height:44px;text-align:left;font-size:15px;font-weight:550;color:var(--sm-ink);padding:0;}
+.charter-number{width:32px;font-size:13px;color:var(--sm-muted);font-variant-numeric:tabular-nums;}
+.charter-intro{display:flex;align-items:center;justify-content:space-between;font-weight:600;}
+.charter-intro .sm-text-button{color:var(--sm-deep);font-size:13px;font-weight:500;min-height:36px;}
+.charter-open{transform:rotate(90deg);}

@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const trial = {
   commissionRateBps: 10,
   subscription: { active: false, scope: "account" },
-  subscriptionFeeCents: 3000,
+  subscriptionFeeCents: 2900,
   subscriptionDays: 30,
   payMode: "local_sandbox",
 };
@@ -179,7 +179,7 @@ test("a trial receipt cannot charge real money, select a plan or lose the order 
     calls.push(structuredClone(input));
     if (calls.length === 1) throw Error("timeout");
     if (input.action === "subscribeCheckout")
-      return { orderId: "original", mode: "local_sandbox", amountCents: 3000 };
+      return { orderId: "original", mode: "local_sandbox", amountCents: 2900 };
     return { orderId: input.orderId, paid: true };
   };
   await assert.rejects(billing.simulatePayment(rpc, request, "seller", trial), /timeout/);
@@ -481,7 +481,7 @@ test("buying a subscription never consents to a chat and an expired choice never
     if (op === "directConnect") return { connects: [{ ...target, myBillingMode: null }] };
     if (input.action === "status") return status;
     if (input.action === "subscribeCheckout")
-      return { mode: "local_sandbox", amountCents: 3000, orderId: input.orderId };
+      return { mode: "local_sandbox", amountCents: 2900, orderId: input.orderId };
     if (input.action === "subscribeVerify") {
       status = paidPlan;
       return { paid: true, orderId: input.orderId };

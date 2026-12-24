@@ -40,6 +40,7 @@ function listingArea(listing) {
 function scoreCandidate(listing, demand) {
   const city = cleanCity(listing.city);
   const summary = demand.summary || {};
+  if (summary.kind === "新房") return null;
   if (!city || city !== cleanCity(demand.city || summary.city)) return null;
   const q = { ...criteria(summary), ...recommendationRules(summary) };
   const reasons = [];

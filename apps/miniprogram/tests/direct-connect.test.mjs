@@ -156,3 +156,48 @@ test("only the recipient accepts a direct intent before both sides choose", asyn
   assert.equal(legacy.canVerifyOrder, true);
   assert.equal(legacy.canChoose, false);
 });
+
+test("resale direct-connect matching excludes new-home-only buyers and allows unlimited or resale buyers", async () => {
+  const { createRequire } = await import("node:module");
+  const req = createRequire(import.meta.url);
+  const { classifyDirectListings } = req(
+    "../../../cloudbase/soulmate/functions/soulmate/direct-connect.js",
+  );
+  const listing = {
+    id: "l-1",
+    revision: 1,
+    city: "上海",
+    area: "宝山",
+    rooms: "三房两厅",
+    price: 450,
+    title: "示例次新三房",
+    facts: "建面96㎡，满五唯一",
+  };
+  assert.equal(
+    classifyDirectListings([listing], {
+      city: "上海",
+      area: "宝山",
+      budget: "500万以内",
+      kind: "新房",
+    }).exact.length,
+    0,
+  );
+  assert.equal(
+    classifyDirectListings([listing], {
+      city: "上海",
+      area: "宝山",
+      budget: "500万以内",
+      kind: "不限",
+    }).exact.length,
+    1,
+  );
+  assert.equal(
+    classifyDirectListings([listing], {
+      city: "上海",
+      area: "宝山",
+      budget: "500万以内",
+      kind: "二手房",
+    }).exact.length,
+    1,
+  );
+});

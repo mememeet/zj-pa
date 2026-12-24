@@ -1,7 +1,6 @@
 import type {
   BrokerCertType,
   BrokerMaterialRef,
-  BrokerMaterialSlot,
   BrokerProfile,
   BrokerReturnField,
   BrokerRoleType,
@@ -9,6 +8,7 @@ import type {
 } from "@rakazo/contracts/soulmate-client";
 
 export type OnboardingStep = "identity" | "qualification";
+export type KycMethod = "eid" | "phone_3elem";
 
 export const ONBOARDING_STEPS: { key: OnboardingStep; label: string }[] = [
   { key: "identity", label: "实名认证" },
@@ -124,7 +124,11 @@ export function initialBrokerMaterials(broker?: BrokerProfile): BrokerMaterialSt
 
 export function materialIdMap(materials: BrokerMaterialState): Record<string, string> {
   const out: Record<string, string> = {};
-  const slots: BrokerMaterialSlot[] = ["id_card_front", "id_card_back", "qualification_cert"];
+  const slots: (keyof BrokerMaterialState)[] = [
+    "id_card_front",
+    "id_card_back",
+    "qualification_cert",
+  ];
   for (const slot of slots) {
     const ref = materials[slot];
     if (ref?.id) out[slot] = ref.id;
@@ -132,19 +136,35 @@ export function materialIdMap(materials: BrokerMaterialState): Record<string, st
   return out;
 }
 
+export function validatePhoneKycLocally(
+  form: Pick<BrokerFormState, "name" | "idNumber" | "phone">,
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const name = form.name.trim();
+  if (name.length < 2 || !/^[\u4e00-\u9fa5·•A-Za-z\s]{2,30}$/.test(name)) {
+    errors.name = "请填写有效的本人真实姓名。";
+  }
+  if (!/^\d{17}[\dXx]$/.test(form.idNumber.trim())) {
+    errors.idNumber = "请输入有效的 18 位中国大陆身份证号。";
+  }
+  if (!/^1[3-9]\d{9}$/.test(form.phone.trim())) {
+    errors.phone = "请输入有效的 11 位本人实名手机号。";
+  }
+  return errors;
+}
+
 export function validateStepLocally(
   step: OnboardingStep,
   form: BrokerFormState,
   materials: BrokerMaterialState,
+  options?: { kycMethod?: KycMethod },
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   if (step === "identity") {
-    if (!materials.id_card_front?.id) errors.id_card_front = "请上传身份证人像面照片。";
-    if (!materials.id_card_back?.id) errors.id_card_back = "请上传身份证国徽面照片。";
-    if (!form.name.trim() || form.name.trim().length < 2)
-      errors.name = "请确认本人真实姓名（上传身份证人像面可自动识别）。";
-    if (!/^\d{17}[\dXx]$/.test(form.idNumber.trim()))
-      errors.idNumber = "请确认18位有效居民身份证号码（上传人像面可自动识别）。";
+    if (options?.kycMethod === "eid") {
+      return errors;
+    }
+    return validatePhoneKycLocally(form);
   } else if (step === "qualification") {
     const city = form.city.trim().replace(/市$/, "");
     if (!/^[一-龥]{2,12}$/.test(city) || ["不限", "全国", "待确认"].includes(city))
