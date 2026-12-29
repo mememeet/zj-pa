@@ -12,7 +12,7 @@ const {
   resolveTencentCreds,
   createSandboxAdapter,
   createTencentCloudAdapter,
-} = require("./broker-credentials");
+} = require("./extras/broker-credentials");
 
 const { PublicError } = require("./business");
 function createBrokerVerifier({ env = process.env, readFileBuffer, adapter: customAdapter } = {}) {

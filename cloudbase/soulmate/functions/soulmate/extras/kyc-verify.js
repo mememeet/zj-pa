@@ -5,7 +5,7 @@ const {
   sealIdCard,
   resolveTencentCreds,
   callTencentApi,
-} = require("../broker-credentials");
+} = require("./broker-credentials");
 
 const DEFAULT_EID_APP_ID = "wx0e2cb0b052a91c92";
 const SANDBOX_SAMPLE_ID = "110105199208184560";
@@ -61,14 +61,21 @@ function hmac(key, msg, encoding) {
 
 function resolveEidConfig(env = process.env) {
   const merchantId = (env.TENCENT_EID_MERCHANT_ID || env.BROKER_EID_MERCHANT_ID || "").trim();
-  const creds = resolveTencentCreds(env);
+  const eidCreds =
+    env.TENCENT_EID_SECRET_ID && env.TENCENT_EID_SECRET_KEY
+      ? {
+          secretId: env.TENCENT_EID_SECRET_ID.trim(),
+          secretKey: env.TENCENT_EID_SECRET_KEY.trim(),
+          sessionToken: undefined,
+        }
+      : resolveTencentCreds(env);
   const appId = (env.TENCENT_EID_APP_ID || DEFAULT_EID_APP_ID).trim();
   const envVersion = (env.TENCENT_EID_ENV_VERSION || "release").trim();
   const region = (env.BROKER_VERIFY_REGION || "").trim();
   return {
-    configured: Boolean(merchantId && creds),
+    configured: Boolean(merchantId && eidCreds),
     merchantId,
-    creds,
+    creds: eidCreds,
     appId,
     envVersion: ["develop", "trial", "release"].includes(envVersion) ? envVersion : "release",
     region,
@@ -77,18 +84,14 @@ function resolveEidConfig(env = process.env) {
 
 function resolveKycCapabilities(env = process.env, { isolatedSandbox = false } = {}) {
   const eidCfg = resolveEidConfig(env);
-  const creds = resolveTencentCreds(env);
   const eid = eidCfg.configured || Boolean(isolatedSandbox);
-  const wechatPhone = Boolean(
-    (env.WECHAT_APP_ID || env.WX_APPID || "").trim() && (env.WECHAT_APP_SECRET || "").trim(),
-  );
   return {
     eid,
     eidAppId: eidCfg.appId,
-    phone3Elem: true,
-    phone3ElemRealtime: Boolean(creds) || Boolean(isolatedSandbox),
-    wechatPhone,
-    defaultMethod: eid ? "eid" : "phone_3elem",
+    phone3Elem: false,
+    phone3ElemRealtime: false,
+    wechatPhone: false,
+    defaultMethod: "eid",
   };
 }
 
@@ -297,10 +300,17 @@ async function confirmKycEid(
     throw new PublicError(errMsg || "微信实人核身未通过，请确认本人操作后重试。");
   }
 
-  const finalName = String(text.Name || text.OcrName || session.claimedName || "").trim();
-  const rawId = String(text.IdCard || text.OcrIdCard || unsealedClaimedId || "")
+  const textName = String(text.Name || text.OcrName || "").trim();
+  const finalName =
+    textName && !/\*/.test(textName) ? textName : String(session.claimedName || textName).trim();
+  const textId = String(text.IdCard || text.OcrIdCard || "")
     .trim()
     .toUpperCase();
+  const rawId = isValidChinaId(textId)
+    ? textId
+    : isValidChinaId(unsealedClaimedId)
+      ? unsealedClaimedId
+      : textId;
   const validUntil = String(text.OcrValidDate || "").trim();
   const hasFullId = isValidChinaId(rawId);
   const idCardHash = hasFullId

@@ -32,6 +32,7 @@ export interface Row {
     | "heading"
     | "action"
     | "brokerShare"
+    | "directSetting"
     | "transit"
     | "map"
     | "checklist"
@@ -61,7 +62,7 @@ export interface Row {
   badge?: string;
   actionKey?: string;
   selectionKey?: string;
-  actions?: { key: string; label: string; destructive?: boolean }[];
+  actions?: { key: string; label: string; destructive?: boolean; primary?: boolean }[];
   steps?: { label: string; done: boolean }[];
   variant?: "primary" | "outline" | "text" | "row";
 }

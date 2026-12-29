@@ -105,6 +105,8 @@ export const fields = (keys: string[], values: Record<string, unknown> = {}): Fi
 
 export const titles: Record<string, string> = {
   my: "我的",
+  trueSelfSpace: "真我空间",
+  spaceRoom: "供需对接对话",
   credit: "我的信用分与社区公约",
   identity: "实名核验状态",
   systemMessages: "系统消息",
@@ -129,4 +131,24 @@ export const titles: Record<string, string> = {
   broker: "经纪服务",
   case: "事项详情",
   assets: "我的素材",
+};
+
+export const linkIcons: Record<string, string> = {
+  memories: "brain",
+  trueSelfSpace: "compass",
+  spaceRoom: "message-circle",
+  appearance: "palette",
+  notifications: "clock",
+  connections: "grid-2x2",
+  models: "plug",
+  assets: "file-text",
+  credit: "shield-check",
+  identity: "user-round",
+  systemMessages: "bell",
+  overviewPermissions: "check-check",
+  demand: "house",
+  properties: "grid-2x2",
+  seller: "building-2",
+  broker: "briefcase-business",
+  mortgage: "house",
 };

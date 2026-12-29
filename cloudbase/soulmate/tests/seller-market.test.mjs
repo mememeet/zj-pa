@@ -67,7 +67,7 @@ async function setup(t) {
 }
 
 test("visibility is scoped, replay safe and invalidated by withdrawal and delisting", async (t) => {
-  const { db, rpc, bot, audit, seller, draft } = await setup(t);
+  const { db, rpc, bot, seller, draft } = await setup(t);
   const broker = await bot("broker", "broker");
   const outsider = await bot("outsider", "broker", "other");
   const other = await bot("other");
@@ -81,8 +81,7 @@ test("visibility is scoped, replay safe and invalidated by withdrawal and delist
     ).rows[0];
   const on = { action: "visibility", listing, revision: 1, consentVersion: 0, brokerVisible: true };
   assert.equal((await seller.state()).business.list[0].brokerVisible, false);
-  await assert.rejects(seller.market(on));
-  await audit(listing, true);
+  assert.equal((await seller.state()).business.list[0].status, "published");
   assert.deepEqual(await visible(broker), { visible: false, v: 0 });
   await assert.rejects(other.market(on));
   await assert.rejects(broker.market(on));
@@ -120,10 +119,12 @@ test("visibility is scoped, replay safe and invalidated by withdrawal and delist
 });
 
 test("a rejection permits one private correction and another reviewed submission", async (t) => {
-  const { seller, draft, audit } = await setup(t);
+  const { db, seller, draft, audit } = await setup(t);
   const listing = (await seller.submit(draft)).listing_id;
   const correct = { action: "correct", listing, revision: 1 };
   await assert.rejects(seller.market(correct));
+  // Only a legacy, pre-instant-publication listing is still in the review queue.
+  await db.query("UPDATE anjia_workbench.listing SET status='pending' WHERE id=$1", [listing]);
   await audit(listing, false);
   const rejected = (await seller.state()).business.list[0];
   assert.equal(rejected.review_note, "需要补正面积");
@@ -140,7 +141,10 @@ test("a rejection permits one private correction and another reviewed submission
   assert.equal(editable.body.price, 470);
   const next = await seller.submit(editable, { review: { ...review, facts: "面积100平" } });
   assert.notEqual(next.listing_id, listing);
-  await audit(next.listing_id, true);
+  assert.equal(
+    (await seller.state()).business.list.find((l) => l.id === next.listing_id).status,
+    "published",
+  );
   assert.equal(
     (await seller.state()).business.list.find((l) => l.id === next.listing_id).facts,
     "面积100平",
@@ -148,15 +152,14 @@ test("a rejection permits one private correction and another reviewed submission
 });
 
 test("comparisons use the saved market, current publication and review group and expose only public summaries", async (t) => {
-  const { db, bot, seller, draft, audit } = await setup(t);
+  const { db, bot, seller, draft } = await setup(t);
   const peer = await bot("peer");
   const other = await peer.business("draftCreate", { data: review });
   const listing = (await peer.submit(other)).listing_id;
   const compare = { action: "compare", draft: draft.id, revision: draft.revision };
   await assert.rejects(peer.market(compare));
   await assert.rejects(seller.market({ ...compare, city: "杭州" }));
-  assert.deepEqual((await seller.market(compare)).list, []);
-  await audit(listing, true);
+  assert.equal((await seller.market(compare)).list.length, 1);
   await db.query("INSERT INTO anjia_catalog.batch(key,active) VALUES('ref',true)");
   await db.query(
     "INSERT INTO anjia_catalog.project(key,name,city,district,batch_key) VALUES('p','示例','上海','宝山','ref')",
@@ -189,7 +192,7 @@ test("comparisons use the saved market, current publication and review group and
 });
 
 test("photo review binds committed pictures to the home and never authorizes documents or stale cards", async (t) => {
-  const { db, rpc, bot, seller, draft, audit } = await setup(t);
+  const { db, rpc, bot, seller, draft } = await setup(t);
   const buyer = await bot("buyer", "buyer");
   const upload = async (mime) => {
     const asset = await rpc(seller.owner, "assetIntent", {
@@ -227,8 +230,7 @@ test("photo review binds committed pictures to the home and never authorizes doc
   );
   const listing = (await seller.submit(saved, { approvedPhotos: [photo] })).listing_id;
   const read = { action: "photo", listing, revision: 1, index: 0 };
-  await assert.rejects(buyer.market(read));
-  await audit(listing, true);
+  assert.ok(await buyer.market(read));
   const result = await rpc(buyer.owner, "businessRead", {
     assistantId: buyer.assistantId,
     channel: "business",
@@ -250,7 +252,6 @@ test("photo review binds committed pictures to the home and never authorizes doc
   assert.ok(current.body.photoAssetIds.includes(photo));
   assert.equal(current.body.evidence_ref, undefined);
   const second = (await seller.submit(current)).listing_id;
-  await audit(second, true);
   await assert.rejects(buyer.market({ ...read, listing: second }));
 });
 
@@ -258,17 +259,13 @@ test("primary workspace approval and visibility are per listing and cannot be re
   const { db, bot, seller } = await setup(t);
   const normal = await bot("primary-owner", "seller", null);
   const broker = await bot("primary-broker", "broker", null);
-  await db.query(
-    "INSERT INTO anjia.operator(account_id) VALUES(soulmate_web.principal('primary-reviewer'))",
-  );
   const create = async (title) => {
     const house = await normal.business("draftCreate", { data: { ...review, title } });
     const { listing_id } = await normal.submit(house, { review: { ...review, title } });
-    const response = await db.query(
-      "SELECT public.anjia_business('soulmate-web','user:primary-reviewer','reviewListing',$1,gen_random_uuid()) AS value",
-      [{ id: listing_id, revision: 1, approve: true, reason: "", _fingerprint: listing_id }],
+    assert.equal(
+      (await normal.state()).business.list.find((l) => l.id === listing_id).status,
+      "published",
     );
-    assert.equal(response.rows[0].value?._business_error, undefined);
     return listing_id;
   };
   const first = await create("花园一");
@@ -322,5 +319,5 @@ test("public fields reject pasted contacts on both paths, with private verificat
   await seller.submit(draft, {
     review: { ...review, facts: "手机信号好，2020 年装修，面积 102 平" },
   });
-  assert.equal((await seller.state()).business.list[0].status, "pending");
+  assert.equal((await seller.state()).business.list[0].status, "published");
 });

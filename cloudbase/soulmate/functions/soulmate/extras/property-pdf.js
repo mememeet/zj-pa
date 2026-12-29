@@ -1,7 +1,11 @@
 const { PublicError } = require("../business");
 
 function toUtf16BeHex(text) {
-  const s = String(text || "");
+  // Adobe-GB1 (UniGB-UCS2-H) maps Latin-1 middle dot / bullet inconsistently on some viewers.
+  const s = String(text || "")
+    .replaceAll("·", "｜")
+    .replaceAll("•", "－")
+    .replaceAll("–", "-");
   let hex = "";
   for (let i = 0; i < s.length; i++) {
     const code = s.charCodeAt(i);
@@ -144,14 +148,66 @@ function buildPdfBuffer(doc, jpegs) {
   let cmds = [];
   let y = PAGE_H - MARGIN;
 
+  const drawHeartPath = (cx, cy, s, rgb, withEyes = false) => {
+    // Classic smooth symmetric heart centered around (cx, cy), scaled by s.
+    const pt = (dx, dy) => `${(cx + dx * s).toFixed(2)} ${(cy + dy * s).toFixed(2)}`;
+    cmds.push(
+      `q ${rgb[0]} ${rgb[1]} ${rgb[2]} rg ` +
+        `${pt(0, -0.82)} m ` +
+        `${pt(-0.62, -0.32)} ${pt(-1.05, 0.18)} ${pt(-0.95, 0.62)} c ` +
+        `${pt(-0.86, 1.02)} ${pt(-0.34, 1.08)} ${pt(0, 0.62)} c ` +
+        `${pt(0.34, 1.08)} ${pt(0.86, 1.02)} ${pt(0.95, 0.62)} c ` +
+        `${pt(1.05, 0.18)} ${pt(0.62, -0.32)} ${pt(0, -0.82)} c f Q`,
+    );
+    if (withEyes) {
+      const eyeR = Math.max(0.8, s * 0.11);
+      const drawDot = (ex, ey) => {
+        const k = 0.55228475 * eyeR;
+        cmds.push(
+          `q 0.10 0.11 0.16 rg ` +
+            `${(ex + eyeR).toFixed(2)} ${ey.toFixed(2)} m ` +
+            `${(ex + eyeR).toFixed(2)} ${(ey + k).toFixed(2)} ${(ex + k).toFixed(2)} ${(ey + eyeR).toFixed(2)} ${ex.toFixed(2)} ${(ey + eyeR).toFixed(2)} c ` +
+            `${(ex - k).toFixed(2)} ${(ey + eyeR).toFixed(2)} ${(ex - eyeR).toFixed(2)} ${(ey + k).toFixed(2)} ${(ex - eyeR).toFixed(2)} ${ey.toFixed(2)} c ` +
+            `${(ex - eyeR).toFixed(2)} ${(ey - k).toFixed(2)} ${(ex - k).toFixed(2)} ${(ey - eyeR).toFixed(2)} ${ex.toFixed(2)} ${(ey - eyeR).toFixed(2)} c ` +
+            `${(ex + k).toFixed(2)} ${(ey - eyeR).toFixed(2)} ${(ex + eyeR).toFixed(2)} ${(ey - k).toFixed(2)} ${(ex + eyeR).toFixed(2)} ${ey.toFixed(2)} c f Q`,
+        );
+      };
+      drawDot(cx - s * 0.22, cy + s * 0.08);
+      drawDot(cx + s * 0.22, cy + s * 0.08);
+    }
+  };
+
+  const drawWatermarkAndFooter = () => {
+    // Low-opacity brand heart watermark tiled across the page background
+    cmds.push("q /GS_WM gs");
+    const spots = [
+      [155, 620, 38],
+      [430, 480, 42],
+      [190, 260, 40],
+      [440, 175, 34],
+    ];
+    for (const [wx, wy, ws] of spots) {
+      drawHeartPath(wx, wy, ws, [0.9, 0.28, 0.3], false);
+      cmds.push(
+        `BT /F1 11 Tf 0.22 0.28 0.48 rg 0.94 0.34 -0.34 0.94 ${(wx - 34).toFixed(1)} ${(wy - ws - 16).toFixed(1)} Tm ${toUtf16BeHex("知己 Soulmate")} Tj ET`,
+      );
+    }
+    cmds.push("Q");
+    // Subtle footer brand signature
+    cmds.push(`0.90 0.92 0.96 RG 0.5 w ${MARGIN} 34 m ${PAGE_W - MARGIN} 34 l S`);
+    drawHeartPath(MARGIN + 6, 22, 4.6, [0.9, 0.28, 0.3], false);
+    drawTextLine("知己 Soulmate · 和小安一起安家", MARGIN + 15, 19, 8.5, [0.42, 0.46, 0.55]);
+  };
+
   const newPage = () => {
     if (cmds.length) pages.push(cmds.join("\n"));
     cmds = [];
+    drawWatermarkAndFooter();
     y = PAGE_H - MARGIN;
   };
 
   const ensureSpace = (height) => {
-    if (y - height < MARGIN + 24) newPage();
+    if (y - height < MARGIN + 34) newPage();
   };
 
   const drawTextLine = (text, x, baselineY, size, rgb = [0.1, 0.1, 0.14]) => {
@@ -172,10 +228,17 @@ function buildPdfBuffer(doc, jpegs) {
     );
   };
 
-  // Header brand banner
-  drawRect(MARGIN, y - 24, CONTENT_W, 24, [0.95, 0.96, 0.99]);
-  drawTextLine("知己安家 · 房源资料卡", MARGIN + 10, y - 16, 10, [0.15, 0.23, 0.46]);
-  y -= 42;
+  // Start first page with watermark & footer
+  drawWatermarkAndFooter();
+
+  // Header brand banner with Soulmate heart mark & date
+  drawRect(MARGIN, y - 34, CONTENT_W, 34, [0.94, 0.96, 0.99]);
+  drawRect(MARGIN, y - 34, 4, 34, [0.15, 0.23, 0.46]);
+  drawHeartPath(MARGIN + 20, y - 17, 7.2, [0.9, 0.28, 0.3], true);
+  drawTextLine("知己 Soulmate · 安家房源资料卡", MARGIN + 34, y - 20.5, 11.5, [0.15, 0.23, 0.46]);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  drawTextLine(todayStr, PAGE_W - MARGIN - 96, y - 20, 9, [0.46, 0.5, 0.58]);
+  y -= 50;
 
   // Title
   const titleLines = wrapText(doc.title || "安家房源详情", CONTENT_W, 20);
@@ -321,6 +384,8 @@ function buildPdfBuffer(doc, jpegs) {
     ? `/XObject << ${imageObjIds.map((id, idx) => `/Im${idx + 1} ${id} 0 R`).join(" ")} >>`
     : "";
 
+  const gsWmId = addObj("<< /Type /ExtGState /ca 0.065 /CA 0.065 >>");
+
   const pageIds = [];
   for (const streamStr of pages) {
     const streamBuf = Buffer.from(streamStr, "binary");
@@ -332,7 +397,7 @@ function buildPdfBuffer(doc, jpegs) {
       ]),
     );
     const pageId = addObj(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontId} 0 R >> ${xobjDict} >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontId} 0 R >> /ExtGState << /GS_WM ${gsWmId} 0 R >> ${xobjDict} >> /Contents ${contentId} 0 R >>`,
     );
     pageIds.push(pageId);
   }
@@ -372,11 +437,13 @@ async function generatePropertyPdf(input) {
   const pdf = buildPdfBuffer(doc, jpegs);
   const safeTitle = String(doc.title)
     .trim()
-    .replace(/[\\/:*?"<>|\s]+/g, "-")
-    .slice(0, 40);
+    .replace(/[\\/:*?"<>|\s·]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 36);
   return {
     pdfBase64: pdf.toString("base64"),
-    fileName: `${safeTitle || "安家房源详情"}.pdf`,
+    fileName: `知己Soulmate-${safeTitle || "安家房源详情"}.pdf`,
     sizeBytes: pdf.length,
     embeddedImages: jpegs.length,
   };

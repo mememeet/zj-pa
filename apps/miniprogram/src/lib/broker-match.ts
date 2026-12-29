@@ -72,7 +72,63 @@ export interface MatchCard extends PlanCard {
   meetupsCount: number;
 }
 
+export type ResaleLead = {
+  id: string;
+  version: number;
+  route: "buyer" | "seller" | "agent";
+  stage: "found" | "buyer" | "seller" | "consented" | "ready" | "declined";
+  task: "view" | "recommend" | "answer" | "introduce" | "progress";
+  role: MatchRole;
+  buys: boolean;
+  sells: boolean;
+  listingId: string;
+  demandId: string;
+  house: Pick<MatchListing, "title" | "city" | "area" | "rooms" | "price">;
+  needs: Record<string, string>;
+};
+
+export function resaleCard(item: ResaleLead) {
+  const { task, stage, house, needs, buys, sells } = item;
+  const next = buys ? "卖家" : "买家";
+  const first = buys ? "买家" : "卖家";
+  const title =
+    task === "recommend"
+      ? buys && sells
+        ? "两份委托有匹配"
+        : buys
+          ? "为买家找到新房源"
+          : "为卖家找到新需求"
+      : task === "answer"
+        ? "经纪人请求确认意向"
+        : task === "introduce"
+          ? first + "已同意引荐"
+          : stage === "ready"
+            ? "双方已同意引荐"
+            : stage === "declined"
+              ? "对方已婉拒引荐"
+              : stage === "consented"
+                ? "已回复，等待经纪人引荐"
+                : "等待" + (stage === "buyer" ? "买家" : "卖家") + "确认";
+  const action =
+    task === "recommend"
+      ? "推荐给" + first
+      : task === "introduce"
+        ? "征询" + next
+        : task === "answer"
+          ? "同意引荐"
+          : "";
+  return {
+    ...item,
+    title,
+    action,
+    houseLine: [house.title, house.area, house.rooms, house.price + " 万"].join(" · "),
+    demandLine: demandText(needs),
+  };
+}
+
 export interface MatchOverview {
+  assigned?: boolean;
+  leads?: ResaleLead[];
   approved?: boolean;
   listings?: MatchListing[];
   demands?: MatchDemandLead[];
@@ -146,20 +202,15 @@ export const COMBINATION_OPTIONS: {
   label: string;
   roles: MatchRole[];
 }[] = [
-  {
-    value: "all_three",
-    label: "三方同见（买家 + 卖家 + 经纪人）",
-    roles: ["broker", "buyer", "seller"],
-  },
-  { value: "broker_buyer", label: "经纪人 + 买家单独见面", roles: ["broker", "buyer"] },
-  { value: "broker_seller", label: "经纪人 + 卖家单独见面", roles: ["broker", "seller"] },
+  { value: "broker_buyer", label: "经纪人 + 买家见面", roles: ["broker", "buyer"] },
+  { value: "broker_seller", label: "经纪人 + 卖家见面", roles: ["broker", "seller"] },
   { value: "buyer_seller", label: "买卖双方见面", roles: ["buyer", "seller"] },
 ];
 
 export function combinationLabel(combo: MeetupCombination): string {
   return (
     {
-      all_three: "三方同见",
+      all_three: "多方见面",
       broker_buyer: "经纪人 + 买家",
       broker_seller: "经纪人 + 卖家",
       buyer_seller: "买卖双方见面",
@@ -205,7 +256,7 @@ export function meetupStatusLabel(status: MeetupItem["status"], endedBy?: string
 export function matchStatusLabel(m: MatchCard): string {
   const fee = formatYuan(m.feeCents);
   if (m.status === "open") {
-    return m.meetupsCount ? `三方群已开通 · ${m.meetupsCount} 个见面确认` : "三方群已开通";
+    return m.meetupsCount ? `沟通已开通 · ${m.meetupsCount} 个见面确认` : "沟通已开通";
   }
   if (m.status === "declined") {
     const bothDeclined = m.buyerDecision === "declined" && m.sellerDecision === "declined";

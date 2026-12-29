@@ -8,6 +8,22 @@ type MortgageValues = {
   rate: string;
 };
 
+export function sanitizeMortgageInput(key: string, raw: string): string {
+  const value = String(raw || "");
+  if (key === "years") return value.replace(/\D/g, "").slice(0, 2);
+  const cleaned = value.replace(/[^0-9.]/g, "");
+  const firstDot = cleaned.indexOf(".");
+  const normalized =
+    firstDot >= 0
+      ? cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, "")
+      : cleaned;
+  const [intPart = "", decPart] = normalized.split(".");
+  const maxInt = key === "rate" ? 2 : 6;
+  const trimmedInt = intPart.slice(0, maxInt);
+  if (decPart !== undefined) return `${trimmedInt || "0"}.${decPart.slice(0, 2)}`;
+  return trimmedInt;
+}
+
 export function loanAmount(total: string) {
   return Number(total) > 0 ? String(Math.round(Number(total) * 70) / 100) : "";
 }
@@ -23,7 +39,11 @@ export function mortgageFields(view: Details, fromSelection: boolean) {
       : undefined);
   const total = quoted && quoted > 0 ? String(quoted) : "";
   return {
-    mortgageFollowUp: fromSelection ? "返回已选房源" : view.rows[0]?.label || "",
+    mortgageFollowUp: fromSelection
+      ? "返回已选房源"
+      : view.rows[0]?.kind === "action"
+        ? view.rows[0].label
+        : "",
     mortgageUnavailable: !!view.id && !listing && !item,
     mortgageTitle: listing?.title || info?.title || "",
     mortgageNote: view.viewing?.key === view.id ? view.viewing.text : "",

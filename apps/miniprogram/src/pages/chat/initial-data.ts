@@ -7,6 +7,7 @@ import type {
   subscriptionView,
 } from "../../lib/billing";
 import type { MatchCard, MatchOverview, MatchSuggestion } from "../../lib/broker-match";
+import type { UploadFile } from "../../lib/chat-files";
 import type {
   BuyerListingReport,
   DirectBuyerLead,
@@ -65,6 +66,15 @@ export const initialData = {
   systemBannerSeverity: "",
   intake: null,
   intakeOpen: false,
+  sellerHint: "",
+  revisitSummary: null as {
+    title: string;
+    lines: string[];
+    primaryLabel: string;
+    primaryKind: string;
+    primaryId?: string;
+    secondaryEdit?: boolean;
+  } | null,
   propertyTypes: ["不限", "新房", "二手房"],
   cityOptions: [
     "上海",
@@ -132,6 +142,11 @@ export const initialData = {
   chosen: null,
   chosenInquired: false,
   viewingNote: "",
+  routeCards: [] as ReturnType<typeof import("../../lib/broker-match").resaleCard>[],
+  assignedBuyer: false,
+  showDirect: false,
+  routeBuyer: false,
+  routeSeller: false,
   matchLeads: null as {
     listings: NonNullable<MatchOverview["listings"]>;
     demands: NonNullable<MatchOverview["demands"]>;
@@ -200,6 +215,13 @@ export const initialData = {
   })[],
   directRelaxAdvice: [] as string[],
   directShowRelaxed: false,
+  directHomes: [] as {
+    id: string;
+    revision: number;
+    title: string;
+    listingLine: string;
+    brokerVisible: boolean;
+  }[],
   directSellerPrimary: null as {
     id: string;
     revision: number;
@@ -244,3 +266,22 @@ export const initialData = {
   pitchText: "",
   sellerCompareLoading: false,
 };
+
+export interface ChatPage {
+  data: typeof initialData;
+  _alive: boolean;
+  _generation: number;
+  _matchesRead?: object;
+  _directRead?: object;
+  _uploadFiles?: UploadFile[];
+  setData(patch: Partial<Record<keyof typeof initialData, unknown>>): void;
+  update(thread: Thread): void;
+  close(): void;
+  editIntake(): void;
+  attach(photosOnly?: boolean | WechatMiniprogram.BaseEvent): Promise<void>;
+  uploadFiles(): Promise<void>;
+  billingTarget(kind: BillingTargetKind, id: string): MatchCard | DirectConnectCard | undefined;
+  loadMatches(assistantId?: string, generation?: number): Promise<void>;
+  loadBillingStatus(assistantId?: string, generation?: number): Promise<void>;
+  loadDirectConnect(assistantId?: string, generation?: number): Promise<void>;
+}

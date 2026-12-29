@@ -116,7 +116,8 @@ function cardPictures(item) {
     map,
     ...media.filter((pic) => pic.kind !== "floorplan" || !size),
   ].filter(Boolean);
-  return { count: media.length, pictures: [...new Set(candidates)].slice(0, 3) };
+  const picked = candidates.length ? [...new Set(candidates)] : media;
+  return { count: media.length, pictures: picked.slice(0, 3) };
 }
 function describeProperty(detail) {
   if (!detail?.key || detail.ok === false) return "这条资料暂时无法打开，请重新查询。";

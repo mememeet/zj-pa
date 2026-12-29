@@ -11,6 +11,7 @@ const publicOps = new Set([
   "overviewGrant",
   "overviewRevoke",
   "overviewRead",
+  "space",
   "bootstrap",
   "createAssistant",
   "preferences",

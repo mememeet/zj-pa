@@ -136,8 +136,8 @@ export function materialIdMap(materials: BrokerMaterialState): Record<string, st
   return out;
 }
 
-export function validatePhoneKycLocally(
-  form: Pick<BrokerFormState, "name" | "idNumber" | "phone">,
+export function validateEidKycLocally(
+  form: Pick<BrokerFormState, "name" | "idNumber">,
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   const name = form.name.trim();
@@ -147,6 +147,13 @@ export function validatePhoneKycLocally(
   if (!/^\d{17}[\dXx]$/.test(form.idNumber.trim())) {
     errors.idNumber = "请输入有效的 18 位中国大陆身份证号。";
   }
+  return errors;
+}
+
+export function validatePhoneKycLocally(
+  form: Pick<BrokerFormState, "name" | "idNumber" | "phone">,
+): Record<string, string> {
+  const errors = validateEidKycLocally(form);
   if (!/^1[3-9]\d{9}$/.test(form.phone.trim())) {
     errors.phone = "请输入有效的 11 位本人实名手机号。";
   }
@@ -162,7 +169,7 @@ export function validateStepLocally(
   const errors: Record<string, string> = {};
   if (step === "identity") {
     if (options?.kycMethod === "eid") {
-      return errors;
+      return validateEidKycLocally(form);
     }
     return validatePhoneKycLocally(form);
   } else if (step === "qualification") {

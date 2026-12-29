@@ -117,7 +117,7 @@ test("live preview uses edited public fields, defaults house photos public, and 
   values.price = "485";
   const preview = sellerPreview(form, values);
   assert.match(preview, /485/);
-  assert.match(preview, /经纪人不可见/);
+  assert.match(preview, /匹配买家的受托经纪人可看挂牌摘要，其他经纪人默认不可见/);
   assert.match(preview, /客厅/);
   assert.doesNotMatch(preview, /PRIVATE|410|470|产证/);
   assert.equal(sellerPreview({ label: "其他" }, values), "");

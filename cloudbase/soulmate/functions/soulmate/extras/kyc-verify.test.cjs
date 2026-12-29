@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { mapTencentApiError } = require("../broker-credentials");
+const { mapTencentApiError } = require("./broker-credentials");
 const {
   DEFAULT_EID_APP_ID,
   isValidChinaId,
@@ -27,12 +27,12 @@ test("mask helpers hide sensitive digits and names", () => {
   assert.equal(maskPhone("13800138000"), "138****8000");
 });
 
-test("resolveKycCapabilities selects eid when configured and falls back to phone_3elem otherwise", () => {
+test("resolveKycCapabilities defaults to eid and disables phone_3elem fallback", () => {
   const unconfigured = resolveKycCapabilities({});
   assert.equal(unconfigured.eid, false);
-  assert.equal(unconfigured.phone3Elem, true);
+  assert.equal(unconfigured.phone3Elem, false);
   assert.equal(unconfigured.phone3ElemRealtime, false);
-  assert.equal(unconfigured.defaultMethod, "phone_3elem");
+  assert.equal(unconfigured.defaultMethod, "eid");
   assert.equal(unconfigured.eidAppId, DEFAULT_EID_APP_ID);
 
   const configured = resolveKycCapabilities({
@@ -43,13 +43,21 @@ test("resolveKycCapabilities selects eid when configured and falls back to phone
     WECHAT_APP_SECRET: "sec",
   });
   assert.equal(configured.eid, true);
-  assert.equal(configured.phone3ElemRealtime, true);
-  assert.equal(configured.wechatPhone, true);
+  assert.equal(configured.phone3ElemRealtime, false);
+  assert.equal(configured.wechatPhone, false);
   assert.equal(configured.defaultMethod, "eid");
 
   const isolated = resolveKycCapabilities({}, { isolatedSandbox: true });
   assert.equal(isolated.eid, true);
   assert.equal(isolated.defaultMethod, "eid");
+
+  const eidDedicated = resolveKycCapabilities({
+    TENCENT_EID_MERCHANT_ID: "00EI2612251037257474",
+    TENCENT_EID_SECRET_ID: "eid-sid",
+    TENCENT_EID_SECRET_KEY: "eid-skey",
+  });
+  assert.equal(eidDedicated.eid, true);
+  assert.equal(eidDedicated.defaultMethod, "eid");
 });
 
 test("mapTencentApiError turns provider failures into clear user-facing Chinese messages", () => {
@@ -165,5 +173,5 @@ test("submitKycVerification hashes PII and queues manual review when provider ke
   assert.equal(recorded.arg.identityHash.length, 64);
   assert.ok(!JSON.stringify(recorded).includes("11010519491231002X"));
   assert.equal(res.realName, "pending");
-  assert.equal(res.capabilities.defaultMethod, "phone_3elem");
+  assert.equal(res.capabilities.defaultMethod, "eid");
 });

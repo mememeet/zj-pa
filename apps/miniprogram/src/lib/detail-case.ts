@@ -34,7 +34,11 @@ export function renderSellerCases(view: Details, thread: Thread) {
         cases.length === 1
           ? "咨询与约看"
           : `咨询 ${i + 1} · ${a.time ? beijingTime(a.time).slice(5, 16) : String(c.data.question || caseStatus(c)).slice(0, 14)}`;
-      return { label, key: view.command(label, () => view.navigate("case", c.id)) };
+      return {
+        label,
+        primary: i === 0,
+        key: view.command(label, () => view.navigate("case", c.id)),
+      };
     });
     if (actions.length) row.actions = [...actions, ...(row.actions || [])];
   }
@@ -69,7 +73,7 @@ export function renderAppointment(view: Details, c: CaseSnapshot) {
     return;
   }
   if (!open) {
-    view.text("共同会话开通后，买卖双方可提出看房时间。");
+    view.text("沟通开通后，双方可提出看房时间。");
     return;
   }
   const phase = String(appointment.status || "");
@@ -199,7 +203,7 @@ export function renderAppointment(view: Details, c: CaseSnapshot) {
       },
       ...fields(["time"]).map((f) => ({ ...f, when: { key: "decision", value: "counter" } })),
     ],
-    `我确认向共同会话发送对「${c.title}」预约（${time}）的回复。`,
+    `我确认发送对「${c.title}」预约（${time}）的回复。`,
   );
 }
 
@@ -251,7 +255,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
       }),
     ),
   });
-  view.heading(data.conversation_open ? "共同会话" : "房源咨询");
+  view.heading(data.conversation_open ? "事项沟通" : "房源咨询");
   if (c.participant_credits?.length) {
     view.row("fact", "参与方信用", c.participant_credits.map(participantCreditLabel).join(" / "));
   }
@@ -277,7 +281,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     view.row("quote", source ? `${source} · ${message.body}` : message.body);
   }
   if (!party && !data.conversation_open && !ended)
-    view.text("双方开通并授权共同会话后，可参与沟通和建议时间。");
+    view.text("客户开通沟通后，可一对一协助跟进和建议看房时间。");
   if (!ended && changedCase(view, c)) {
     view.text("挂牌或需求已变更，请核对原事项。");
     if (party) {
@@ -302,8 +306,7 @@ export function renderCase(view: Details, c: CaseSnapshot) {
     return;
   }
   if (!ended) {
-    if (data.conversation_open)
-      view.caseAction(c, "发送共同会话消息", "message", {}, fields(["text"]));
+    if (data.conversation_open) view.caseAction(c, "发送沟通消息", "message", {}, fields(["text"]));
     else if (party) {
       if (!data[`${c.side}_confirmed`]) {
         view.caseAction(
@@ -353,6 +356,14 @@ export function renderCase(view: Details, c: CaseSnapshot) {
         ],
         "我已核对答复内容和接收人。本次不会改动公开挂牌。",
       );
+      const ansKeys = [...view.actions.keys()];
+      const ansKey = ansKeys[ansKeys.length - 1];
+      const ansAction = ansKey ? view.actions.get(ansKey) : undefined;
+      if (ansAction) {
+        ansAction.note =
+          "回复将发送给本次咨询的对方；选择“回复并另存私人档案”后，同类问题下次可直接复用，不会改动公开挂牌内容。";
+        ansAction.submitLabel = "确认发送答复";
+      }
       if (Array.isArray(data.private_answers) && data.private_answers.length) {
         view.heading("私人档案 · 仅自己可见");
         for (const answer of data.private_answers)
@@ -455,7 +466,9 @@ export function renderCase(view: Details, c: CaseSnapshot) {
   if (!ended && party) {
     view.heading("授权与事项管理");
     const delegates = Array.isArray(data.delegates) ? data.delegates.map(object) : [];
-    const names = delegates.map((d) => String(d.name)).join("、");
+    const names = [
+      ...new Set(delegates.map((d) => String(d.name || "").trim()).filter(Boolean)),
+    ].join("、");
     if (names) view.text(`当前受托经纪人 · ${names}`);
     if (brokers.options?.length)
       view.caseAction(
@@ -466,19 +479,6 @@ export function renderCase(view: Details, c: CaseSnapshot) {
         [brokers],
         "我同意把本事项所需条件摘要共享给所选经纪人，不含私人对话。",
       );
-    if (names) {
-      const allowed = data[`joint_${c.side}`] === true;
-      view.caseAction(
-        c,
-        allowed ? "撤回共同会话授权" : "允许经纪人加入共同会话",
-        "jointConsent",
-        { consent: !allowed },
-        [],
-        allowed
-          ? "我确认停止向经纪人共享共同会话和预约。"
-          : `我同意${names}查看、参与共同会话及建议看房时间。预约由买卖双方确认。`,
-      );
-    }
     if (data.own_grant || delegates.some((d) => d.side === c.side))
       view.caseAction(
         c,

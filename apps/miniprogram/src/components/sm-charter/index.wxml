@@ -2,20 +2,36 @@
   <view class="charter-panel" wx:if="{{mode}}">
     <scroll-view scroll-y class="charter-scroll" enhanced>
       <view class="charter-body">
-        <view class="charter-intro">
-          <text>{{charter.greeting}}</text>
-          <button class="sm-text-button" bindtap="toggleAll" hover-class="sm-pressed">{{full?'收起完整公约':'查看完整公约'}}</button>
+        <view class="charter-hero">
+          <view class="charter-hero-head">
+            <image class="charter-heart" src="/assets/opening-heart.png" mode="aspectFit"/>
+            <view class="charter-hero-copy">
+              <view class="charter-eyebrow">知己 Soulmate · 空间约定</view>
+              <view class="charter-greeting">{{charter.greeting}}</view>
+            </view>
+          </view>
+          <text class="charter-lead">{{charter.intro}}</text>
         </view>
-        <text class="charter-lead">{{charter.intro}}</text>
-        <view class="charter-rule" wx:for="{{charter.rules}}" wx:key="index">
-          <button class="charter-heading" data-index="{{item.index}}" bindtap="toggleRule" hover-class="sm-pressed" aria-expanded="{{full ? expanded!==item.index : expanded===item.index}}">
-            <text class="charter-number">{{item.index}}</text>
-            <text class="charter-grow">{{item.title}}</text>
-            <view class="{{(full ? expanded!==item.index : expanded===item.index) ? 'charter-open' : ''}}"><sm-icon name="chevron-right" size="16"/></view>
-          </button>
-          <text wx:if="{{full ? expanded!==item.index : expanded===item.index}}" class="charter-detail">{{item.detail}}</text>
+        <view class="charter-section-head">
+          <text class="charter-section-title">10 条核心约定 · 点击查看细则</text>
+          <button class="sm-text-button charter-toggle-all" bindtap="toggleAll" hover-class="sm-pressed">{{full?'收起全文':'展开全文'}}</button>
         </view>
-        <text class="charter-lead" wx:if="{{full}}">{{charter.closing}}</text>
+        <view class="charter-list">
+          <view class="charter-rule" wx:for="{{rules}}" wx:key="index">
+            <button class="charter-heading" data-index="{{item.index}}" bindtap="toggleRule" hover-class="sm-row-pressed" aria-expanded="{{full ? expanded!==item.index : expanded===item.index}}">
+              <text class="charter-number">{{item.code}}</text>
+              <view class="charter-grow charter-heading-copy">
+                <text class="charter-rule-title">{{item.title}}</text>
+                <text wx:if="{{item.digest}}" class="charter-rule-digest">{{item.digest}}</text>
+              </view>
+              <view class="charter-arrow {{(full ? expanded!==item.index : expanded===item.index) ? 'charter-open' : ''}}"><sm-icon name="chevron-right" tone="muted" size="15"/></view>
+            </button>
+            <view wx:if="{{full ? expanded!==item.index : expanded===item.index}}" class="charter-detail-box">
+              <text class="charter-detail">{{item.detail}}</text>
+            </view>
+          </view>
+        </view>
+        <view class="charter-closing" wx:if="{{full}}">{{charter.closing}}</view>
       </view>
     </scroll-view>
     <view class="charter-footer">

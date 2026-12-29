@@ -1,5 +1,7 @@
 import type { Thread } from "../../lib/api";
 import { object } from "../../lib/detail-values";
+import type { searchPresentation } from "../../lib/property-cards";
+import type { sellerCard } from "../../lib/seller-home";
 
 const actions = new Map([
   ["create", "保存找房需求"],
@@ -19,7 +21,7 @@ const actions = new Map([
   ["draftCreate", "新建房屋草稿"],
   ["draftClaim", "认领房屋草稿"],
   ["draftSave", "修改房屋草稿"],
-  ["draftSubmit", "提交房屋审核"],
+  ["draftSubmit", "确认挂牌"],
   ["draftAssist", "整理房屋资料"],
   ["demandAssist", "整理找房需求"],
   ["open", "发起房源咨询"],
@@ -81,4 +83,68 @@ export function eventBody(message: Thread["messages"][number], thread: Thread) {
   return message.kind === "event"
     ? businessLabel(message.body, object(message.parts?.[0]).action)
     : message.body;
+}
+
+export const tools: Record<string, string> = {
+  inspect_anjia: "核对安家进展",
+  read_case: "查看事项",
+  describe_action: "核对操作要求",
+  find_properties: "查找房源",
+  read_property: "查看房源资料",
+  read_material: "读取素材",
+  propose_action: "整理待确认事项",
+  propose_memory: "整理私人记忆",
+  read_authorized_context: "核对已授权资料",
+  search_authorized_candidates: "查看授权候选",
+};
+
+export function summarizeRevisit(
+  thread: Thread,
+  confirmed: string,
+  presentation: ReturnType<typeof searchPresentation>,
+  sellerHome: ReturnType<typeof sellerCard>,
+) {
+  const lines: string[] = [];
+  if (thread.assistant.role === "buyer") {
+    const demandLine =
+      confirmed ||
+      Object.values(thread.business.demand?.fields || {})
+        .filter(Boolean)
+        .slice(0, 4)
+        .join(" · ");
+    if (demandLine) lines.push(`已记录需求：${demandLine}`);
+    if (presentation?.items.length) {
+      const firstTitle = presentation.items[0].title;
+      lines.push(
+        `上次看了「${firstTitle}」${presentation.items.length > 1 ? `等 ${presentation.items.length} 套房源` : ""}`,
+      );
+    }
+    if (thread.journeys.cases.length)
+      lines.push(`当前有 ${thread.journeys.cases.length} 项跟进进展`);
+    if (!lines.length) return null;
+    return {
+      title: "欢迎回来，帮你回顾上次进展",
+      lines,
+      primaryLabel: presentation?.items.length ? "查看上次房源" : "查看购房需求",
+      primaryKind: presentation?.items.length ? "properties" : "demand",
+      primaryId: presentation?.items.length ? "chat" : "",
+      secondaryEdit: true,
+    };
+  }
+  if (thread.assistant.role === "seller" && sellerHome) {
+    lines.push(
+      `已登记房屋：${sellerHome.title}${sellerHome.price ? ` · ${sellerHome.price}` : ""}`,
+    );
+    if (thread.journeys.cases.length)
+      lines.push(`当前有 ${thread.journeys.cases.length} 项买家对接进展`);
+    return {
+      title: "欢迎回来，帮你回顾房屋进展",
+      lines,
+      primaryLabel: "查看我的房屋",
+      primaryKind: "seller",
+      primaryId: "",
+      secondaryEdit: false,
+    };
+  }
+  return null;
 }

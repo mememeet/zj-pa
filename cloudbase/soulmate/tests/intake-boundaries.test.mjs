@@ -180,7 +180,7 @@ test("long viewing conditions can wrap without fixed height or a collapsed fact 
     inline,
     /<textarea [^>]*viewingTime[^>]*auto-height[^>]*maxlength="400"[^>]*bindinput="fillIntake"/,
   );
-  assert.match(inline, /intake\.fresh\?'填写':'编辑'/);
+  assert.match(inline, /intake\.fresh\?'也可手动填写':'核对\/编辑'/);
   const template = await read("components/detail-sheet/index.wxml");
   assert.match(template, /<textarea [^>]*auto-height/);
   assert.match(template, /item.key==='viewingTime'\?400:/);

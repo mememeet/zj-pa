@@ -1,16 +1,15 @@
 const { PublicError } = require("./business");
 const { scoreCandidate } = require("./broker-match");
+const {
+  buildComparableEvidence,
+  buildPreViewingChecklist,
+  parseBudgetBounds,
+} = require("./market-data/market-evidence");
 const wechatPay = require("./wechat-pay");
 
 const uuid = (v) =>
   typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
 const version = (v) => Number.isSafeInteger(v) && v > 0 && v < 2147483647;
-
-function parseWan(text) {
-  const s = String(text || "");
-  const m = s.match(/(\d+(?:\.\d+)?)\s*万/);
-  return m ? Number(m[1]) : null;
-}
 
 function validateText(value, max, required = false, label = "内容") {
   if (value === undefined || value === null) {
@@ -42,6 +41,14 @@ function inspectListingForBuyer({
   const verified = [];
   const gaps = [];
 
+  const deedVerified = Boolean(listing.deedVerified ?? listing.deed_verified);
+  if (deedVerified) {
+    verified.push("已补充不动产权证核验资料（交易签约前仍建议查验原件）");
+  } else {
+    gaps.push(
+      "产权证尚未核验：双方正式沟通、线下约看或交易付款前，请务必要求对方出示并核验不动产权证原件与本人身份",
+    );
+  }
   if (listing.area) verified.push(`位于${listing.city || ""}${listing.area}`);
   if (listing.rooms) verified.push(`户型为${listing.rooms}`);
   if (listing.price) verified.push(`对外挂牌价 ${listing.price} 万元`);
@@ -212,63 +219,81 @@ function inspectListingForBuyer({
     verified.push(`已沉淀 ${tx.verifiedQaHistory.length} 条卖家本人核实答复`);
   }
 
-  const peerPrices = (comparables.list || [])
-    .map((x) => Number(x.price_wan))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  const catalogPrices = (comparables.catalog || [])
-    .map((x) => Number(x.price_min_wan))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  const allRefs = [...peerPrices, ...catalogPrices];
-  let priceAssessment = `挂牌 ${listing.price} 万，暂无足够同城同类挂牌样本对比，建议实地看房议价。`;
-  if (allRefs.length) {
-    const avg = Math.round(allRefs.reduce((a, b) => a + b, 0) / allRefs.length);
-    const diff = listing.price - avg;
-    priceAssessment =
-      diff <= 0
-        ? `挂牌 ${listing.price} 万，低于或持平同城同类参考均价（约 ${avg} 万），性价比具备优势。`
-        : `挂牌 ${listing.price} 万，略高于同城同类参考均价（约 ${avg} 万），建议结合装修和满五情况谈价。`;
-  }
+  const priceEvidence = buildComparableEvidence({
+    target: {
+      city: listing.city,
+      area: listing.area,
+      rooms: listing.rooms,
+      askingWan: listing.price,
+    },
+    list: comparables.list || [],
+    catalog: comparables.catalog || [],
+    excludedSelf: Boolean(comparables.excludedSelf),
+    role: "buyer",
+    sourceUpdatedAt: comparables.sourceUpdatedAt || null,
+  });
+  const priceAssessment = priceEvidence.summaryText;
 
-  const budgetWan = parseWan(demandSummary.budget);
+  const budgetBounds = parseBudgetBounds(demandSummary.budget);
+  const budgetPrivateHint =
+    budgetBounds.maxWan && listing.price > budgetBounds.maxWan
+      ? `私人提示（仅自己可见）：该房源挂牌 ${listing.price} 万，高于你已存预算上限 ${budgetBounds.maxWan} 万。`
+      : "";
   const commuteNote = commuteSource
     ? `结合你的通勤要求（${commuteSource}），建议确认小区门口到地铁站的真实步行耗时。`
     : "";
 
-  const suggestedQuestion = [
-    `你好，我对「${listing.title}」很感兴趣`,
-    budgetWan && listing.price > budgetWan
-      ? `，我的预算在${demandSummary.budget}，想了解价格是否还有协商空间`
-      : "",
-    `，请问是否满五唯一、产权无抵押，以及周末方便看房吗？`,
-  ].join("");
+  // Never include private budget, range bounds, commute address or family details
+  // in the default outbound seller question draft.
+  const publicChecks = [];
+  if (gaps.some((g) => /满五唯一/.test(g))) publicChecks.push("是否满五唯一");
+  if (gaps.some((g) => /抵押|交房/.test(g))) publicChecks.push("产权是否无抵押及交房时间");
+  const checkPhrase = publicChecks.length ? publicChecks.join("、") : "房屋当前居住与税费情况";
+  const suggestedQuestion = `你好，我对「${listing.title}」比较感兴趣，想核实一下${checkPhrase}，以及周末是否方便看房？`;
+
+  const preViewingChecklist = buildPreViewingChecklist({
+    gaps,
+    commuteSource,
+    listing,
+  });
 
   return {
     score: scored.score,
+    deedVerified,
+    criteriaScope: "按已保存需求核查（不含本次聊天临时筛选；匹配度不代表价格优势）",
+    safetyReminder: deedVerified
+      ? "对方已提交产权核验资料，进入线下约看或签约前仍请核对原件与查封抵押状态。"
+      : "安全提醒：该房源暂未核验产权证。双方匹配开聊前需完成实名认证；进入看房或交易前，请先确认对方出示不动产权证原件并核验权属。",
     conclusion:
       scored.score >= 80
-        ? "核心条件高度吻合，值得直接联系卖家核实细节并约看。"
+        ? "与已保存硬条件较贴合，可核对价格分组与待核项后再决定是否联系卖家。"
         : scored.score >= 60
-          ? "整体条件较贴合，存在部分待核实或可议价空间，建议先问清关键项再决定。"
-          : "与当前严苛条件有一定偏差，可作为放宽条件后的备选了解。",
+          ? "整体条件较贴合，存在部分待核实项，建议先向卖家核清关键细节再决定。"
+          : "与当前已保存条件有一定偏差，可作为备选了解。",
     matchPoints: scored.reasons,
     verified,
     gaps,
     priceAssessment,
+    priceEvidence,
+    budgetPrivateHint,
+    preViewingChecklist,
     commuteNote,
     suggestedQuestion,
-    privacyNotice: "本核查仅基于房源公开资料、同城公开参考价及你自己的找房条件，不含未公开隐私。",
+    privacyNotice:
+      "本核查仅基于房源公开资料、同城公开挂牌分组及你的已保存需求；默认对外提问不含私人预算、通勤地址或私聊。",
   };
 }
 
 // Seller's own Agent evaluates a buyer strictly from their PUBLIC demand summary & question.
 // Never reads private chat, private notes, or transaction history.
 function inspectBuyerForSeller({ demandSummary = {}, listing, question = "" }) {
-  const scored = scoreCandidate(listing, {
-    city: demandSummary.city || listing.city,
-    summary: demandSummary,
-  }) || { score: 0, reasons: ["当前条件不符或资料待核实"], agentNote: "" };
+  const scored = (demandSummary.city &&
+    scoreCandidate(listing, {
+      city: demandSummary.city,
+      summary: demandSummary,
+    })) || { score: 0, reasons: ["公开条件不足或不符，请先核对"], agentNote: "" };
 
-  const budgetWan = parseWan(demandSummary.budget);
+  const budgetWan = parseBudgetBounds(demandSummary.budget).maxWan;
   let budgetFit = "买家暂未标注明确预算上限，建议直连后核实首付与贷款准备情况。";
   if (budgetWan && listing.price) {
     const gap = listing.price - budgetWan;

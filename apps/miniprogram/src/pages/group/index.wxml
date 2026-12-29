@@ -5,7 +5,7 @@
       <sm-icon name="arrow-left" size="21"/>
     </button>
     <button class="sm-current-title grow" bindtap="openInfo" disabled="{{!match}}" hover-class="sm-pressed" aria-label="查看对接资料">
-      <view class="name">{{match ? match.listing.title : (mode === 'direct' ? '买卖直聊' : '三方沟通')}}</view>
+      <view class="name">{{match ? match.listing.title : (mode === 'direct' ? '买卖直聊' : '双方沟通')}}</view>
       <view class="sm-down"><sm-icon name="chevron-right" size="15" tone="muted"/></view>
     </button>
     <button class="sm-menu" bindtap="refresh" disabled="{{loading || busy}}" aria-label="刷新群聊" hover-class="sm-pressed">
@@ -27,14 +27,14 @@
     <button wx:if="{{canReportDeal && !dealView}}" class="sm-button sm-text-button sm-small" bindtap="openDealSheet" disabled="{{busy}}">登记成交</button>
   </view>
 
-  <sm-state wx:if="{{loading}}" class="sm-fill" label="{{mode === 'direct' ? '正在打开买卖直聊' : '正在打开三方群聊'}}"/>
+  <sm-state wx:if="{{loading}}" class="sm-fill" label="{{mode === 'direct' ? '正在打开买卖直聊' : '正在打开沟通会话'}}"/>
   <sm-state wx:elif="{{error && !match}}" class="sm-fill" kind="error" label="{{error}}" action="重新加载" bindretry="refresh"/>
 
   <block wx:elif="{{match}}">
     <view wx:if="{{!canScheduleMeetup}}" class="sm-muted group-notice">房源已停止公开，无法新增、确认或改期。</view>
     <scroll-view class="messages" scroll-y scroll-into-view="{{scrollInto}}" scroll-with-animation enhanced>
       <view wx:if="{{canScheduleMeetup && !messages.length && !meetups.length}}" class="group-empty sm-muted">
-        {{mode === 'direct' ? '买卖直聊已开通，可直接沟通房源细节，或点左下角发起实地看房确认。' : '三方沟通已开通，可以直接沟通房源细节，或点左下角发起见面/看房确认。'}}
+        {{mode === 'direct' ? '买卖直聊已开通，可直接沟通房源细节，或点左下角发起实地看房确认。' : '沟通已开通，可以直接沟通房源细节，或点左下角发起见面/看房确认。'}}
       </view>
 
       <view wx:for="{{messages}}" wx:key="id" class="group-msg {{item.kind === 'meetup_notice' ? 'is-notice' : item.mine ? 'is-mine' : 'is-peer'}}">
@@ -136,7 +136,7 @@
         <button wx:if="{{canScheduleMeetup}}" class="sm-button sm-icon-button sm-secondary" bindtap="openCreateMeetup" disabled="{{busy}}" aria-label="发起见面确认" hover-class="sm-pressed">
           <sm-icon name="calendar-days" size="19"/>
         </button>
-        <textarea value="{{text}}" focus="{{editDraft}}" bindblur="blurDraft" bindinput="inputText" bindkeyboardheightchange="keyboard" placeholder="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" aria-label="{{mode === 'direct' ? '在买卖直聊里发消息' : '在三方群里发消息'}}" maxlength="1000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
+        <textarea value="{{text}}" focus="{{editDraft}}" bindblur="blurDraft" bindinput="inputText" bindkeyboardheightchange="keyboard" placeholder="{{mode === 'direct' ? '在买卖直聊里发消息' : '输入沟通消息'}}" aria-label="{{mode === 'direct' ? '在买卖直聊里发消息' : '输入沟通消息'}}" maxlength="1000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}"/>
         <button class="sm-button sm-button-primary sm-icon-button" bindtap="send" disabled="{{busy || !text}}" aria-label="发送消息" hover-class="sm-pressed">
           <sm-icon name="arrow-up" tone="inverse" size="20"/>
         </button>
@@ -144,7 +144,7 @@
     </view>
   </block>
 
-  <sm-sheet open="{{infoOpen}}" title="{{mode === 'direct' ? '买卖直连资料' : '三方对接资料'}}" busy="{{busy}}" bindclose="closeInfo">
+  <sm-sheet open="{{infoOpen}}" title="{{mode === 'direct' ? '买卖直连资料' : '对接资料'}}" busy="{{busy}}" bindclose="closeInfo">
     <scroll-view class="sheet-scroll" scroll-y>
       <view wx:if="{{match}}" class="sheet-pad">
         <view class="sm-summary">

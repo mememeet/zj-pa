@@ -29,6 +29,8 @@ export class PiCloudRuntime implements AgentRuntime {
       thinkingMode?: "enabled" | "disabled";
       reasoningEffort?: "low" | "high" | "max";
       requireToolUse?: boolean;
+      /** Enable provider-native built-in web search (e.g. Kimi $web_search) when configured on the connection. */
+      webSearch?: boolean;
     } = {},
   ) {}
   describe() {
@@ -106,6 +108,55 @@ export class PiCloudRuntime implements AgentRuntime {
         };
       },
     }));
+    if (this.options.webSearch) {
+      tools.push({
+        name: "web_search",
+        label: "联网搜索",
+        description:
+          "用于信息检索的网络搜索，查找公开楼盘背景、开发商、物业、交房进展、周边配套与公开政策资料。",
+        parameters: {
+          type: "object",
+          properties: {
+            query: {
+              type: "string",
+              description: "公开检索关键词，严禁包含私人预算、卖家底价、手机号或私聊内容",
+            },
+            classes: {
+              type: "array",
+              items: {
+                type: "string",
+                enum: [
+                  "all",
+                  "academic",
+                  "social",
+                  "library",
+                  "finance",
+                  "code",
+                  "ecommerce",
+                  "medical",
+                ],
+              },
+              description: "可选搜索领域，默认 all",
+            },
+          },
+          required: ["query"],
+          additionalProperties: false,
+        },
+        replay: "safe",
+        executionMode: "sequential",
+        execute: async (executionId, args) => {
+          const value = await execute(
+            "web_search",
+            (args as Record<string, unknown>) || {},
+            executionId,
+          );
+          return {
+            content: [{ type: "text", text: JSON.stringify(value ?? null) }],
+            details: undefined,
+          };
+        },
+      });
+    }
     agent = new Agent({
       initialState: { model, tools, systemPrompt: request.instructions, thinkingLevel: "off" },
       getApiKey: () => request.model.apiKey,

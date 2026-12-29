@@ -1,15 +1,16 @@
 import { boot, bootstrap, call, openAsset, submitContactFeedback, toast } from "../../lib/api";
 import type { shareDocument } from "../../lib/buyer-details";
-import { buyerView, propertyChoice, sharePreview } from "../../lib/buyer-details";
+import { propertyChoice } from "../../lib/buyer-details";
 import type { Action, Field } from "../../lib/details";
 import { Details } from "../../lib/details";
+import type { CompareSummary } from "../../lib/details/market-evidence";
 import { feedback } from "../../lib/feedback";
-import { intakeSummary } from "../../lib/intake";
 import { districtsForCity, isValidMainlandPhone } from "../../lib/regions";
 import { sellerPreview } from "../../lib/seller-home";
 import { formPickerMethods } from "./form-pickers";
-import { calculateMortgage, loanAmount, mortgageFields } from "./mortgage";
-import { galleryTabs, propertyMediaMethods } from "./property-media";
+import { calculateMortgage, loanAmount, mortgageFields, sanitizeMortgageInput } from "./mortgage";
+import { sheetPresentation } from "./presentation";
+import { propertyMediaMethods } from "./property-media";
 
 Component({
   options: { styleIsolation: "apply-shared" },
@@ -83,6 +84,13 @@ Component({
     downPayment: "",
     monthly: "",
     mortgageError: "",
+    altOfferOpen: false,
+    altOfferTotal: "",
+    altOfferDown: "",
+    altOfferMonthly: "",
+    altOfferDelta: "",
+    altOfferError: "",
+    compareSummary: null as CompareSummary | null,
     compareTitles: [],
     selectionCount: 0,
     canCompare: false,
@@ -211,7 +219,9 @@ Component({
             ? () => this.triggerEvent("editintake")
             : undefined;
         view.sellerCompare =
-          t?.assistant.role === "seller" ? () => this.triggerEvent("sellercompare") : undefined;
+          t?.assistant.role === "seller"
+            ? (target) => this.triggerEvent("sellercompare", target)
+            : undefined;
         view.chooseProperty = (property) => {
           if (generation === this._generation && view === this._view)
             this.triggerEvent("chooseproperty", property);
@@ -301,7 +311,7 @@ Component({
               id === "broker"
                 ? {
                     ...prep,
-                    note: "上传产权证审核通过后，即可开启同城经纪人可见或定向委托代卖。",
+                    note: "核对基本信息并上架后，即可开启同城经纪人可见或定向委托代卖（产权证可在对接前再补充核验）。",
                   }
                 : prep,
             );
@@ -333,131 +343,7 @@ Component({
     },
     paint() {
       const view = this._view;
-      const gallery = (view as Details).rows.filter((x) => x.kind === "image" && x.image);
-      const photoTabs = galleryTabs(gallery);
-      const rows = (view as Details).rows.filter((x) => x.kind !== "image" || x === gallery[0]);
-      const routeItems = (
-        view.kind === "compare" || view.kind === "propertyMap"
-          ? (view as Details).compared()
-          : view.kind === "listing" && view.detail && !view.id.startsWith("published:")
-            ? [view.detail]
-            : []
-      ).map((item: import("@rakazo/contracts/soulmate-client").CatalogItem) => {
-        const v = buyerView(item);
-        return {
-          ord: v.ord,
-          title: v.title,
-          price: v.price,
-          tier: v.tier,
-          station: v.station || "",
-          city: item.city || view.filters?.city || view.thread?.propertyCards?.applied?.city || "",
-          marker: v.marker || null,
-        };
-      });
-      const current = view.filters?.searchMessageId
-        ? (view as Details).thread?.lastSearch
-        : undefined;
-      const fields = current?.fields;
-      this.setData({
-        title: view.title,
-        selectionCount: view.selection.size,
-        canCompare: view.kind === "properties" && view.candidates().length > 1,
-        routeItems,
-        mapFocus: this._mapFocus,
-        destination: view.thread?.propertyCards?.metroTarget || "",
-        gallery,
-        albumOpen: false,
-        photoTabs,
-        photoGroup: "全部",
-        rows,
-        stickyAction: (view as Details).stickyAction,
-        stickySecondaryAction: (view as Details).stickySecondaryAction,
-        currentKind: view.kind,
-        currentCase:
-          view.kind === "case" &&
-          (view as Details).thread?.journeys.cases.some(
-            (c) => c.id === view.id && c.status === "connected" && c.data.conversation_open,
-          )
-            ? view.id
-            : "",
-        newHomeItem:
-          ["listing", "selected", "verify"].includes(view.kind) &&
-          view.detail?.kind === "new_home_product"
-            ? view.detail.key
-            : "",
-        newHomeInbox:
-          (view.kind === "broker" && view.thread?.business.broker?.status === "approved") ||
-          (["demand", "properties"].includes(view.kind) && view.thread?.assistant.role === "buyer"),
-        canShare: !!sharePreview(view),
-        loading: false,
-        canBack: !!this._stack.length,
-        filtersOpen: !view.filters?.city,
-        filterSummary: view.filters
-          ? [
-              view.filters.city +
-                (view.filters.district ||
-                  (!view.filters.overrideLocation && current?.districts?.join("、")) ||
-                  ""),
-              current?.kind === "new_home_product"
-                ? "新房"
-                : current?.kind === "resale_listing"
-                  ? "二手房"
-                  : "",
-              view.filters.query,
-              current
-                ? [fields?.rooms, fields?.size, fields?.budget].filter(Boolean).join(" · ")
-                : view.thread && intakeSummary(view.thread).criteria,
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : "",
-        filter: view.filters || {
-          city: view.thread?.assistant.facts?.city || "",
-          district: "",
-          query: "",
-        },
-        filterAreas: districtsForCity(
-          view.filters?.city || view.thread?.assistant.facts?.city || "上海",
-        ),
-      });
-      if (view.kind === "compare") {
-        const items = (view as Details).compared().map(buyerView);
-        const compareRows = [
-          { label: "参考总价", values: items.map((x) => x.price) },
-          ...(items.some((x) => x.tier)
-            ? [
-                {
-                  label: "匹配情况",
-                  values: items.map(
-                    (x) => [x.tier, x.note || x.basis].filter(Boolean).join(" · ") || "待核实",
-                  ),
-                },
-              ]
-            : []),
-          { label: "建筑面积", values: items.map((x) => x.area) },
-          { label: "户型", values: items.map((x) => x.rooms) },
-          { label: "位置", values: items.map((x) => x.address || "待核实") },
-          {
-            label: "地铁参考",
-            values: items.map((x) => x.metro),
-          },
-          {
-            label: "类型",
-            values: items.map((x) => x.kind + (!x.tier && x.pending ? " · 条件待核实" : "")),
-          },
-        ];
-        this.setData({
-          compareTitles: rows
-            .filter((r) => r.kind === "property")
-            .map((r) => ({
-              title: r.label,
-              key: r.actionKey,
-              image: r.image || "",
-              selectionKey: r.selectionKey,
-            })),
-          compareRows,
-        });
-      }
+      this.setData(sheetPresentation(view, this._mapFocus, !!this._stack.length));
       if (view.kind === "mortgage") this.prepareMortgage(view);
     },
     scroll(e: WechatMiniprogram.ScrollViewScroll) {
@@ -839,7 +725,6 @@ Component({
             contactBlockId: (e as { contactBlockId?: string })?.contactBlockId || "",
             loading: false,
           });
-          if (!this.data.form) feedback(message, "error");
         }
       } finally {
         if (generation === this._generation) this.setData({ busy: false, pendingKey: "" });
@@ -955,19 +840,94 @@ Component({
     },
     prepareMortgage(view: Details) {
       const last = this._stack[this._stack.length - 1];
-      this.setData(mortgageFields(view, last?.kind === "selected"));
+      const next = mortgageFields(view, last?.kind === "selected");
+      const baseTotal = Number(next.mortgage.total);
+      const suggestedAlt =
+        Number.isFinite(baseTotal) && baseTotal > 20 ? String(Math.round(baseTotal - 15)) : "";
+      this.setData({
+        ...next,
+        altOfferOpen: false,
+        altOfferTotal: suggestedAlt,
+        altOfferDown: "",
+        altOfferMonthly: "",
+        altOfferDelta: "",
+        altOfferError: "",
+      });
       this.calculate();
     },
     loanAmount,
     mortgageInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
       const key = e.currentTarget.dataset.key;
-      const mortgage = { ...this.data.mortgage, [key]: e.detail.value };
+      const clean = sanitizeMortgageInput(key, e.detail.value);
+      const mortgage = { ...this.data.mortgage, [key]: clean };
       if (key === "total") mortgage.amount = this.loanAmount(mortgage.total);
       this.setData({ mortgage });
       this.calculate();
+      return clean;
+    },
+    toggleAltOffer() {
+      const open = !this.data.altOfferOpen;
+      this.setData({ altOfferOpen: open });
+      if (open) this.calculateAltOffer();
+    },
+    altOfferInput(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
+      const clean = sanitizeMortgageInput("total", e.detail.value);
+      this.setData({ altOfferTotal: clean });
+      this.calculateAltOffer();
+      return clean;
+    },
+    calculateAltOffer() {
+      if (!this.data.altOfferOpen) return;
+      const altTotal = this.data.altOfferTotal;
+      if (!altTotal || Number(altTotal) <= 0) {
+        this.setData({
+          altOfferDown: "",
+          altOfferMonthly: "",
+          altOfferDelta: "",
+          altOfferError: "请输入方案 B 试算总价（万元）。",
+        });
+        return;
+      }
+      const alt = calculateMortgage(
+        {
+          total: altTotal,
+          amount: this.loanAmount(altTotal),
+          years: this.data.mortgage.years,
+          rate: this.data.mortgage.rate,
+        },
+        true,
+      );
+      if (alt.mortgageError) {
+        this.setData({
+          altOfferDown: "",
+          altOfferMonthly: "",
+          altOfferDelta: "",
+          altOfferError: alt.mortgageError,
+        });
+        return;
+      }
+      const baseMonthly = Number(this.data.monthly);
+      const altMonthly = Number(alt.monthly);
+      let altOfferDelta = "";
+      if (Number.isFinite(baseMonthly) && Number.isFinite(altMonthly)) {
+        const diff = Math.round(altMonthly - baseMonthly);
+        altOfferDelta =
+          diff === 0
+            ? "月供持平"
+            : diff > 0
+              ? `比方案 A 多约 ${diff} 元/月`
+              : `比方案 A 省约 ${Math.abs(diff)} 元/月`;
+      }
+      this.setData({
+        altOfferDown: alt.downPayment,
+        altOfferMonthly: alt.monthly,
+        altOfferDelta,
+        altOfferError: "",
+      });
     },
     calculate() {
       this.setData(calculateMortgage(this.data.mortgage, !!this.data.mortgageTitle));
+      if (this.data.altOfferOpen) this.calculateAltOffer();
     },
   },
 });

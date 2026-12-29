@@ -1,7 +1,11 @@
-.metro{border-top:1px solid var(--sm-line);border-bottom:1px solid var(--sm-line);margin:6px 0 14px;}
+.metro{border-top:1px solid var(--sm-line);border-bottom:1px solid var(--sm-line);margin:6px 0 12px;}
+.metro-overview{border:0;margin:0;}
 .metro-head,.query,.route,.leg{display:flex;width:100%;align-items:center;gap:9px;text-align:left;min-height:44px;}
-.metro-head{min-height:50px;font-weight:600;}
-.metro-body{padding:2px 0 14px;}
+.metro-head{min-height:48px;font-weight:600;}
+.metro-toggle-icon{display:flex;align-items:center;justify-content:center;width:28px;height:28px;transition:transform var(--motion-fast);}
+.metro-toggle-icon.is-open{transform:rotate(90deg);}
+.metro-body{padding:2px 0 10px;}
+.metro-overview .metro-body{padding:0 0 8px;}
 .origin,.query,.routes,.single,.map,.legs{margin-bottom:10px;}
 .query .sm-button{min-height:44px;flex:none;}
 .route{font-size:13px;min-height:54px;padding:7px 10px;border-radius:12px;line-height:1.5;}
@@ -11,16 +15,23 @@
 .map{display:block;width:100%;height:208px;border-radius:12px;overflow:hidden;}
 .leg,.single{font-size:13px;font-weight:550;}
 .line{color:var(--sm-deep);padding:3px 7px;background:var(--sm-mist);border-radius:6px;}
-.sm-caption{line-height:1.65;}
-.native{min-height:44px;font-size:13px;display:flex;align-items:center;gap:6px;color:var(--sm-deep);justify-content:center;width:100%;}
+.sm-caption{line-height:1.55;}
 .credits{width:100%;display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:10px;text-align:left;}
 .credits>text:last-child{color:var(--sm-deep);flex:none;}
 
+.map-house-list{display:flex;flex-direction:column;gap:4px;margin-bottom:12px;}
 .map-house,.map-summary,.map-number{display:flex;align-items:center;}
-.map-house{border-radius:12px;padding:0 6px 0 0;}
-.map-summary{text-align:left;font-size:13px;line-height:1.55;padding:9px 0;gap:5px;min-width:0;}
+.map-house{border-radius:12px;padding:0 8px 0 0;background:transparent;}
+.map-house.chosen{background:var(--sm-mist);}
+.map-summary{text-align:left;font-size:13px;line-height:1.5;padding:9px 0;gap:5px;min-width:0;background:transparent;}
 .house-name{font-size:15px;font-weight:600;overflow-wrap:anywhere;}
-.map-number{min-height:54px;width:44px;flex:none;justify-content:center;}
+.house-meta{font-size:13px;color:var(--sm-ink);margin-top:1px;}
+.map-number{min-height:50px;width:42px;flex:none;justify-content:center;background:transparent;}
 .map-number text{text-align:center;font-size:13px;font-weight:600;border-radius:50%;width:26px;line-height:26px;background:var(--sm-mist);color:var(--sm-deep);}
 .chosen .map-number text{color:var(--sm-mist);background:var(--sm-deep);}
 .overview-map{height:244px;}
+
+.metro-info-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:12px;background:var(--sm-mist);margin-top:4px;}
+.metro-info-note{flex:1;min-width:0;display:flex;align-items:flex-start;gap:6px;font-size:11px;line-height:1.45;color:var(--sm-muted);}
+.metro-info-note sm-icon{flex:none;margin-top:2px;}
+.metro-info-btn{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:99px;background:var(--sm-paper);border:1px solid var(--sm-line);color:var(--sm-deep);font-size:11px;font-weight:600;white-space:nowrap;}

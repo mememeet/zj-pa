@@ -42,7 +42,7 @@ export async function loadMandates(view: Details) {
     state.data = result;
 }
 
-function button(view: Details, item: MandateCommand): Button {
+function button(view: Details, item: MandateCommand, note?: string, primary = false): Button {
   const assistantId = view.thread!.assistant.id;
   const key = view.command(
     item.label,
@@ -65,6 +65,7 @@ function button(view: Details, item: MandateCommand): Button {
   );
   const action = view.actions.get(key)!;
   action.formId = item.key;
+  if (note) action.note = note;
   action.submitLabel =
     item.action === "accept"
       ? "确认接单"
@@ -72,8 +73,10 @@ function button(view: Details, item: MandateCommand): Button {
         ? "确认委托"
         : item.action === "recommendations"
           ? "确认设置"
-          : `确认${item.label}`;
-  return { key, label: item.label, destructive: item.destructive };
+          : item.label.startsWith("确认")
+            ? item.label
+            : `确认${item.label}`;
+  return { key, label: item.label, destructive: item.destructive, primary };
 }
 
 export function getBuyerMandateSource(view: Details) {
@@ -106,11 +109,38 @@ function principal(view: Details, s: Panel["sources"][number]) {
   const commands = seller
     ? model.actions
     : model.actions.filter((action) => action.action !== "recommendations");
-  const actions = commands.map((action) => button(view, action));
+  const targetLabel = seller ? "房源" : "找房需求";
+  const actions = commands.map((action) => {
+    const isPrimary = ["grant", "confirm", "confirmExclusive", "renewExclusive"].includes(
+      action.action,
+    );
+    const note =
+      action.action === "confirmExclusive" || action.action === "renewExclusive"
+        ? `服务对象：${preview}\n受托经纪人：${a?.name || "已选经纪人"}\n\n确认后，本条${targetLabel}将进入 72 小时独家跟进期，期间仅由该经纪人一对一跟进，到期不自动续期且可随时撤回。`
+        : action.action === "releaseExclusive"
+          ? `服务对象：${preview}\n\n撤回独家委托后，普通委托仍有效，你也可以继续接收其他合规跟进。`
+          : action.action === "confirm"
+            ? `待公开摘要：${preview}\n\n确认后将由${a?.name || "经纪人"}以“经纪人代发”方式展示给同城匹配对象。`
+            : action.action === "revoke"
+              ? `撤回对象：${preview}\n\n撤回后将停止该经纪人的代发与跟进授权，已有咨询与预约记录不受影响。`
+              : action.action === "recommendations"
+                ? `适用${targetLabel}：${preview}\n\n此设置仅控制是否接收同城经纪人推荐，不改变原有公开范围或已有委托。`
+                : action.action === "grant"
+                  ? `委托${targetLabel}：${preview}\n\n选择同城已认证经纪人及授权方式，确认后经纪人即可一对一为你服务。`
+                  : undefined;
+    return button(view, action, note, isPrimary);
+  });
   if (row) {
     // The thread snapshot can predate a post or revoke on this sheet.
     row.caption = [row.caption?.replace(/ · 经纪人代发$/, ""), caption].filter(Boolean).join(" · ");
-    row.actions = [...actions, ...(row.actions || [])];
+    // Place positive actions first, keep destructive actions (revoke / unlist) at the end.
+    const existing = row.actions || [];
+    const combined = [...actions, ...existing];
+    row.actions = [
+      ...combined.filter((x) => x.primary && !x.destructive),
+      ...combined.filter((x) => !x.primary && !x.destructive),
+      ...combined.filter((x) => x.destructive),
+    ];
   } else {
     if (a || s.inactiveId || actions.length) {
       view.rows.push({
@@ -141,13 +171,29 @@ function principal(view: Details, s: Panel["sources"][number]) {
 function broker(view: Details, items: Panel["work"]) {
   let group = "";
   for (const item of items) {
-    const heading = `${item.kind === "buyer" ? "代买" : "代卖"} · 客户 ${item.client}`;
+    const heading = `${item.kind === "buyer" ? "买家代买委托" : "卖家代卖委托"} · 客户 ${item.client}`;
     if (group !== heading) {
       group = heading;
       view.heading(heading);
     }
     const { preview, actions: commands } = brokerMandate(item);
-    const actions = commands.map((action) => button(view, action));
+    const hasAccept = commands.some((c) => c.action === "accept");
+    const actions = commands.map((action) => {
+      const isPrimary =
+        action.action === "accept" ||
+        (!hasAccept && (action.action === "post" || action.action === "prepare"));
+      const note =
+        action.action === "accept"
+          ? `委托内容：${preview}\n\n接单后，你可以一对一跟进该${item.kind === "buyer" ? "买家找房" : "卖家挂牌"}需求，并按授权为其整理与发布推介信息。`
+          : action.action === "prepare"
+            ? `委托内容：${preview}\n\n请选择一项最吸引对方的亮点作为卡片首行展示；${item.scope === "prepare" ? "提交后需由客户确认再公开。" : "整理完成后即可直接公开发布。"}`
+            : action.action === "post"
+              ? `即将发布摘要：${preview}\n\n发布后将标注“经纪人代发”，仅对同城匹配对象可见。`
+              : action.action === "resign"
+                ? `放弃委托对象：${preview}\n\n放弃后将结束本次服务授权，已有约看记录仍会保留。`
+                : undefined;
+      return button(view, action, note, isPrimary);
+    });
     // A matching case is navigable only when the journey snapshot already
     // grants access to this broker, independently of the mandate.
     for (const c of view.thread!.journeys.cases as CaseSnapshot[]) {
@@ -172,12 +218,17 @@ function broker(view: Details, items: Panel["work"]) {
 }
 
 function previousService(view: Details, history: Panel["history"]) {
-  for (const item of history || []) {
-    const e = item.exclusive;
-    const broker = view.kind === "broker";
+  const broker = view.kind === "broker";
+  const visible = (history || []).filter((item) => {
     const demand = view.thread?.business.demand;
     const listing = view.thread?.business.list?.find((l) => l.id === item.source);
-    if (!broker && !(view.kind === "demand" ? demand?.id === item.source : listing)) continue;
+    return broker || (view.kind === "demand" ? demand?.id === item.source : !!listing);
+  });
+  if (!visible.length) return;
+  if (broker) view.heading("历史委托");
+  for (const item of visible) {
+    const e = item.exclusive;
+    const listing = view.thread?.business.list?.find((l) => l.id === item.source);
     const label = listing?.title || (item.kind === "buyer" ? "找房需求" : "挂牌房源");
     const actions = pastMandate(item, broker, label).map((action) => button(view, action));
     view.rows.push({
@@ -190,25 +241,31 @@ function previousService(view: Details, history: Panel["history"]) {
   }
 }
 
-export function renderMandates(view: Details) {
+export function renderBrokerHistoryAndMarket(view: Details) {
+  const panel = panels.get(view);
+  if (!panel?.data || panel.bot !== view.thread?.assistant.id) return;
+  if (view.kind !== "broker" || view.thread.business.broker?.status !== "approved") return;
+  previousService(view, panel.data.history);
+  const market = panel.data.market || [];
+  if (market.length) view.heading("同城卖家开放的房源");
+  for (const [index, home] of market.entries())
+    view.rows.push({
+      key: "market-" + index,
+      kind: "record",
+      label: mandateSummary(home),
+      badge: "仅供查看",
+      caption: "卖家已开放同城查看，如需进一步服务请由卖家在房源页发起委托代卖。",
+    });
+}
+
+export function renderMandates(view: Details, options?: { splitHistoryAndMarket?: boolean }) {
   const panel = panels.get(view);
   if (!panel?.data || panel.bot !== view.thread?.assistant.id) return;
   const { sources, work, requests } = panel.data;
   if (view.kind === "broker") {
     if (view.thread.business.broker?.status !== "approved") return;
     broker(view, work);
-    previousService(view, panel.data.history);
-    const market = panel.data.market || [];
-    if (market.length) view.heading("同城卖家开放的房源");
-    for (const [index, home] of market.entries())
-      view.rows.push({
-        key: "market-" + index,
-        kind: "record",
-        label: mandateSummary(home),
-        badge: "仅供查看",
-        caption:
-          "卖家已开放同城查看，是否接收推荐由卖家另行选择。可推荐的组合见经纪服务对话中的匹配建议。",
-      });
+    if (!options?.splitHistoryAndMarket) renderBrokerHistoryAndMarket(view);
     return;
   }
   if (!["demand", "seller"].includes(view.kind)) return;

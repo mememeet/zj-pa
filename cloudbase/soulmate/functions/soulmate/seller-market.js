@@ -39,11 +39,20 @@ async function dispatch(owner, op, arg, requestId, rpc) {
     case "compare":
     case "correct":
       break;
+    case "deed":
+      if (
+        typeof arg.evidenceRef !== "string" ||
+        !arg.evidenceRef.trim() ||
+        arg.evidenceRef.trim().length > 200
+      )
+        invalid();
+      input.evidenceRef = arg.evidenceRef.trim();
+      break;
     default:
       invalid();
   }
   if (Object.keys(arg).some((key) => !Object.hasOwn(input, key))) invalid();
-  const write = arg.action === "visibility" || arg.action === "correct";
+  const write = arg.action === "visibility" || arg.action === "correct" || arg.action === "deed";
   if (write && !id(requestId)) invalid();
   return rpc(owner, op, input, write ? requestId : null);
 }

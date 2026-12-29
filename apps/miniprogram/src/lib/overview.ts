@@ -57,6 +57,17 @@ export function clearOverview() {
       wx.removeStorageSync(key);
 }
 export async function routeOverview(result: OverviewResult, replace = false) {
+  if (result.kind === "space" && result.domain) {
+    if (result.text) {
+      wx.setStorageSync(`soulmate:space_handoff:${result.domain}`, {
+        text: result.text,
+      });
+    }
+    const options = { url: `/pages/space/index?domain=${encodeURIComponent(result.domain)}` };
+    if (replace) await wx.redirectTo(options);
+    else await wx.navigateTo(options);
+    return;
+  }
   if (result.kind !== "route" || !result.assistantId) return;
   if (result.text)
     wx.setStorageSync(`soulmate:handoff:${result.assistantId}`, {

@@ -202,8 +202,22 @@ function sellerForm(state, message) {
     return {
       text: draft ? "房屋信息没有变化，仍仅自己可见。" : "请填写一项房屋信息或添加房屋附件。",
     };
+  const merged = { ...old, ...data };
+  const missing = [];
+  if (!merged.community) missing.push("小区/地址");
+  if (!merged.size) missing.push("面积");
+  if (!merged.rooms) missing.push("户型");
+  if (!merged.floor) missing.push("楼层");
+  if (!merged.askingWan && !merged.netWan) missing.push("挂牌或到手价");
+  if (!merged.photoAssetIds?.length) missing.push("实拍照片");
+  const tip =
+    missing.length >= 2
+      ? `\n如果方便补充${missing.slice(0, 3).join("、")}等更多卖房信息给到小安（直接语音说也可以），小安可以帮你更快找到合适的买家哦。`
+      : "";
   return {
-    text: "已保存到「我的房屋」（仅自己可见）。\n下一步可点下方卡片或顶部「卖房知己 → 我的房屋」补充细节、查看同城参考，或提交产权证挂牌 / 委托经纪人。",
+    text:
+      "已保存到「我的房屋」（仅自己可见）。\n下一步可点下方卡片或顶部「卖房知己 → 我的房屋」查看站内参考价并立即上架（产权证可在双方对接或交易前再补充核验）。" +
+      tip,
     sellerHome,
   };
 }
@@ -228,17 +242,32 @@ function reviewedHome(input) {
           typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id),
       ) ||
       Object.keys(data).some(
-        (key) => !["identity_confirmed", "rights_confirmed", "share_confirmed"].includes(key),
+        (key) =>
+          ![
+            "identity_confirmed",
+            "rights_confirmed",
+            "share_confirmed",
+            "buyer_agent_confirmed",
+          ].includes(key),
       )
     )
       throw new PublicError("请重新选择要随挂牌公开的房屋照片。");
   }
   const fields = {};
-  for (const key of ["title", "city", "area", "rooms", "facts", "evidence_ref"]) {
+  for (const key of ["title", "city", "area", "rooms", "facts"]) {
     const v = review[key];
     if (typeof v !== "string" || !v.trim() || v.length > (key === "facts" ? 1000 : 100))
-      throw new PublicError("请补全挂牌信息和核验资料。");
+      throw new PublicError("请补全基本挂牌信息。");
     fields[key] = v.trim();
+  }
+  if (
+    review.evidence_ref !== undefined &&
+    review.evidence_ref !== null &&
+    String(review.evidence_ref).trim()
+  ) {
+    const ev = String(review.evidence_ref).trim();
+    if (ev.length > 200) throw new PublicError("核验资料长度超出限制。");
+    fields.evidence_ref = ev;
   }
   if (!Number.isFinite(review.price) || review.price <= 0 || review.price >= 100000000)
     throw new PublicError("请填写对外挂牌价。");

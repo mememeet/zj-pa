@@ -14,7 +14,7 @@ import { confirmedSummary } from "./assistant-summary";
 import { loadBrokerReviews, renderBrokerReviews } from "./broker-intake";
 import { brokerRoleLabel, certTypeLabel, returnFieldLabels } from "./broker-onboarding";
 import type { BuyerCard, propertyChoice } from "./buyer-details";
-import { buyerNames, buyerView, listingCard, renderBuyer } from "./buyer-details";
+import { buyerNames, listingCard, renderBuyer } from "./buyer-details";
 import { available, calendarPermission, renderConnectors } from "./connectors";
 import { creditAppealAction, formatCreditScore } from "./credit";
 import type { CaseSnapshot } from "./detail-case";
@@ -33,12 +33,21 @@ import {
   renderOverviewPermissions,
   renderProgressDirect,
 } from "./detail-settings";
-import { beijingTime, names, status, titles } from "./detail-values";
+import { beijingTime, linkIcons, names, status, titles } from "./detail-values";
+import { detailShareText } from "./details/share-text";
 import type { Action, DetailClient, Field, Row } from "./details/types";
 import { intakeSummary } from "./intake";
-import { findMandateListing, hasMandateWork, loadMandates, renderMandates } from "./mandates";
-import { propertyView } from "./property-cards";
-import { renderSeller, sellerCard } from "./seller-home";
+import {
+  findMandateListing,
+  hasMandateWork,
+  loadMandates,
+  renderBrokerHistoryAndMarket,
+  renderMandates,
+} from "./mandates";
+import type { SellerCompareTarget, SellerComparison } from "./seller-home";
+import { renderSeller, sellerCard, sellerCompareTargets } from "./seller-home";
+import type { SpaceListResponse, SpaceRoomDetail } from "./space/true-self-space";
+import { renderSpaceRoom, renderTrueSelfSpace } from "./space/true-self-space";
 
 export type { Action, DetailClient, Field, Row } from "./details/types";
 
@@ -68,8 +77,12 @@ export class Details {
   overview: OverviewState | undefined;
   creditProfile: CreditProfile | undefined;
   identityInfo: IdentityInfo | undefined;
+  sellerComparison: SellerComparison | null = null;
+  sellerSimulation: { key: string; summary: string } | null = null;
+  spaceState: SpaceListResponse | null = null;
+  spaceRoomState: SpaceRoomDetail | null = null;
   directInfo?: DirectInfo;
-  sellerCompare?: () => void;
+  sellerCompare?: (target?: SellerCompareTarget) => void;
   onDirectChange?: (sellerVisible: boolean) => void;
   showCharter = false;
   charterRule = 0;
@@ -126,25 +139,8 @@ export class Details {
   }
   link(label: string, kind: string, id?: string) {
     const key = this.action(label, () => this.navigate(kind, id));
-    const icons: Record<string, string> = {
-      memories: "brain",
-      appearance: "palette",
-      notifications: "clock",
-      connections: "grid-2x2",
-      models: "plug",
-      assets: "file-text",
-      credit: "shield-check",
-      identity: "user-round",
-      systemMessages: "bell",
-      overviewPermissions: "check-check",
-      demand: "house",
-      properties: "grid-2x2",
-      seller: "building-2",
-      broker: "briefcase-business",
-      mortgage: "house",
-    };
     const row = this.rows.find((r) => r.key === key);
-    if (row) row.icon = icons[kind];
+    if (row) row.icon = linkIcons[kind];
   }
   heading(text: string) {
     this.row("heading", text);
@@ -254,6 +250,25 @@ export class Details {
       this.board = await this.read<BrokerBoardItem[]>("business", "board");
     if (kind === "brokerReviews" && this.boot.brokerReviewer) await loadBrokerReviews(this);
     if (this.thread && ["broker", "seller", "demand"].includes(kind)) await loadMandates(this);
+    this.sellerComparison = null;
+    this.sellerSimulation = null;
+    if (this.thread && kind === "seller") {
+      // Only auto-prefetch when there is a single unambiguous home with a confirmed public price.
+      const targets = sellerCompareTargets(this.thread);
+      const target = targets.length === 1 ? targets[0] : null;
+      if (target) {
+        try {
+          const { meta: _meta, ...rpcTarget } = target;
+          this.sellerComparison = await this.client.call<SellerComparison>("sellerMarket", {
+            assistantId: this.thread.assistant.id,
+            action: "compare",
+            ...rpcTarget,
+          });
+        } catch {
+          this.sellerComparison = null;
+        }
+      }
+    }
     if (kind === "overviewPermissions")
       this.overview = await this.client.call<OverviewState>("overviewState");
     if (kind === "credit") {
@@ -272,6 +287,15 @@ export class Details {
     }
     if (kind === "systemMessages") {
       this.setInbox(await this.client.call<SystemMessagesResponse>("systemMessages"));
+    }
+    if (kind === "trueSelfSpace") {
+      this.spaceState = await this.client.call<SpaceListResponse>("space", { action: "list" });
+    }
+    if (kind === "spaceRoom" && id) {
+      this.spaceRoomState = await this.client.call<SpaceRoomDetail>("space", {
+        action: "roomMessages",
+        roomId: id,
+      });
     }
     this.render();
   }
@@ -677,6 +701,8 @@ export class Details {
       return;
     }
     if (this.kind === "my") return renderAccount(this);
+    if (this.kind === "trueSelfSpace") return renderTrueSelfSpace(this);
+    if (this.kind === "spaceRoom") return renderSpaceRoom(this);
     if (this.kind === "appearance") return renderAppearance(this);
     if (this.kind === "notifications") return renderNotifications(this);
     if (this.kind === "connections" || this.kind === "connector") return renderConnectors(this);
@@ -703,11 +729,17 @@ export class Details {
       const roleTitle = { buyer: "买房知己", seller: "卖房知己", broker: "经纪服务" }[
         t.assistant.role
       ];
-      this.heading(t.assistant.name || roleTitle);
-      if (t.assistant.name && t.assistant.name !== roleTitle) this.text(roleTitle);
+      const summary = t.assistant.role === "buyer" ? confirmedSummary(t.assistant, d?.fields) : "";
+      this.rows.push({
+        key: "progress-hero",
+        kind: "summary",
+        caption: roleTitle,
+        label: t.assistant.name || roleTitle,
+        value:
+          summary ||
+          (t.assistant.role === "buyer" ? "可随时查看需求或浏览匹配房源" : "当前事项概览"),
+      });
       if (t.assistant.role === "buyer") {
-        const summary = confirmedSummary(t.assistant, d?.fields);
-        if (summary) this.row("fact", "已确认条件", summary);
         if (summary || d) this.link("我的购房需求", "demand");
         this.link("查看房源", "properties");
         renderProgressDirect(this);
@@ -721,22 +753,14 @@ export class Details {
         this.heading(archived ? "已结束的事项" : "进行中的事项");
         for (const c of group) this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
       }
-      if (!cases.length)
+      if (!cases.length) {
+        this.heading("事项进展");
         this.text(
           t.assistant.role === "broker"
             ? "还没有已接手的事项。查看经纪服务，核对客户授权。"
-            : "新的安家进展会整理在这里。",
+            : "暂无约看或对接记录，新的安家进展会整理在这里。",
         );
-      this.button(
-        "另开买房或卖房事项",
-        async () => {
-          await wx.navigateTo({ url: "/pages/create/index" });
-        },
-        [],
-        undefined,
-        "plus",
-        "outline",
-      );
+      }
       return;
     }
     if (this.kind === "propertyMap") return;
@@ -777,7 +801,7 @@ export class Details {
             .filter(Boolean)
             .join(" · "),
         });
-        if (broker.review_note) {
+        if (broker.review_note && broker.status !== "approved") {
           this.rows.push({
             key: "broker-review-note",
             kind: "record",
@@ -797,6 +821,65 @@ export class Details {
               .join("\n"),
           });
         }
+        if (broker.status === "approved") {
+          const empty = !this.board.length && !hasMandateWork(this);
+          const howToAssign =
+            "买家可在找房条件中选择「委托代买」，卖家可在在售房源中选择「委托代卖」并指定你服务。";
+          if (empty) this.text(`当前暂无待处理委托或找房需求。${howToAssign}`);
+          // Active mandates first so brokers immediately see actionable work on screen 1.
+          renderMandates(this, { splitHistoryAndMarket: true });
+          if (this.board.length) {
+            this.heading("同城公开找房需求（可申请跟进）");
+            for (const item of this.board) {
+              const badge = item.assigned
+                ? "已接手"
+                : item.offered
+                  ? "已申请，等待买家确认"
+                  : "可申请";
+              const summaryText = Object.values(item.summary || {}).join(" · ");
+              const apply =
+                item.assigned || item.offered
+                  ? undefined
+                  : this.command(
+                      "申请跟进需求",
+                      async () => {
+                        await this.business(
+                          "business",
+                          "offer",
+                          { handoff: item.id },
+                          "申请跟进需求",
+                        );
+                        item.offered = true;
+                      },
+                      [],
+                      "我确认申请跟进这条找房需求，待买家确认委托后提供一对一服务。",
+                    );
+              if (apply) {
+                const action = this.actions.get(apply);
+                if (action) {
+                  action.note = `买家找房条件：${summaryText}\n\n提交申请后，买家会在找房页看到你的执业名片；待买家确认委托后，即可开展一对一跟进服务。`;
+                  action.submitLabel = "确认申请跟进";
+                }
+              }
+              this.rows.push({
+                key: `board-${item.id}`,
+                kind: "record",
+                label: summaryText || "同城客户找房需求",
+                badge,
+                actions: apply ? [{ key: apply, label: "申请跟进", primary: true }] : [],
+              });
+            }
+          }
+          if (t.journeys.cases.length) {
+            this.heading("跟进事项");
+            for (const c of t.journeys.cases)
+              this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
+          }
+          renderBrokerHistoryAndMarket(this);
+        }
+
+        // Put static qualification archive & tools below active work for approved brokers.
+        if (broker.status === "approved") this.heading("执业档案与工具");
         const facts: Record<string, string> = {};
         if (broker.id_card_masked) facts["实名身份证"] = broker.id_card_masked;
         if (broker.cert_no)
@@ -807,20 +890,19 @@ export class Details {
           const autoApproved =
             (broker.verification as { auto_approved?: boolean })?.auto_approved === true;
           const checkMap: Record<string, string> = {
-            passed: autoApproved ? "实名与执业自动核验通过" : "机审初核通过",
-            warning: autoApproved ? "实名与执业核验通过" : "机审初核通过（需人工重点复核）",
-            failed: "机审初核存在拦截项",
+            passed: autoApproved ? "实名与执业自动核验通过" : "核验通过",
+            warning: autoApproved ? "实名与执业核验通过" : "初核通过（人工复核）",
+            failed: "初核存在拦截项",
           };
           facts["核验状态"] =
             checkMap[broker.verification.overall_status] || broker.verification.overall_status;
         }
+        if (broker.review_note && broker.status === "approved")
+          facts["审核说明"] = broker.review_note;
         if (broker.submission_count && broker.submission_count > 1)
           facts["提交轮次"] = `第 ${broker.submission_count} 次提交`;
         if (Object.keys(facts).length) this.facts(facts);
         if (broker.status === "approved") {
-          const empty = !this.board.length && !hasMandateWork(this);
-          const howToAssign =
-            "买家可从找房条件中选择「委托代买」，卖家可从在售房源中选择「委托代卖」，再指定你并确认委托范围。";
           this.rows.push({
             kind: "checklist",
             key: "service-check",
@@ -829,22 +911,33 @@ export class Details {
               "先核对客户授权、预算上限、意向区域和必要条件。授权撤回后，停止相应的分享和代办。",
               "二手房带看\n核对小区、具体房源、挂牌总价和实际房况，向业主核实产权、抵押租赁情况和可入户时段。",
               "新房接待\n核对报备授权、项目、分期、楼栋和房号。分清起价与单套报价、样板间与合同交付标准、规划与现状。",
-              "可用时段仅供协商。参加人确认时间和地点后，约看才成立。记下待核实事项和下次反馈日期。",
-              ...(empty ? [] : [howToAssign]),
+              "可用时段仅供协商。双方确认时间和地点后，约看才成立。记下待核实事项和下次反馈日期。",
             ].join("\n\n"),
           });
-          if (empty) this.text(`暂时没有可跟进的授权需求。${howToAssign}`);
         }
-      } else if (info.started)
-        this.text(
-          [info.serviceLocation, info.service.name, info.service.organization]
-            .filter(Boolean)
-            .join(" · "),
-        );
+      } else {
+        const draftLine = [info.serviceLocation, info.service.name, info.service.organization]
+          .filter(Boolean)
+          .join(" · ");
+        this.rows.push({
+          key: "broker-onboarding-guide",
+          kind: "summary",
+          caption: "个人经纪人入驻",
+          label: "2 步开通接单资格",
+          value: draftLine
+            ? `已填草稿：${draftLine}。完成实名与执业资格证提交，经平台审核通过后即可承接买家代买与卖家代卖委托。`
+            : "完成个人实名与执业资格证提交，经平台审核通过后，即可承接买家代买与卖家代卖委托。",
+        });
+        this.facts({
+          "第 1 步": "个人实名认证（全角色通用，无需重复认证）",
+          "第 2 步": "选择服务城市并上传房地产经纪执业资格证",
+          开通后可做: "接收买家代买委托、卖家代卖委托及跟进同城公开找房需求",
+        });
+      }
       if (info.editable || broker?.status === "approved") {
         const isApproved = broker?.status === "approved";
         const applyKey = this.button(
-          isApproved ? "变更服务城市" : broker ? "补正并重新提交" : "开始实名入驻认证",
+          isApproved ? "变更服务城市" : broker ? "补正并重新提交" : "开始入驻认证",
           async () => {},
           [],
           undefined,
@@ -857,34 +950,6 @@ export class Details {
           action.submitLabel = broker ? "重新提交审核" : "提交审核";
         }
       }
-      if (broker?.status === "approved") this.showMandates();
-      if (broker?.status === "approved")
-        for (const item of this.board) {
-          const badge = item.assigned ? "已接手" : item.offered ? "已申请，等买家选择" : "";
-          const apply = badge
-            ? undefined
-            : this.command(
-                "申请跟进需求",
-                async () => {
-                  await this.business("business", "offer", { handoff: item.id }, "申请跟进需求");
-                  item.offered = true;
-                },
-                [],
-                "我确认申请跟进这条需求，等待买家选择。申请不会发出房源推荐。",
-              );
-          this.rows.push({
-            key: `board-${item.id}`,
-            kind: "record",
-            label: "客户找房需求",
-            body: Object.values(item.summary || {}).join(" · "),
-            badge,
-            actions: apply ? [{ key: apply, label: "申请跟进" }] : [],
-          });
-        }
-      if (broker?.status === "approved" && t.journeys.cases.length) {
-        this.heading("跟进事项");
-        for (const c of t.journeys.cases) this.link(`${c.title} · ${caseStatus(c)}`, "case", c.id);
-      }
       return;
     }
     if (this.kind === "case") {
@@ -894,7 +959,18 @@ export class Details {
     }
   }
   candidates(): BuyerCard[] {
-    return [...this.catalog, ...this.pending, ...this.similar, ...this.listings.map(listingCard)];
+    const sortImagesFirst = <T extends { cover_url?: string; media?: { url?: string }[] }>(
+      list: T[],
+    ) => [
+      ...list.filter((x) => Boolean(x.cover_url || x.media?.some((m) => m.url))),
+      ...list.filter((x) => !(x.cover_url || x.media?.some((m) => m.url))),
+    ];
+    return [
+      ...sortImagesFirst(this.catalog),
+      ...sortImagesFirst(this.pending),
+      ...sortImagesFirst(this.similar),
+      ...this.listings.map(listingCard),
+    ];
   }
   compared() {
     return this.id === "chat"
@@ -902,45 +978,6 @@ export class Details {
       : this.candidates().filter((x) => this.selection.has(x.key));
   }
   shareText() {
-    if (this.kind === "demand" && this.thread?.business.demand)
-      return (
-        "找房条件\n" +
-        Object.entries(this.thread.business.demand.fields)
-          .map(([k, v]) => `${buyerNames[k] || "条件"}：${v}`)
-          .join("\n")
-      );
-    if (this.kind === "listing" && this.detail)
-      return [
-        this.detail.title,
-        this.detail.city,
-        this.detail.district,
-        propertyView(this.detail).price,
-        "来源资料，具体信息需核实。",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    if (this.kind === "case") {
-      const c = this.thread?.journeys.cases.find((c) => c.id === this.id);
-      if (c) return `${c.title}\n参考总价：${c.price_wan}万元\n进展：${caseStatus(c)}`;
-    }
-    if (this.kind === "compare")
-      return (
-        "房源对比\n" +
-        this.compared()
-          .map(buyerView)
-          .map((item) =>
-            [
-              item.title,
-              item.price,
-              item.caption,
-              item.tier || (item.pending ? "条件待核实" : ""),
-              item.note,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-          )
-          .join("\n")
-      );
-    return "";
+    return detailShareText(this);
   }
 }

@@ -15,28 +15,26 @@ import {
   UnconfirmedSend,
 } from "../../lib/api";
 import { confirmedSummary, roleName } from "../../lib/assistant-summary";
-import type { BillingTargetKind } from "../../lib/billing";
-import type { MatchCard } from "../../lib/broker-match";
 import { followAccount } from "../../lib/changes";
-import type { UploadFile } from "../../lib/chat-files";
-import type { DirectConnectCard } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
+import { isReturningFromEid } from "../../lib/eid-kyc";
 import { intakeCard } from "../../lib/intake";
-import { greetings, intakeForm } from "../../lib/intake-form";
+import { greetings, intakeForm, sellerCompletenessHint } from "../../lib/intake-form";
 import { motion } from "../../lib/motion";
 import { pageBootstrap } from "../../lib/opening";
 import { clearOverview, overviewState } from "../../lib/overview";
 import { searchPresentation, visualReplies } from "../../lib/property-cards";
 import type { Choice } from "../../lib/property-choice";
 import { choiceAction } from "../../lib/property-choice";
-import type { SellerComparison } from "../../lib/seller-home";
-import { sellerCard, sellerCompareTarget } from "../../lib/seller-home";
+import type { SellerCompareTarget, SellerComparison } from "../../lib/seller-home";
+import { sellerCard, sellerCompareTarget, sellerCompareTargets } from "../../lib/seller-home";
+import { shareAppMessage } from "../../lib/space/share";
 import { shellStyle } from "../../lib/theme";
 import { billingActions } from "./billing";
 import { matchActions } from "./broker-match";
 import { charterActions } from "./charter";
 import { directActions } from "./direct-connect";
-import { businessLabel, eventBody } from "./history";
+import { businessLabel, eventBody, summarizeRevisit, tools } from "./history";
 import { initialData } from "./initial-data";
 import { hasInquiryFor, intakeActions } from "./intake-actions";
 import { messageActions } from "./message-actions";
@@ -45,37 +43,8 @@ const threads = new Map<string, Thread>();
 observe(() => {
   if (!boot()) threads.clear();
 });
-const tools: Record<string, string> = {
-  inspect_anjia: "核对安家进展",
-  read_case: "查看事项",
-  describe_action: "核对操作要求",
-  find_properties: "查找房源",
-  read_property: "查看房源资料",
-  read_material: "读取素材",
-  propose_action: "整理待确认事项",
-  propose_memory: "整理私人记忆",
-  read_authorized_context: "核对已授权资料",
-  search_authorized_candidates: "查看授权候选",
-};
 
-export interface ChatPage {
-  data: typeof initialData;
-  _alive: boolean;
-  _generation: number;
-  _matchesRead?: object;
-  _directRead?: object;
-  _uploadFiles?: UploadFile[];
-  setData(patch: Partial<Record<keyof typeof initialData, unknown>>): void;
-  update(thread: Thread): void;
-  close(): void;
-  editIntake(): void;
-  attach(photosOnly?: boolean | WechatMiniprogram.BaseEvent): Promise<void>;
-  uploadFiles(): Promise<void>;
-  billingTarget(kind: BillingTargetKind, id: string): MatchCard | DirectConnectCard | undefined;
-  loadMatches(assistantId?: string, generation?: number): Promise<void>;
-  loadBillingStatus(assistantId?: string, generation?: number): Promise<void>;
-  loadDirectConnect(assistantId?: string, generation?: number): Promise<void>;
-}
+export type { ChatPage } from "./initial-data";
 
 Page({
   data: initialData,
@@ -91,23 +60,25 @@ Page({
     this._alive = true;
     this._generation = 0;
     const id = query.id || "";
-    this._scrollTop = Number(wx.getStorageSync(`soulmate:scroll:${id}`) || 0);
-    this._nearBottom = !this._scrollTop;
+    this._scrollTop = 0;
+    this._nearBottom = true;
+    this._revisitDismissed = false;
     this.setData({
       id,
       returning: query.returning === "1",
       appearance: appearance(),
       shellStyle: shellStyle(),
-      scrollTop: this._scrollTop,
+      scrollTop: 0,
     });
     const cached = threads.get(id);
     if (cached) {
-      this.update(cached, false);
+      this.update(cached, true);
       this.setData({ loading: false });
     }
   },
   onShow() {
     this.setData({ appearance: appearance() });
+    if (isReturningFromEid()) return;
     this.resumeReading();
     this._stopChanges?.();
     this._stopChanges = followAccount(async () => {
@@ -169,9 +140,16 @@ Page({
       this.data.switching
     )
       return;
+    const inbox = latest.system_messages;
+    if (inbox)
+      this.setData({
+        systemUnread: inbox.unread_count || 0,
+        systemBannerTitle: inbox.latest_unread?.title || "",
+        systemBannerSeverity: inbox.latest_unread?.severity || "",
+      });
     const cases = latest.journeys.cases;
     if (JSON.stringify(cases) !== JSON.stringify(thread.journeys.cases)) {
-      this.update({ ...thread, journeys: { ...thread.journeys, cases } });
+      this.update({ ...thread, system_messages: inbox, journeys: { ...thread.journeys, cases } });
       if (this.data.sheet) this.selectComponent("#details")?.syncCases(id, cases);
     }
   },
@@ -187,7 +165,7 @@ Page({
       if (!this._alive || generation !== this._generation || sendVersion !== this._sendVersion)
         return;
       const first = !this.data.thread;
-      this.update(thread, first && !this._scrollTop);
+      this.update(thread, first);
       this.setData({
         loading: false,
         appearance: appearance(),
@@ -265,8 +243,7 @@ Page({
       wx.setStorageSync(`soulmate:form:${id}`, this._intakeEdits);
     }
     const intake = intakeForm(thread, this._intakeEdits);
-    const autoOpen = intake.fresh && !wx.getStorageSync?.(`soulmate:handoff:${id}`)?.text;
-    const intakeOpen = intake.available && (this._intakeOpen ?? autoOpen);
+    const intakeOpen = intake.available && Boolean(this._intakeOpen);
     const presentation = searchPresentation(thread);
     const replies = visualReplies(thread);
     const deck = thread.propertyCards;
@@ -401,12 +378,28 @@ Page({
     const nextChosen: Choice | null = same
       ? this.data.chosen
       : wx.getStorageSync?.(`soulmate:choice:${id}`) || null;
+    if (!same) this._revisitDismissed = false;
+    const revisitSummary =
+      this._revisitDismissed ||
+      intake.fresh ||
+      active ||
+      newTurn ||
+      !userMessages.length ||
+      this.data.returning
+        ? null
+        : summarizeRevisit(thread, confirmed, presentation, sellerHome);
+    const sellerHint =
+      intake.role === "seller"
+        ? sellerCompletenessHint(intake.values, this.data.attachments.length)
+        : "";
     this.setData({
       ...patch,
       thread,
       messages,
       intake,
       intakeOpen,
+      sellerHint,
+      revisitSummary,
       extraFields: same && this.data.extraFields && intakeOpen,
       brokerSeed: null,
       chosen: nextChosen,
@@ -469,6 +462,7 @@ Page({
   bottom() {
     if (this.data.intakeOpen && this.data.intake?.fresh && !this.data.busy) return;
     if (this.data.outgoing) this.reveal(this.data.partialReply ? "reply-preview" : "sending-turn");
+    else if (this.data.revisitSummary) this.reveal("thread-bottom", true);
     else this.reveal(replyAnchor(this.data.messages));
   },
   input(e: WechatMiniprogram.CustomEvent<{ value: string }>) {
@@ -484,6 +478,7 @@ Page({
     if (!id || loading || busy || switching || voiceOpen) return;
     clearNotice(this);
     this._voiceId = id;
+    this._voiceTarget = "chat";
     this.selectComponent("#voice").start();
   },
   listening() {
@@ -491,6 +486,7 @@ Page({
   },
   closeVoice() {
     this._voiceId = undefined;
+    this._voiceTarget = undefined;
     if (this.data.voiceOpen) this.setData({ voiceOpen: false });
   },
   voiceResult(
@@ -501,9 +497,19 @@ Page({
     }>,
   ) {
     if (!this._alive || this._voiceId !== this.data.id) return;
+    const target = this._voiceTarget;
     this._voiceId = undefined;
+    this._voiceTarget = undefined;
     const { text, hint, keyboard } = e.detail;
-    this.setData({ voiceOpen: false, focusInput: !!keyboard });
+    this.setData({ voiceOpen: false, focusInput: target === "intake" ? false : !!keyboard });
+    if (target === "intake" && text) {
+      const filled = this.applyVoiceIntake(text);
+      if (filled) {
+        if (hint) showNotice(this, hint);
+        return;
+      }
+      showNotice(this, "未识别到表单项，已放入下方输入框可直接发给小安");
+    }
     const draft = this.data.text + text;
     if (draft.length > 6000) {
       showNotice(this, "文字过长，已保留原草稿");
@@ -538,6 +544,10 @@ Page({
   },
   send(formText?: string | WechatMiniprogram.BaseEvent) {
     const fromForm = typeof formText === "string";
+    if (this.data.revisitSummary) {
+      this._revisitDismissed = true;
+      this.setData({ revisitSummary: null });
+    }
     if (
       this.data.busy ||
       this.data.switching ||
@@ -726,14 +736,22 @@ Page({
     );
     this.setData({ messages });
   },
-  async querySellerComparables() {
+  async querySellerComparables(e?: WechatMiniprogram.CustomEvent<SellerCompareTarget>) {
     const thread = this.data.thread as Thread | null;
     if (!thread || this.data.busy || this.data.sellerCompareLoading) return;
-    const target = sellerCompareTarget(thread);
+    const explicit = e?.detail && ("draft" in e.detail || "listing" in e.detail) ? e.detail : null;
+    const target = explicit || sellerCompareTarget(thread);
     if (!target) {
       this.close();
-      return showNotice(this, "请先填写房屋所在城市与价格");
+      const count = sellerCompareTargets(thread).length;
+      return showNotice(
+        this,
+        count > 1
+          ? "名下有多套房，请从「我的房屋」点选具体一套再查参考"
+          : "请先填写房屋所在城市与明确挂牌价",
+      );
     }
+    const { meta, ...rpcTarget } = target;
     this.close();
     const id = this.data.id;
     const generation = this._generation;
@@ -743,7 +761,7 @@ Page({
       const result = await call<SellerComparison>("sellerMarket", {
         assistantId: id,
         action: "compare",
-        ...target,
+        ...rpcTarget,
       });
       if (!this._alive || this.data.id !== id || generation !== this._generation) return;
       checked = true;
@@ -755,7 +773,10 @@ Page({
       if (this._alive && this.data.id === id) this.setData({ sellerCompareLoading: false });
     }
     if (!checked || !this._alive || this.data.id !== id || generation !== this._generation) return;
-    await this.send("请结合同城参考房源，对比我的挂牌价、单价和户型情况，给我定价与卖点建议。");
+    const label = meta?.title ? `「${meta.title}」` : "我这套房";
+    await this.send(
+      `请结合同城参考房源，按同口径对照${label}的公开报价与差异缺项，给我客观参考（不混算目录起价）。`,
+    );
   },
   open(e: WechatMiniprogram.BaseEvent) {
     this.savePosition();
@@ -835,6 +856,12 @@ Page({
         id,
         returning: false,
         matchCards: [],
+        directHomes: [],
+        routeCards: [],
+        assignedBuyer: false,
+        showDirect: false,
+        routeBuyer: false,
+        routeSeller: false,
         matchLeads: null,
         matchSuggestions: [],
         caseGroups: {},
@@ -950,7 +977,5 @@ Page({
   ...matchActions,
   ...billingActions,
   ...directActions,
-  onShareAppMessage() {
-    return { title: "知己 · 和小安一起安家", path: "/pages/home/index" };
-  },
+  onShareAppMessage: shareAppMessage,
 });

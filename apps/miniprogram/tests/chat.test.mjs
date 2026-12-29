@@ -580,15 +580,17 @@ test("new role forms coexist with free questions and scope unsent edits by assis
     },
   ];
   p.update(t);
+  assert.equal(p.data.intakeOpen, false);
+  assert.match(p.data.messages[0].body, /不用填表/);
+  p.toggleIntake();
   assert.equal(p.data.intakeOpen, true);
-  assert.match(p.data.messages[0].body, /请把你的需求告诉我/);
   p.fillIntake({ currentTarget: { dataset: { key: "budget" } }, detail: { value: "最多500万" } });
   p.toggleIntake();
   assert.equal(p.data.intakeOpen, false);
   const seller = thread();
   seller.assistant = { id: "seller", role: "seller", facts: {} };
   p.update(seller);
-  assert.equal(p.data.intakeOpen, true);
+  assert.equal(p.data.intakeOpen, false);
   assert.equal(p.data.intake.values.budget, undefined);
   seller.journeys.drafts = [{ id: "one", body: { intake: true, community: "示例花园" } }];
   p.update(seller);
@@ -598,7 +600,7 @@ test("new role forms coexist with free questions and scope unsent edits by assis
   const broker = thread();
   broker.assistant = { id: "broker", role: "broker", facts: {} };
   p.update(broker);
-  assert.equal(p.data.intakeOpen, true);
+  assert.equal(p.data.intakeOpen, false);
   broker.business.broker = { status: "approved", city: "上海", name: "示例" };
   p.update(broker);
   assert.equal(p.data.intake.available, false);

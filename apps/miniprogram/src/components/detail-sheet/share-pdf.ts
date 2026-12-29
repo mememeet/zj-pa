@@ -6,9 +6,20 @@ export async function generateLocalPdf(shareDoc: ShareDocument) {
     document: shareDoc,
   });
   if (!result?.pdfBase64) throw Error("暂时无法生成 PDF，请稍后重试。");
-  const safeName = (result.fileName || "安家房源详情.pdf").replace(/[\\/:*?"<>|]/g, "_");
-  const filePath = `${wx.env.USER_DATA_PATH}/${Date.now()}-${safeName}`;
-  wx.getFileSystemManager().writeFileSync(filePath, result.pdfBase64, "base64");
+  const safeName = (result.fileName || "知己Soulmate-安家房源详情.pdf").replace(
+    /[\\/:*?"<>|]/g,
+    "_",
+  );
+  const fs = wx.getFileSystemManager();
+  const dir = `${wx.env.USER_DATA_PATH}/pdf_${Date.now()}`;
+  let filePath = `${wx.env.USER_DATA_PATH}/${safeName}`;
+  try {
+    fs.mkdirSync(dir, true);
+    filePath = `${dir}/${safeName}`;
+  } catch {
+    /* Fall back to root USER_DATA_PATH with clean filename. */
+  }
+  fs.writeFileSync(filePath, result.pdfBase64, "base64");
   return { filePath, fileName: safeName };
 }
 

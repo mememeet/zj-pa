@@ -276,7 +276,7 @@ function viewingAvailability(thread: Thread, listing?: Listing) {
   const meta = record.fieldMeta?.["transaction.transactionTermsAndShowing.showingAvailability"];
   return time && !hasContact(time) && (!meta || meta.status === "known")
     ? `${time}（每次预约仍需双方确认）`
-    : "时段待核实，可在共同会话中询问卖家";
+    : "时段待核实，发起咨询后可直接向卖家确认";
 }
 
 function contact(panel: Details, thread: Thread, listing: Listing) {
@@ -295,7 +295,7 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
       (current.demand_revision && current.demand_revision !== demand?.revision);
     if (changed) panel.text("挂牌或找房条件已变更，请先核对原对接事项。");
     else renderAppointment(panel, current);
-    panel.link("查看对接与共同会话", "case", current.id);
+    panel.link("查看对接与沟通进展", "case", current.id);
     return;
   }
   if (!demand) {
@@ -339,7 +339,7 @@ function contact(panel: Details, thread: Thread, listing: Listing) {
   const action = panel.actions.get(key)!;
   action.submitLabel = "发送咨询";
   action.formId = `contact:${listing.id}:${listing.revision}:${demand.id}:${demand.revision}`;
-  panel.text("共同会话开通后，可提出看房时间。");
+  panel.text("沟通开通后，可提出看房时间。");
 }
 
 export function renderBuyer(panel: Details, t: Thread) {

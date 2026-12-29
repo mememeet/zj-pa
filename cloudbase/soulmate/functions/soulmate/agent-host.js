@@ -19,52 +19,23 @@ const {
 const { quickIntake, lookupText } = require("./quick-intake");
 const crypto = require("node:crypto");
 const { PublicError } = require("./business");
-const { sellerMandate, brokerDraftInput, summarizeProposal } = require("./proposal");
+const { brokerDraftInput, summarizeProposal } = require("./proposal");
 const { taskInstructions, chatInstructions, withMaterials } = require("./agent.prompt.ts");
 const { parseReply, replyStream } = require("./reply");
 const failure = "执行暂未完成，请检查连接后重试。";
-const bound = (value, max = 24000) => {
-  const text = JSON.stringify(value);
-  return text.length <= max ? value : { notice: "资料较长，请缩小范围后再读取。" };
-};
 const { referenceSummary } = require("./agent/reference-summary");
-function isShowingQuestion(text, state) {
-  if (
-    state.assets?.length ||
-    state.journeys?.cases?.length ||
-    state.proposals?.some((p) => p.status === "pending")
-  )
-    return false;
-  if (state.propertyCards?.items?.length || text.length > 90) return false;
-  return /^(?:请问|我想问下)?(?:在[\p{Script=Han}]{2,6})?(?:第一次|首次)?(?:看房|带看)(?:前|时)?(?:怎么准备|如何准备|准备什么|准备哪些|注意什么|注意事项|检查清单|准备清单|怎么检查|如何检查)[呢啊吗？?。]*$/u.test(
-    text,
-  );
-}
-function sellerCompareTarget(state) {
-  if (state.assistant?.role !== "seller") return null;
-  const draft = (state.journeys?.drafts || []).find(
-    (d) =>
-      !d.listing_id &&
-      d.body?.city &&
-      (d.body.askingWan || d.body.price || d.body.unclassifiedWan || d.body.netWan),
-  );
-  if (draft) return { draft: draft.id, revision: draft.revision };
-  const listing = (state.business?.list || []).find(
-    (l) => !l.corrected && (l.status === "published" || l.status === "pending"),
-  );
-  if (listing) return { listing: listing.id, revision: listing.revision };
-  return null;
-}
-function currentCaseData(data = {}) {
-  const value = structuredClone(data);
-  for (const side of ["buyer", "seller"]) {
-    const handling = value[`handling_${side}`];
-    // A prior progress note may still say "awaiting acceptance". The current
-    // completed status is authoritative; the full note remains in the UI audit.
-    if (handling?.status === "completed") delete handling.progress;
-  }
-  return value;
-}
+const {
+  buildComparableEvidence,
+  chooseBuyerNextQuestion,
+} = require("./market-data/market-evidence");
+const { webSearch: defaultWebSearch } = require("./provider");
+const {
+  brokerPolicy,
+  bound,
+  isShowingQuestion,
+  sellerCompareTarget,
+  currentCaseData,
+} = require("./agent/context");
 function createAgentHost({
   rpc,
   box,
@@ -72,34 +43,13 @@ function createAgentHost({
   complete,
   prepareBusiness,
   readMaterial,
+  search = defaultWebSearch,
   defer = false,
 }) {
   const call = (owner, op, arg = {}, requestId = crypto.randomUUID()) =>
     rpc(owner, op, arg, requestId);
   async function info(owner, scope) {
     return call(owner, "jobContext", scope);
-  }
-  async function brokerPolicy(owner, state, { text, broker: turn }) {
-    if (!turn) return;
-    let mandate;
-    if (turn.draft && state.business?.broker?.status === "approved") {
-      const panel = await call(owner, "mandates", {
-        assistantId: state.assistant.id,
-        action: "list",
-      });
-      // A single eligible mandate does not resolve "this one" among several clients.
-      const named = panel.work.filter((m) => m.summary.title && text.includes(m.summary.title));
-      if (panel.work.length === 1 || named.length === 1)
-        mandate = sellerMandate(named.length ? named : panel.work, text);
-    }
-    const readOnly = turn.decline || turn.checklist || (turn.draft && !mandate);
-    return {
-      ...turn,
-      mandate,
-      readOnly,
-      allowsAction: (action) =>
-        !readOnly && (mandate ? action === "draftCreate" : action !== "draftCreate"),
-    };
   }
   async function request(owner, scope, { includeSecret = false, loaded } = {}) {
     const { job, context } = loaded ?? (await info(owner, scope)),
@@ -123,7 +73,7 @@ function createAgentHost({
         ? history.pop()?.body || "请处理我添加的素材。"
         : "请读取本次已授权上下文，完成当前事项核对。";
     const turn = job.source === "chat" ? receiptTurn(state, job.id) : {};
-    const broker = await brokerPolicy(owner, state, turn);
+    const broker = await brokerPolicy(call, owner, state, turn);
     if (broker?.decline) {
       const { proposals } = await call(owner, "state", { assistantId: scope.assistantId });
       // A retried refusal must never cancel a later request or an unrelated card.
@@ -158,6 +108,7 @@ function createAgentHost({
         requireToolUse: true,
         thinkingMode: context.connection.settings.thinkingMode,
         reasoningEffort: context.connection.settings.reasoningEffort,
+        webSearch: job.source === "chat" && context.connection.settings.webSearch === true,
         ...(context.connection.settings.execution === "local"
           ? {
               localRuntime: context.connection.settings.localRuntime || "openai-compatible",
@@ -201,7 +152,7 @@ function createAgentHost({
     const { job, context } = await info(owner, scope);
     const state = context.state;
     const turn = job.source === "chat" ? receiptTurn(state, job.id) : {};
-    const broker = await brokerPolicy(owner, state, turn);
+    const broker = await brokerPolicy(call, owner, state, turn);
     if (
       (broker?.draft && name === "propose_memory") ||
       ((broker?.readOnly || turn.readOnly) &&
@@ -224,11 +175,24 @@ function createAgentHost({
     });
     if (before.cached) return before.result;
     const lib = await runtime();
-    if (!lib.anjiaTools(state.assistant.role, job.source).some((t) => t.name === name))
+    const isWebSearch =
+      name === "web_search" &&
+      job.source === "chat" &&
+      context.connection?.settings?.webSearch === true;
+    if (
+      !isWebSearch &&
+      !lib.anjiaTools(state.assistant.role, job.source).some((t) => t.name === name)
+    )
       throw new PublicError("当前任务不能使用这个工具。");
     let result;
     let attemptedSearch;
     try {
+      if (isWebSearch) {
+        const token = context.connection?.secret ? box.open(context.connection.secret) : "";
+        result = await search(context.connection.settings, token, input);
+        await call(owner, "stepFinish", { ...scope, executionId, result });
+        return result;
+      }
       if (
         job.source === "chat" &&
         state.assistant.role === "broker" &&
@@ -268,23 +232,46 @@ function createAgentHost({
         const compareTarget = sellerCompareTarget(state);
         if (compareTarget) {
           try {
+            const { meta, ...rpcTarget } = compareTarget;
             const comp = await rpc(
               owner,
               "sellerMarket",
-              { assistantId: scope.assistantId, action: "compare", ...compareTarget },
+              { assistantId: scope.assistantId, action: "compare", ...rpcTarget },
               null,
             );
             if (comp && (comp.list?.length || comp.catalog?.length)) {
+              const listSlice = (comp.list || []).slice(0, 6);
+              const catalogSlice = (comp.catalog || []).slice(0, 6);
               sellerComparables = {
                 city: comp.city || "",
-                list: (comp.list || []).slice(0, 6),
-                catalog: (comp.catalog || []).slice(0, 6),
+                list: listSlice,
+                catalog: catalogSlice,
+                evidence: buildComparableEvidence({
+                  target: { ...meta, city: meta?.city || comp.city },
+                  list: listSlice,
+                  catalog: catalogSlice,
+                  excludedSelf: true,
+                  role: "seller",
+                }),
               };
             }
           } catch {
             // Charter may not be accepted yet or target changed; omit comparables cleanly.
           }
         }
+        const displayed = displayedItems(state);
+        const buyerNextQuestion =
+          state.assistant.role === "buyer"
+            ? chooseBuyerNextQuestion({
+                fields: state.lastSearch?.fields || state.assistant.facts || {},
+                candidatePrices: displayed.map((x) => x.price_wan ?? x.price_min_wan),
+              })
+            : null;
+        const memorySources = (context.memories || []).map((m) => ({
+          scope: m.assistant_id ? "当前知己私人记忆" : "所有知己共享记忆",
+          createdAt: m.created_at || null,
+          body: m.body,
+        }));
         result = {
           role: state.assistant.role,
           ...(broker?.readOnly || turn.readOnly ? { readOnly: true } : {}),
@@ -292,6 +279,8 @@ function createAgentHost({
           ...(broker?.draft ? { sellerMandate: broker.mandate?.summary || null } : {}),
           ...(sellerCompleteness ? { propertyCompleteness: sellerCompleteness } : {}),
           ...(sellerComparables ? { sellerComparables } : {}),
+          ...(buyerNextQuestion ? { buyerNextQuestion } : {}),
+          ...(memorySources.length ? { memorySources } : {}),
           projectEvidence: context.guides?.map(({ name, facts, citation, item_key, units }) => ({
             name,
             ...(state.assistant.role === "buyer" ? { key: item_key } : {}),
@@ -897,7 +886,7 @@ function createAgentHost({
             duplicateHome: true,
           };
         const value = await tool(owner, scope, name, input, id, intake.profile);
-        if (name === "inspect_anjia") readable = true;
+        if (name === "inspect_anjia" || name === "web_search") readable = true;
         if (value?.ok === false) mutating = true;
         if (name === "find_properties") intake.lookupFailed = value?.ok === false;
         if (value?.assistantTitle) assistantTitle = value.assistantTitle;

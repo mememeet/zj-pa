@@ -137,7 +137,8 @@ test("seller turns keep one private home through corrections, retries and an exp
   await submit(input, key);
   const result = await read();
   assert.equal(result.business.list.length, 1);
-  assert.equal(result.business.list[0].status, "pending");
+  assert.equal(result.business.list[0].status, "published");
+  assert.equal(result.business.list[0].deedVerified, true);
   assert.equal(Number(result.business.list[0].price_wan), 470);
   assert.equal(result.journeys.drafts[0].listing_id, result.business.list[0].id);
   assert.equal(result.business.list[0].facts, review.facts);

@@ -3,6 +3,7 @@ import { composer, sendState } from "../../components/composer/outgoing";
 import { reading, replyAnchor } from "../../components/composer/reading";
 import { appearance, call, reset, toast } from "../../lib/api";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
+import { isReturningFromEid } from "../../lib/eid-kyc";
 import type { OverviewPrivate, OverviewResult, OverviewState } from "../../lib/overview";
 import {
   clearOverview,
@@ -13,6 +14,7 @@ import {
   overviewState,
   routeOverview,
 } from "../../lib/overview";
+import { shareAppMessage } from "../../lib/space/share";
 import { shellStyle } from "../../lib/theme";
 
 Page({
@@ -66,6 +68,7 @@ Page({
   onShow() {
     this.resumeReading();
     this.setData({ appearance: appearance() });
+    if (isReturningFromEid()) return;
     if (this._route && !this.data.routeError) void this.continueRoute();
     else if (!this.data.busy) void this.refresh();
   },
@@ -215,7 +218,7 @@ Page({
     }
   },
   async resolve(result: OverviewResult) {
-    if (result.kind === "route") {
+    if (result.kind === "route" || result.kind === "space") {
       this._route = result;
       if (this._visible) await this.continueRoute();
     } else {
@@ -396,4 +399,5 @@ Page({
     if (draft.length > 6000) showNotice(this, "文字过长，已保留原草稿");
     else if (hint) showNotice(this, hint);
   },
+  onShareAppMessage: shareAppMessage,
 });

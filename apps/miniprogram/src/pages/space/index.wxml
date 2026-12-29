@@ -1,0 +1,99 @@
+<view class="space-page theme-{{appearance}}" style="{{shellStyle}}">
+  <view class="sm-chrome"/>
+  <view class="space-topbar">
+    <button class="sm-icon-button space-back" bindtap="back" aria-label="返回" hover-class="sm-pressed">
+      <sm-icon name="chevron-left" size="20"/>
+    </button>
+    <view class="space-title-wrap">
+      <text class="space-title">{{label}}</text>
+      <text class="space-badge">探索</text>
+    </view>
+    <button class="space-shelf-btn" bindtap="openTrueSelfSpace" hover-class="sm-pressed">
+      <sm-icon name="compass" size="15" tone="deep"/>
+      <text>真我空间</text>
+    </button>
+  </view>
+
+  <scroll-view class="space-body" scroll-y scroll-into-view="{{scrollInto}}" enhanced>
+    <view class="space-inner">
+      <view class="space-msg space-msg-assistant">
+        <view class="space-avatar"><sm-bot-face size="30"/></view>
+        <view class="space-bubble"><text selectable>{{greeting}}</text></view>
+      </view>
+
+      <view wx:for="{{messages}}" wx:key="id" id="msg-{{item.id}}" class="space-msg space-msg-{{item.kind}}">
+        <view wx:if="{{item.kind==='assistant'}}" class="space-avatar"><sm-bot-face size="30"/></view>
+        <view class="space-bubble">
+          <sm-markdown wx:if="{{item.kind==='assistant'}}" content="{{item.body}}"/>
+          <text wx:else selectable>{{item.body}}</text>
+        </view>
+      </view>
+
+      <view wx:if="{{busy}}" class="space-thinking">
+        <sm-icon name="loader-circle" size="14" spin/>
+        <text>正在为你整理想法…</text>
+      </view>
+
+      <view wx:if="{{items.length}}" class="space-section">
+        <view class="space-section-title">真我空间 · 本领域已整理（{{items.length}}）</view>
+        <view wx:for="{{items}}" wx:key="id" class="space-card">
+          <view class="space-card-head">
+            <text class="space-card-kind">{{item.kind==='offer'?'我能提供':'我近期需要'}}</text>
+            <text class="space-card-status {{item.visibility==='published'?'is-live':''}}">{{item.visibility==='published'?'匹配中':'仅自己可见'}}</text>
+          </view>
+          <view class="space-card-title">{{item.title}}</view>
+          <view wx:if="{{item.summary}}" class="space-card-desc">{{item.summary}}</view>
+          <view class="space-card-actions">
+            <button class="sm-button {{item.visibility==='published'?'sm-outline':'sm-button-primary'}} sm-small" data-id="{{item.id}}" data-visibility="{{item.visibility}}" bindtap="togglePublish" disabled="{{busy}}">
+              {{item.visibility==='published'?'转为仅自己可见':'发布去匹配'}}
+            </button>
+            <button class="sm-button sm-outline sm-small" bindtap="openTrueSelfSpace">编辑/管理</button>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{matches.length}}" class="space-section">
+        <view class="space-section-title">AI 为你匹配到的互补供需（{{matches.length}}）</view>
+        <view wx:for="{{matches}}" wx:key="peerItemId" class="space-card">
+          <view class="space-card-head">
+            <text class="space-card-kind">{{item.peerKind==='offer'?'对方可提供':'对方正在找'}}</text>
+            <text class="space-card-status is-live">匹配度 {{item.score}}</text>
+          </view>
+          <view class="space-card-title">{{item.peerTitle}}</view>
+          <view wx:if="{{item.peerSummary}}" class="space-card-desc">{{item.peerSummary}}</view>
+          <view wx:if="{{item.reason}}" class="space-card-meta">{{item.reason}}</view>
+          <view class="space-card-actions">
+            <button class="sm-button sm-button-primary sm-small" data-my-id="{{item.myItemId}}" data-peer-id="{{item.peerItemId}}" data-room-id="{{item.roomId||''}}" bindtap="connectMatch" disabled="{{busy}}">
+              {{item.roomId?'进入实名对话':'发起实名对接'}}
+            </button>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{rooms.length}}" class="space-section">
+        <view class="space-section-title">进行中的对接会话</view>
+        <view wx:for="{{rooms}}" wx:key="id" class="space-card" data-id="{{item.id}}" bindtap="openRoom">
+          <view class="space-card-head">
+            <text class="space-card-title">{{item.peerTitle}}</text>
+            <text class="space-card-status {{item.status==='open'?'is-live':''}}">{{item.status==='open'?'沟通中':'已结束'}}</text>
+          </view>
+          <view class="space-card-desc">{{item.lastMessage || '点击继续一对一实名对话'}}</view>
+        </view>
+      </view>
+    </view>
+  </scroll-view>
+
+  <view class="space-dock" style="bottom:{{keyboardHeight}}px;">
+    <view wx:if="{{notice}}" class="domain-notice {{noticeLeaving?'leaving':''}}" role="status">{{notice}}</view>
+    <sm-voice id="voice" open="{{voiceOpen}}" bindclose="closeVoice" bindresult="voiceResult"/>
+    <view wx:if="{{!voiceOpen}}" class="space-form">
+      <textarea value="{{text}}" bindinput="input" bindconfirm="submit" bindkeyboardheightchange="keyboard" placeholder="{{placeholder}}" maxlength="2000" auto-height adjust-position="{{false}}" show-confirm-bar="{{false}}" disabled="{{busy}}"/>
+      <button class="sm-button sm-icon-button" bindtap="voice" aria-label="语音输入" disabled="{{busy}}"><sm-icon name="mic" size="19"/></button>
+      <button class="sm-button sm-button-primary sm-icon-button" bindtap="submit" aria-label="发送" disabled="{{!text || busy}}"><sm-icon name="arrow-up" tone="inverse" size="18"/></button>
+    </view>
+  </view>
+
+  <sm-charter id="charter" mode="{{charterMode}}" accepted="{{charterAccepted}}" busy="{{charterBusy}}" bindagree="agreeCharter" bindclose="closeCharter"/>
+  <detail-sheet id="details" kind="{{sheet}}" record-id="{{sheetId}}" bindclose="closeSheet"/>
+  <sm-feedback/>
+</view>

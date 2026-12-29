@@ -111,6 +111,18 @@
 .intake-media-add{border-style:dashed;background:var(--sm-paper);color:var(--sm-deep);font-size:11px;font-weight:500;padding:4px;}
 .intake-upload-note{margin-top:-2px;}
 .intake-upload-error{margin:4px 0 0;padding:10px 12px;}
+.intake-heading-actions{display:flex;align-items:center;gap:10px;}
+.intake-voice-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 10px;border-radius:99px;background:var(--sm-mist);color:var(--sm-deep);font-size:12px;font-weight:600;}
+.intake-seller-tip{display:flex;align-items:flex-start;gap:6px;padding:9px 11px;border-radius:12px;background:var(--sm-mist);color:var(--sm-deep);font-size:12px;line-height:1.5;margin:4px 0 8px;}
+.intake-seller-tip sm-icon{flex:none;margin-top:2px;}
+.revisit-card{margin:8px 0 12px;padding:14px 16px;border-radius:18px;background:var(--sm-mist);border:1px solid var(--sm-line);display:flex;flex-direction:column;gap:8px;}
+.revisit-head{display:flex;align-items:center;gap:8px;}
+.revisit-title{font-size:14px;font-weight:650;color:var(--sm-ink);}
+.revisit-close{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%;}
+.revisit-lines{display:flex;flex-direction:column;gap:4px;}
+.revisit-line{font-size:12px;line-height:1.55;color:var(--sm-muted);}
+.revisit-actions{display:flex;align-items:center;gap:8px;margin-top:2px;}
+.revisit-actions .sm-button{min-height:34px;padding:0 14px;}
 @media(max-height:740px){
 .greeting .thread-intro{display:none;}
 .intake-grid{gap:8px;}
@@ -144,7 +156,7 @@
 .sub-deck{margin-bottom:0;}
 .sub-note{margin-top:4px;line-height:1.5;}
 .match-pill.is-sub-active{color:var(--sm-success);}
-.sysmsg-banner{display:flex;align-items:center;gap:8px;margin:6px 16px 4px;padding:9px 12px;border-radius:12px;border:1px solid var(--sm-line);background:var(--sm-paper);font-size:12px;text-align:left;}
+.sysmsg-banner{display:flex;align-items:center;gap:8px;margin:8px 16px 8px;padding:9px 12px;border-radius:12px;border:1px solid var(--sm-line);background:var(--sm-paper);font-size:12px;text-align:left;}
 .sysmsg-banner.is-danger{border-color:#d97b7b;background:#fbeeed;color:#9f2828;}
 .sysmsg-banner.is-warning{border-color:#d6a96a;background:#fdf6ec;color:#8a5310;}
 .sysmsg-banner.is-positive{border-color:#8ac4a2;background:#eef8f2;color:#1f6d43;}

@@ -1,6 +1,7 @@
 import { appearance, boot, call, reset, toast } from "../../lib/api";
 import { COMMUNITY_CHARTER } from "../../lib/credit";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
+import { isReturningFromEid } from "../../lib/eid-kyc";
 import { rubberBand, Spring } from "../../lib/motion";
 import { pageBootstrap } from "../../lib/opening";
 import type { OverviewResult } from "../../lib/overview";
@@ -11,6 +12,7 @@ import {
   overviewState,
   routeOverview,
 } from "../../lib/overview";
+import { shareAppMessage } from "../../lib/space/share";
 import { navigationLayout } from "../../lib/theme";
 
 Page({
@@ -33,6 +35,7 @@ Page({
     cameraX: 0,
     cameraY: 0,
     hint: true,
+    homeGuide: false,
     name: "",
     nameRequired: false,
     text: "",
@@ -48,16 +51,16 @@ Page({
   onResize() {
     const { bottom, style } = navigationLayout();
     const { windowWidth, windowHeight } = wx.getSystemInfoSync();
+    const availH = Math.max(240, windowHeight - bottom - 102);
+    const availW = Math.max(240, windowWidth - 12);
     this.setData({
       shellStyle: style,
-      mapScale: Math.max(
-        0.32,
-        Math.min(1, (windowHeight - bottom - 156) / 640, (windowWidth - 20) / 356),
-      ),
+      mapScale: Math.max(0.32, Math.min(1.06, availH / 612, availW / 378)),
     });
   },
   onLoad() {
     this.onResize();
+    this.setData({ homeGuide: !wx.getStorageSync?.("soulmate:home_guide_seen") });
     this._alive = true;
     this._x = new Spring();
     this._y = new Spring();
@@ -78,6 +81,7 @@ Page({
       void this.present(pending.result, pending.text).catch(toast);
     }
     this.setData({ appearance: appearance() });
+    if (isReturningFromEid()) return;
     void this.refresh();
   },
   viewCharter() {
@@ -263,7 +267,7 @@ Page({
       this.setData({ text: "" });
       if (this._draftKey) wx.removeStorageSync(this._draftKey);
     }
-    if (result.kind === "route") {
+    if (result.kind === "route" || result.kind === "space") {
       this.setData({ mood: "transfer", status: "正在接上你的知己" });
       this._retryRoute = { text, result };
       await routeOverview(result);
@@ -307,6 +311,12 @@ Page({
   },
   closeChoice() {
     this.setData({ choice: null });
+  },
+  openDomain(e: WechatMiniprogram.BaseEvent) {
+    if (this._dragged || this.data.busy || this.data.loading || this.data.nameRequired) return;
+    const domain = e.currentTarget.dataset.domain as string;
+    if (!domain) return;
+    wx.navigateTo({ url: `/pages/space/index?domain=${encodeURIComponent(domain)}` });
   },
   pending(e: WechatMiniprogram.BaseEvent) {
     if (!this._dragged && !this.data.busy && !this.data.loading)
@@ -466,7 +476,9 @@ Page({
       loading: false,
     });
   },
-  onShareAppMessage() {
-    return { title: "知己 · 和小安一起安家", path: "/pages/home/index" };
+  dismissHomeGuide() {
+    wx.setStorageSync?.("soulmate:home_guide_seen", true);
+    this.setData({ homeGuide: false });
   },
+  onShareAppMessage: shareAppMessage,
 });

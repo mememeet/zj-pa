@@ -1,4 +1,5 @@
 import { appearance, bootstrap, call } from "../../lib/api";
+import { shareAppMessage } from "../../lib/space/share";
 import { shellStyle } from "../../lib/theme";
 
 type Summary = {
@@ -59,4 +60,5 @@ Page({
   home() {
     wx.reLaunch({ url: "/pages/home/index" });
   },
+  onShareAppMessage: shareAppMessage,
 });

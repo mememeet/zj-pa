@@ -31,12 +31,21 @@ type Session = {
   cancelled: boolean;
   stopping: boolean;
   started: boolean;
+  startTimer?: ReturnType<typeof setTimeout>;
   recorder: WechatMiniprogram.RecorderManager;
 };
 let current: Session | undefined;
 let recorder: WechatMiniprogram.RecorderManager | undefined;
 
+function clearStartTimer(s?: Session) {
+  if (s?.startTimer) {
+    clearTimeout(s.startTimer);
+    s.startTimer = undefined;
+  }
+}
+
 function requestStop(s: Session) {
+  clearStartTimer(s);
   if (s.started && !s.stopping) {
     s.stopping = true;
     try {
@@ -45,8 +54,64 @@ function requestStop(s: Session) {
       if (current === s) current = undefined;
       if (!s.cancelled) s.manager.onError("录音已中断，请重新说");
     }
+  } else if (!s.started) {
+    // If WeChat's permission prompt or an early cancel aborted before onStart,
+    // release `current` immediately so subsequent taps never deadlock.
+    if (current === s) current = undefined;
+    try {
+      s.recorder.stop();
+    } catch {
+      /* Recorder had not entered active state yet. */
+    }
   }
 }
+
+function requestRecordPermission(onReady: (granted: boolean, deniedPermanently?: boolean) => void) {
+  if (typeof wx.getSetting !== "function" || typeof wx.authorize !== "function") {
+    onReady(true);
+    return;
+  }
+  wx.getSetting({
+    success: (res) => {
+      const granted = res.authSetting?.["scope.record"];
+      if (granted === true) {
+        onReady(true);
+        return;
+      }
+      if (granted === false) {
+        if (typeof wx.showModal !== "function" || typeof wx.openSetting !== "function") {
+          onReady(false, true);
+          return;
+        }
+        wx.showModal({
+          title: "需要麦克风权限",
+          content: "开启麦克风权限后即可直接语音输入，是否前往设置开启？",
+          confirmText: "去开启",
+          cancelText: "暂不",
+          success: (modal) => {
+            if (!modal.confirm) {
+              onReady(false, true);
+              return;
+            }
+            wx.openSetting({
+              success: (setting) => onReady(Boolean(setting.authSetting?.["scope.record"]), true),
+              fail: () => onReady(false, true),
+            });
+          },
+          fail: () => onReady(false, true),
+        });
+        return;
+      }
+      wx.authorize({
+        scope: "scope.record",
+        success: () => onReady(true),
+        fail: () => onReady(false, false),
+      });
+    },
+    fail: () => onReady(true),
+  });
+}
+
 function setup() {
   if (recorder) return recorder;
   const device = wx.getRecorderManager();
@@ -54,6 +119,7 @@ function setup() {
   device.onStart(() => {
     const s = current;
     if (!s) return;
+    clearStartTimer(s);
     s.started = true;
     if (s.cancelled || s.stopping) {
       s.stopping = false;
@@ -69,11 +135,13 @@ function setup() {
   });
   device.onError(() => {
     const s = current;
+    clearStartTimer(s);
     current = undefined;
     if (s && !s.cancelled) s.manager.onError("无法录音，请检查麦克风权限");
   });
   device.onStop(async (result) => {
     const s = current;
+    clearStartTimer(s);
     current = undefined;
     if (!s) return;
     const path = result.tempFilePath;
@@ -114,11 +182,16 @@ export function nativeRecognition(send: (audio: string) => Promise<string>): Rec
     onError() {},
     start({ duration }) {
       if (current) {
-        manager.onError("上一段录音正在结束，请稍后再试");
-        return;
+        if (!current.started) {
+          clearStartTimer(current);
+          current = undefined;
+        } else {
+          manager.onError("上一段录音正在结束，请稍后再试");
+          return;
+        }
       }
       const device = setup();
-      session = {
+      const nextSession: Session = {
         transcribe: send,
         manager,
         cancelled: false,
@@ -126,19 +199,42 @@ export function nativeRecognition(send: (audio: string) => Promise<string>): Rec
         started: false,
         recorder: device,
       };
-      current = session;
-      try {
-        device.start({
-          duration: Math.min(duration, 30000),
-          format: "mp3",
-          sampleRate: 16000,
-          numberOfChannels: 1,
-          encodeBitRate: 48000,
-        });
-      } catch {
-        current = undefined;
-        manager.onError("无法启动录音，请检查麦克风权限");
-      }
+      session = nextSession;
+      current = nextSession;
+      requestRecordPermission((granted, deniedPermanently) => {
+        if (current !== nextSession || nextSession.cancelled) {
+          if (current === nextSession) current = undefined;
+          return;
+        }
+        if (!granted) {
+          current = undefined;
+          manager.onError(
+            deniedPermanently ? "未开启麦克风权限，请在设置中允许后重试" : "已取消麦克风授权",
+          );
+          return;
+        }
+        if (typeof setTimeout === "function") {
+          nextSession.startTimer = setTimeout(() => {
+            if (current === nextSession && !nextSession.started) {
+              current = undefined;
+              if (!nextSession.cancelled) manager.onError("录音启动超时，请点击麦克风重试");
+            }
+          }, 3000);
+        }
+        try {
+          device.start({
+            duration: Math.min(duration, 30000),
+            format: "mp3",
+            sampleRate: 16000,
+            numberOfChannels: 1,
+            encodeBitRate: 48000,
+          });
+        } catch {
+          clearStartTimer(nextSession);
+          current = undefined;
+          manager.onError("无法启动录音，请检查麦克风权限");
+        }
+      });
     },
     stop() {
       if (!session || current !== session) return;

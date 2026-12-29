@@ -4,9 +4,14 @@ const { displayedItems, pickProperty } = require("./property-visuals");
 const { privateForm, profilePatch, lookupReady } = require("./intake");
 const { homes, sellerReply } = require("./seller-home");
 const { receiptTurn, readOnlyReceipt, walkingQuestion } = require("./chat-receipts");
+const { chooseBuyerNextQuestion } = require("./market-data/market-evidence");
 
 const { locationPrefix, knownBlock } = require("./intake-location");
 const layout = /^[一二两三四五六七八九1-9][房室](?:[零一二两三四0-4]厅)?(?:[一二两三四1-4]卫)?$/u;
+// When webSearch is enabled, yield compound external-lookup questions (e.g. "预算450万，查上海前滩百合园开发商和物业")
+// to the agent runtime instead of short-circuiting into a pure catalog search.
+const externalWebQuery =
+  /联网|上网查|网上查|搜一下|搜索一下|开发商|物业公司|物业费|交房|交付时间|房龄|学区|划片|限购|限售|税费|满五唯一|\bLPR\b|贷款利率|备案名|周边配套|口碑/iu;
 
 // Preserve the quoted values, including separators between consecutive features.
 const feature =
@@ -152,8 +157,22 @@ function lookupText(result) {
     .filter(Boolean)
     .join("，");
   const scope = temporary ? "临时查找 · " : restored ? "已按原条件查找 · " : "本次查找：";
+  const allRows = [
+    ...(result.reference?.list || []),
+    ...(result.authorizedListings || []),
+    ...(result.reference?.pending || []),
+    ...(result.pendingListings || []),
+  ];
+  const candidatePrices = allRows
+    .map((r) => Number(r.price_wan ?? r.price_min_wan))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const followUp =
+    !temporary && !restored && allRows.length >= 2 && !fields.budget
+      ? chooseBuyerNextQuestion({ fields, candidatePrices })
+      : null;
+  const nudge = followUp?.field === "budget" ? `\n${followUp.question}` : "";
   return `${scope}${summary}。
-${text}`;
+${text}${nudge}`;
 }
 function describeResults(result) {
   if (result?.ok === false) return result.error || "房源查询暂时失败，请稍后重试。";
@@ -270,6 +289,13 @@ function quickIntake({ job, context }) {
       payload: form.profilePatch ? { profile: form.profilePatch } : {},
       answer: { reply: form.text, summaryTopic: role === "broker" ? "service" : "requirements" },
     };
+  if (
+    context.connection?.settings?.webSearch === true &&
+    !/^找房条件\r?\n/.test(text) &&
+    externalWebQuery.test(text)
+  ) {
+    return null;
+  }
   const receiptInput = receiptTurn(state, job.id);
   if (receiptInput.broker && receiptInput.readOnly)
     return { direct: true, payload: {}, leads: true, answer: {} };

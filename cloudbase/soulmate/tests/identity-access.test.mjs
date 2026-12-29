@@ -79,15 +79,13 @@ test("C01 and D03–05: earlier chats, tools and proposals cannot evade an accou
   await rpc(owner, "businessRead", search);
   assert.equal((await rpc(owner, "identityStatus")).realName, "unverified");
   for (const [op, input] of [
-    ["business", publish],
-    ["commitProposal", { business: publish }],
     ["business", action(buyer, "business", "confirm")],
-    ["business", action(seller, "journey", "draftSubmit")],
     ["business", action(buyer, "journey", "delegate")],
     ["mandates", { assistantId: buyer, action: "grant" }],
     ["directConnect", { assistantId: buyer, action: "requestFromBuyer" }],
     ["billing", { assistantId: seller, action: "acceptIntent" }],
     ["billing", { assistantId: buyer, action: "consentWithPlan" }],
+    ["space", { action: "connect" }],
   ])
     await assert.rejects(rpc(owner, op, input), /实名/);
 
@@ -113,7 +111,10 @@ test("C01 and D03–05: earlier chats, tools and proposals cannot evade an accou
   const first = (await pending())[0].id;
   await decide(first, "failed");
   assert.equal((await rpc(owner, "identityStatus")).realName, "failed");
-  await assert.rejects(rpc(owner, "business", publish), /实名/);
+  await assert.rejects(
+    rpc(owner, "directConnect", { assistantId: buyer, action: "requestFromBuyer" }),
+    /实名/,
+  );
   await ask();
   await assert.rejects(decide(first, "verified"), /已变化/);
   const second = (await pending())[0].id;
@@ -130,7 +131,10 @@ test("C01 and D03–05: earlier chats, tools and proposals cannot evade an accou
   assert.equal((await submit()).result.id, receipt.result.id);
   assert.equal((await db.query("SELECT count(*)::int n FROM anjia.listing")).rows[0].n, 1);
   await decide(second, "revoked");
-  await assert.rejects(rpc(owner, "business", confirmed, key), /实名/);
+  await assert.rejects(
+    rpc(owner, "directConnect", { assistantId: buyer, action: "requestFromBuyer" }),
+    /实名/,
+  );
   assert.equal((await rpc(owner, "identityStatus")).realName, "revoked");
   await ask();
   const third = (await pending())[0].id;
@@ -140,7 +144,10 @@ test("C01 and D03–05: earlier chats, tools and proposals cannot evade an accou
     [third],
   );
   assert.equal((await rpc(owner, "identityStatus")).realName, "expired");
-  await assert.rejects(submit(), /实名/);
+  await assert.rejects(
+    rpc(owner, "directConnect", { assistantId: buyer, action: "requestFromBuyer" }),
+    /实名/,
+  );
   assert.equal((await ask()).realName, "pending");
   assert.equal((await rpc("identity-second", "identityStatus")).realName, "unverified");
   await db.query(

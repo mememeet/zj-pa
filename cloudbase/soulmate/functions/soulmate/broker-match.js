@@ -173,6 +173,16 @@ async function dispatch(
   }
   const action = arg.action;
   switch (action) {
+    case "leadDecision": {
+      const { assistantId, choice, leadId, version: revision } = arg;
+      if (
+        !uuid(leadId) ||
+        !version(revision) ||
+        !["dismiss", "recommend", "decline", "allow", "introduce"].includes(choice)
+      )
+        throw new PublicError("请核对匹配和意向。");
+      return rpc(owner, op, { assistantId, action, choice, leadId, version: revision }, requestId);
+    }
     case "overview": {
       const data = await rpc(owner, op, { assistantId: arg.assistantId, action: "overview" });
       if (data?.approved && Array.isArray(data.listings) && Array.isArray(data.demands)) {

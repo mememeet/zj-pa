@@ -64,6 +64,15 @@ export function createConnectionForm(view: Details, id?: string) {
                 },
               ]),
           {
+            key: "webSearch",
+            label: "联网搜索（需模型支持内置联网）",
+            value: c?.settings.webSearch ? "enabled" : "disabled",
+            options: [
+              { value: "disabled", label: "关闭" },
+              { value: "enabled", label: "开启联网搜索" },
+            ],
+          },
+          {
             key: "secret",
             label: c ? "新密钥（留空保留）" : "连接密钥",
             type: "password",
@@ -96,10 +105,12 @@ export function createConnectionForm(view: Details, id?: string) {
       } as Bootstrap["connections"][number]["settings"];
       delete settings.thinkingMode;
       delete settings.reasoningEffort;
+      delete settings.webSearch;
       if (values.thinkingMode && values.thinkingMode !== "default")
         settings.thinkingMode = values.thinkingMode as "enabled" | "disabled";
       if (values.reasoningEffort)
         settings.reasoningEffort = values.reasoningEffort as "low" | "high" | "max";
+      if (values.webSearch === "enabled") settings.webSearch = true;
       await view.refreshBoot("saveConnection", {
         ...(c ? { id: c.id } : {}),
         label: values.label,
@@ -150,6 +161,7 @@ export function renderOverviewPermissions(view: Details) {
 export function renderAccount(view: Details) {
   const { boot } = view;
   const unreadCount = boot.system_messages?.unread_count || 0;
+  view.link("真我空间", "trueSelfSpace");
   view.link(
     boot.credit
       ? `我的信用分（${boot.credit.score_text} · ${boot.credit.tier_label}）`
@@ -211,16 +223,10 @@ export function renderCharterSection(view: Details, accepted: boolean) {
       const title = rule.index + ". " + rule.title;
       if (view.showCharter) view.row("fact", title, rule.detail);
       else {
-        view.action(
-          title,
-          async () => {
-            view.charterRule = view.charterRule === rule.index ? 0 : rule.index;
-            view.render();
-          },
-          [],
-          undefined,
-          "chevron-right",
-        );
+        view.action(title, async () => {
+          view.charterRule = view.charterRule === rule.index ? 0 : rule.index;
+          view.render();
+        });
         if (view.charterRule === rule.index) view.text(rule.detail);
       }
     }
@@ -295,16 +301,10 @@ export function renderCommunity(view: Details) {
   for (const item of cases) {
     const { caseId, title, voted } = item;
     if (!view.id) {
-      view.action(
-        title + " · " + beijingTime(item.at),
-        async () => {
-          view.communityId = view.communityId === caseId ? "" : caseId;
-          view.render();
-        },
-        [],
-        undefined,
-        "chevron-right",
-      );
+      view.action(title + " · " + beijingTime(item.at), async () => {
+        view.communityId = view.communityId === caseId ? "" : caseId;
+        view.render();
+      });
       if (view.communityId !== caseId) continue;
     } else view.text(title);
     if (item.canCancel)
@@ -399,7 +399,7 @@ export function renderModels(view: Details) {
       key: `connection-${c.id}`,
       kind: "record",
       label: c.label,
-      caption: c.settings.model,
+      caption: c.settings.model + (c.settings.webSearch ? " · 已开启联网" : ""),
       body:
         c.assistant_ids
           .map((id) => boot.assistants.find((a) => a.id === id)?.name)
@@ -423,7 +423,9 @@ export function renderModels(view: Details) {
 
 export function renderMemories(view: Details) {
   const { boot } = view;
-  view.text("小安只使用你允许的全局记忆和当前知己的记忆。");
+  view.text(
+    "小安只使用你允许的全局记忆和当前知己的记忆；本轮明确要求优先于历史记忆，删除后下一轮立即不再引用。",
+  );
   for (const m of boot.memories) {
     const edit = view.command(
       "编辑记忆",
@@ -449,16 +451,23 @@ export function renderMemories(view: Details) {
       [],
       "删除后，小安将不再使用这条记忆。",
     );
+    const scopeName = m.assistant_id
+      ? `仅「${boot.assistants.find((a) => a.id === m.assistant_id)?.name || "当前知己"}」可见`
+      : "所有知己共享";
+    const createdDate =
+      typeof (m as { created_at?: string }).created_at === "string"
+        ? (m as { created_at?: string }).created_at!.slice(0, 10)
+        : "";
     view.rows.push({
       key: `memory-${m.id}`,
       kind: "record",
       label: "",
-      caption: m.assistant_id
-        ? boot.assistants.find((a) => a.id === m.assistant_id)?.name || "知己"
-        : "所有知己",
+      caption: [scopeName, createdDate ? `${createdDate} 本人授权` : "本人授权"]
+        .filter(Boolean)
+        .join(" · "),
       body: m.body,
       actions: [
-        { key: edit, label: "编辑" },
+        { key: edit, label: "更正" },
         { key: remove, label: "删除", destructive: true },
       ],
     });
@@ -529,12 +538,10 @@ export function renderProgressDirect(view: Details) {
   const exact = info?.exactCount || 0;
   const relaxed = info?.relaxedCount || 0;
   const statusText = exact
-    ? `当前匹配 ${exact} 套同城直售房源`
+    ? `匹配 ${exact} 套直售`
     : relaxed
-      ? `当前有 ${relaxed} 套相近直售房源`
-      : "暂无同城直售房源";
-  view.heading("房东直售设置");
-  view.row("fact", "同城直售状态", statusText);
+      ? `${relaxed} 套相近直售`
+      : "暂无同城直售";
   const key = view.command("允许同城在售卖家看到我的公开需求", async () => {
     const next = !view.directInfo?.sellerVisible;
     const res = await view.client.call<{ sellerVisible: boolean }>("directConnect", {
@@ -547,14 +554,15 @@ export function renderProgressDirect(view: Details) {
     view.render();
   });
   view.rows.push({
-    key,
-    kind: "toggle",
-    label: "允许同城在售卖家看到我的公开需求",
+    key: "direct-setting-card",
+    kind: "directSetting",
+    label: "房东直售",
+    badge: statusText,
+    value: "允许同城在售房东看到我的公开需求",
+    body: "开启后仅展示城市、户型与预算等公开条件，不公开私人备注。",
     selected: visible,
+    actionKey: key,
   });
-  view.text(
-    "开启后，新上架同城房东可看到你的城市、户型与预算等公开条件并主动投递，不公开私人备注。",
-  );
 }
 
 export function renderIdentity(view: Details) {
@@ -622,6 +630,20 @@ export function renderIdentity(view: Details) {
     if (action) {
       action.formId = "kyc-verify";
       action.submitLabel = "确认并核验";
+    }
+  } else if (info.capabilities?.eid && info.channel !== "tencent_eid") {
+    const upgradeKey = view.button(
+      "升级微信实人核身（eID）",
+      async () => {},
+      [],
+      undefined,
+      "shield-check",
+      "outline",
+    );
+    const action = view.actions.get(upgradeKey);
+    if (action) {
+      action.formId = "kyc-verify";
+      action.submitLabel = "开始实人认证";
     }
   }
   if (info.realName === "pending") {

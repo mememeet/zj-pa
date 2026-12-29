@@ -140,8 +140,9 @@ test("overview names, routing receipts, owner boundaries and scoped grants", asy
       assert.equal(selected.assistantId, first.assistantId);
       assert.equal(selected.text, "帮我找房子");
       chosen = plan({ domain: "food", role: null });
-      const closed = await dispatch("overviewSend", { text: "想吃好吃的" });
-      assert.equal(closed.kind, "notice");
+      const openSpace = await dispatch("overviewSend", { text: "想吃好吃的" });
+      assert.equal(openSpace.kind, "space");
+      assert.equal(openSpace.domain, "food");
       assert.equal((await rpc(owner, "bootstrap")).assistants.length, 2);
     });
     await t.test(

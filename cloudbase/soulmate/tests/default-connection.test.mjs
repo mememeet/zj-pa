@@ -62,4 +62,17 @@ test("new assistants receive the server-managed cloud connection without exposin
   assert.doesNotMatch(JSON.stringify(results), /private-fixture|sealed-fixture/);
   await service.dispatch("wechat:fixture-owner", { op: "bootstrap" });
   assert.equal(writes.length, 1);
+
+  // Updating server-managed default connection (e.g. upgrading model + enabling webSearch)
+  // automatically syncs the matching managed connection without touching custom user connections.
+  settings.model = "kimi-k3.2-flash";
+  settings.webSearch = true;
+  await service.dispatch("wechat:fixture-owner", { op: "bootstrap" });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].id, "connection");
+  assert.equal(writes[1].settings.model, "kimi-k3.2-flash");
+  assert.equal(writes[1].settings.webSearch, true);
+  // Repeating bootstrap after sync performs zero extra writes.
+  await service.dispatch("wechat:fixture-owner", { op: "bootstrap" });
+  assert.equal(writes.length, 2);
 });

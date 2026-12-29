@@ -1,6 +1,7 @@
 import { toast } from "../../lib/api";
 import { shareDocument } from "../../lib/buyer-details";
 import type { Details, Row } from "../../lib/details";
+import { renderAndShareCard } from "./share-card";
 import { openOrSharePdf } from "./share-pdf";
 
 export function galleryTabs(gallery: Row[]) {
@@ -45,6 +46,18 @@ export const propertyMediaMethods = {
   },
   previewPdf() {
     void this.runPdf("preview");
+  },
+  async shareCard() {
+    if (!this.data.sharing || this.data.pdfBusy || !this.data.shareDoc) return;
+    this.setData({ pdfBusy: true });
+    try {
+      await renderAndShareCard(this, this.data.shareDoc);
+      this.setData({ copied: true });
+    } catch (e) {
+      toast(e);
+    } finally {
+      this.setData({ pdfBusy: false });
+    }
   },
   sellerPhotos() {
     if (!this.data.busy && this._view.kind === "seller") this.triggerEvent("sellerphotos");

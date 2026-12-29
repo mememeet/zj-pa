@@ -247,8 +247,29 @@ async function execute<T>(
 export async function bootstrap() {
   return call<Bootstrap>("bootstrap");
 }
+function formatToastError(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === "object"
+        ? String(
+            (error as { message?: unknown; errMsg?: unknown }).message ||
+              (error as { errMsg?: unknown }).errMsg ||
+              "",
+          )
+        : typeof error === "string"
+          ? error
+          : "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "暂时无法完成，请重试。";
+  if (/TIME_LIMIT|timeout|timed out|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(trimmed))
+    return "响应时间较长，请稍后刷新查看。";
+  if (/cloud\.callFunction:fail|request:fail|Unsupported local fixture/i.test(trimmed))
+    return "服务暂时繁忙，请稍后重试。";
+  return trimmed;
+}
 export function toast(error: unknown) {
-  const message = error instanceof Error ? error.message : "暂时无法完成，请重试。";
+  const message = formatToastError(error);
   if (/实名待核对|实名核验/.test(message)) {
     feedback(message, "error", {
       label: "查看实名状态",

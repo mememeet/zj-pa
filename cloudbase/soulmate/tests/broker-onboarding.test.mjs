@@ -414,9 +414,15 @@ test("full agency & individual onboarding, duplicate ID guard, and production vs
       true,
     );
     assert.equal(indivSubmitted.state.business.broker.verification.agency.status, "skipped");
-    assert.equal(indivSubmitted.state.business.broker.verification.auto_approved, true);
 
-    // Newly auto-approved broker can immediately access board and receive buyer & seller mandates
+    // Valid first applications are eligible without an operator decision.
+    const pendingHome = await service.dispatch("prod-ops", {
+      op: "opsHome",
+      input: { status: "pending" },
+    });
+    assert.equal(pendingHome.stats.pending, 0);
+
+    // Approved broker can now access board and receive buyer & seller mandates
     const indivBoard = await service.dispatch("prod-indiv", {
       op: "businessRead",
       input: { assistantId: indivBot, channel: "business", action: "board", input: {} },

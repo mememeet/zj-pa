@@ -1,5 +1,6 @@
 import { appearance, boot, bootstrap, call } from "../../lib/api";
 import { overviewState } from "../../lib/overview";
+import { shareAppMessage } from "../../lib/space/share";
 import { shellStyle } from "../../lib/theme";
 
 Page({
@@ -98,4 +99,5 @@ Page({
   retry() {
     void this.select();
   },
+  onShareAppMessage: shareAppMessage,
 });

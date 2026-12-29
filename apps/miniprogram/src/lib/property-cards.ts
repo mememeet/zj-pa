@@ -25,7 +25,7 @@ export function unitArea(u: CatalogUnit) {
 }
 export function describeFit(fit?: PropertyFit) {
   if (!fit) return { tier: "", note: "", basis: "" };
-  const tier = { match: "基础匹配", pending: "待核实", similar: "相近推荐" }[fit.tier];
+  const tier = { match: "基础匹配", pending: "供参考", similar: "相近推荐" }[fit.tier];
   const missing = [...new Set([...(fit.missing || []), ...(fit.checks || [])])];
   const note = [fit.reason, missing.length ? missing.join("、") + "待核实" : ""]
     .filter(Boolean)
@@ -122,20 +122,26 @@ export function searchPresentation(thread: Thread) {
   if (from < 0) return;
   const message = thread.messages.slice(from + 1).find((m) => m.kind !== "event");
   if (message?.kind !== "assistant") return;
+  const items = deck.items.map((item) => {
+    const view = propertyView(item);
+    const match = view.layouts.find((g) => g.n === (item.fit?.rooms ?? deck.applied?.bedrooms));
+    if (match && item.fit?.area) {
+      const { area, largest } = item.fit;
+      return {
+        ...view,
+        match: `${match.n}房 · ${area}${largest && largest !== area ? "–" + largest : ""}㎡`,
+      };
+    }
+    return { ...view, match: match ? match.n + "房 · " + match.area : "" };
+  });
+  // Place cards with cover photos ahead of imageless cards so the lead item never looks broken.
+  const ordered = [
+    ...items.filter((x) => x.image || x.photos.length > 0),
+    ...items.filter((x) => !x.image && x.photos.length === 0),
+  ];
   return {
     anchor: message.id,
-    items: deck.items.map((item) => {
-      const view = propertyView(item);
-      const match = view.layouts.find((g) => g.n === (item.fit?.rooms ?? deck.applied?.bedrooms));
-      if (match && item.fit?.area) {
-        const { area, largest } = item.fit;
-        return {
-          ...view,
-          match: `${match.n}房 · ${area}${largest && largest !== area ? "–" + largest : ""}㎡`,
-        };
-      }
-      return { ...view, match: match ? match.n + "房 · " + match.area : "" };
-    }),
+    items: ordered,
   };
 }
 export function visualReplies(thread: Thread) {

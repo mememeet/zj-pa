@@ -1,7 +1,8 @@
 import type { Thread } from "../../lib/api";
 import { showNotice } from "../../lib/domain-notice";
+import { parseVoiceToIntake } from "../../lib/intake/voice-form";
 import type { intakeForm } from "../../lib/intake-form";
-import { prepareIntake } from "../../lib/intake-form";
+import { prepareIntake, sellerCompletenessHint } from "../../lib/intake-form";
 import type { Choice } from "../../lib/property-choice";
 import { districtsForCity, normalizeRegionPicker } from "../../lib/regions";
 import type { ChatPage } from "./index";
@@ -59,8 +60,11 @@ export const intakeActions = {
     const value = key === "kind" ? this.data.propertyTypes[Number(e.detail.value)] : e.detail.value;
     this._intakeEdits[key] = value;
     wx.setStorageSync(`soulmate:form:${this.data.id}`, this._intakeEdits);
+    const nextValues = { ...(this.data.intake?.values || {}), [key]: value };
     const patch: Record<string, unknown> = { [`intake.values.${key}`]: value };
     if (key === "city") patch.areaOptions = districtsForCity(value);
+    if (this.data.intake?.role === "seller")
+      patch.sellerHint = sellerCompletenessHint(nextValues, this.data.attachments.length);
     this.setData(patch);
   },
   pickIntakeRegion(this: IntakeHost, e: WechatMiniprogram.CustomEvent<{ value: string[] }>) {
@@ -69,10 +73,14 @@ export const intakeActions = {
     this._intakeEdits.city = city;
     this._intakeEdits.area = area;
     wx.setStorageSync(`soulmate:form:${this.data.id}`, this._intakeEdits);
+    const nextValues = { ...(this.data.intake?.values || {}), city, area };
     this.setData({
       "intake.values.city": city,
       "intake.values.area": area,
       areaOptions: areas,
+      ...(this.data.intake?.role === "seller"
+        ? { sellerHint: sellerCompletenessHint(nextValues, this.data.attachments.length) }
+        : {}),
     });
   },
   fillIntakeOption(this: IntakeHost, e: WechatMiniprogram.CustomEvent<{ value: string }>) {
@@ -90,7 +98,51 @@ export const intakeActions = {
     const value = picked === "全部区域" || picked === "不限" ? "" : picked;
     this._intakeEdits[key] = value;
     wx.setStorageSync(`soulmate:form:${this.data.id}`, this._intakeEdits);
-    this.setData({ [`intake.values.${key}`]: value });
+    const nextValues = { ...(this.data.intake?.values || {}), [key]: value };
+    this.setData({
+      [`intake.values.${key}`]: value,
+      ...(this.data.intake?.role === "seller"
+        ? { sellerHint: sellerCompletenessHint(nextValues, this.data.attachments.length) }
+        : {}),
+    });
+  },
+  voiceIntake(
+    this: IntakeHost & {
+      _voiceId?: string;
+      _voiceTarget?: string;
+      selectComponent: (sel: string) => { start: () => void };
+    },
+  ) {
+    const { id, loading, busy, switching, voiceOpen } = this.data;
+    if (!id || loading || busy || switching || voiceOpen) return;
+    this._voiceId = id;
+    this._voiceTarget = "intake";
+    this.selectComponent("#voice").start();
+  },
+  applyVoiceIntake(this: IntakeHost, transcript: string) {
+    const intake = this.data.intake;
+    if (!intake) return false;
+    const parsed = parseVoiceToIntake(intake.role, transcript, intake.values);
+    if (!parsed.count) return false;
+    const patch: Record<string, unknown> = {};
+    const nextValues = { ...intake.values };
+    for (const [k, v] of Object.entries(parsed.fields)) {
+      this._intakeEdits[k] = v;
+      nextValues[k] = v;
+      patch[`intake.values.${k}`] = v;
+    }
+    if (parsed.fields.city) patch.areaOptions = districtsForCity(parsed.fields.city);
+    if (parsed.hasOptional && !this.data.extraFields) patch.extraFields = true;
+    if (intake.role === "seller")
+      patch.sellerHint = sellerCompletenessHint(nextValues, this.data.attachments.length);
+    wx.setStorageSync(`soulmate:form:${this.data.id}`, this._intakeEdits);
+    this.setData(patch);
+    showNotice(this, `已语音填入 ${parsed.count} 项，请核对或继续补充`);
+    return true;
+  },
+  dismissRevisit(this: IntakeHost & { _revisitDismissed?: boolean }) {
+    this._revisitDismissed = true;
+    this.setData({ revisitSummary: null });
   },
   async submitIntake(this: IntakeHost) {
     if (

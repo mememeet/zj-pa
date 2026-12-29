@@ -31,6 +31,7 @@ import { beijingTime } from "../../lib/detail-values";
 import type { DirectChatState, DirectConnectCard } from "../../lib/direct-connect";
 import { clearNotice, showNotice } from "../../lib/domain-notice";
 import { feedback } from "../../lib/feedback";
+import { shareAppMessage } from "../../lib/space/share";
 import { shellStyle } from "../../lib/theme";
 
 function defaultDateParts() {
@@ -859,4 +860,5 @@ Page({
       if (this._alive) this.setData({ busy: false });
     }
   },
+  onShareAppMessage: shareAppMessage,
 });

@@ -359,7 +359,7 @@ test("a successful offer is pending until chosen and the same board row cannot a
   await panel.load("broker");
   const row = () => panel.rows.find((x) => x.key === "board-a");
   const action = panel.actions.get(row().actions[0].key);
-  assert.match(action.consent, /不会发出房源推荐/);
+  assert.match(action.consent, /待买家确认委托后提供一对一服务/);
   await action.run({});
   panel.render();
   assert.deepEqual(calls, ["offer"]);
@@ -367,7 +367,7 @@ test("a successful offer is pending until chosen and the same board row cannot a
   assert.equal(row().actions.length, 0);
   card.offered = true;
   await panel.load("broker");
-  assert.match(row().badge, /等买家选择/);
+  assert.match(row().badge, /等待买家确认/);
   card.assigned = true;
   await panel.load("broker");
   assert.equal(row().badge, "已接手");
@@ -436,7 +436,7 @@ test("seller visibility without a mandate is read-only", async () => {
     market: [{ city: "上海", area: "宝山", title: "测试花园", price: 450 }],
   });
   assert.equal(rows.at(-1).badge, "仅供查看");
-  assert.match(rows.at(-1).caption, /匹配建议/);
+  assert.match(rows.at(-1).caption, /委托代卖/);
   assert.match(rows.at(-1).label, /测试花园/);
   assert.equal(actions.size, 0);
 });
@@ -528,7 +528,7 @@ test("pending acceptance, active time range, release and explicit renewal stay o
     });
     const listing = seller.rows[0];
     assert.match(listing.caption, /2026-12-24 14:30:00/);
-    assert.match(listing.caption, status === "active" ? /专属跟进中/ : /专属已到期/);
+    assert.match(listing.caption, status === "active" ? /独家跟进中/ : /独家委托已到期/);
     const button = listing.actions.find((a) => a.label === label);
     await seller.actions.get(button.key).run({});
     assert.equal(seller.calls[1].arg.action, action);

@@ -25,12 +25,16 @@ function clearDirect(page: ChatPage) {
     directRelaxed: [],
     directRelaxAdvice: [],
     directSellerPrimary: null,
+    directHomes: [],
     directBuyerLeads: [],
     directCards: [],
   });
 }
 
 export const directActions = {
+  toggleDirectList(this: ChatPage) {
+    this.setData({ showDirect: !this.data.showDirect });
+  },
   async loadDirectConnect(
     this: ChatPage,
     assistantId: string = this.data.id,
@@ -79,16 +83,14 @@ export const directActions = {
       const directRelaxed = directIsNewHome
         ? []
         : (overview.relaxedListings || []).map(formatListing);
-      const primary = (overview.myListings || [])[0];
-      const directSellerPrimary = primary
-        ? {
-            id: primary.id,
-            revision: primary.revision,
-            title: primary.title,
-            brokerVisible: !!primary.brokerVisible,
-            listingLine: listingText(primary),
-          }
-        : null;
+      const directHomes = (overview.myListings || []).map((primary) => ({
+        id: primary.id,
+        revision: primary.revision,
+        title: primary.title,
+        brokerVisible: !!primary.brokerVisible,
+        listingLine: listingText(primary),
+      }));
+      const directSellerPrimary = directHomes[0] || null;
       const directBuyerLeads = (overview.buyerLeads || []).map((lead) => ({
         ...lead,
         demandLine: demandText(lead.summary),
@@ -133,6 +135,7 @@ export const directActions = {
         directExact,
         directRelaxed,
         directRelaxAdvice: directIsNewHome ? [] : overview.relaxAdvice || [],
+        directHomes,
         directSellerPrimary,
         directBuyerLeads,
         directCards,
@@ -276,16 +279,24 @@ export const directActions = {
   closeBuyerEvalSheet(this: ChatPage) {
     this.setData({ buyerEvalSheet: null });
   },
-  openPitchSheet(this: ChatPage, e: WechatMiniprogram.CustomEvent) {
+  async openPitchSheet(this: ChatPage, e: WechatMiniprogram.CustomEvent) {
     const demandId = e.currentTarget.dataset.id as string;
     const lead = (this.data.directBuyerLeads as (DirectBuyerLead & { demandLine: string })[]).find(
       (x) => x.demandId === demandId,
     );
-    const listing = this.data.directSellerPrimary;
-    if (!lead || !listing) return;
+    const homes = this.data.directHomes;
+    if (!lead || !homes.length) return;
+    let listing = homes[0];
+    if (homes.length > 1) {
+      const result = await wx
+        .showActionSheet({ itemList: homes.map((home) => home.title + " · " + home.listingLine) })
+        .catch(() => null);
+      if (!result || !this._alive || homes !== this.data.directHomes) return;
+      listing = homes[result.tapIndex];
+    }
     this.setData({
       pitchSheet: { lead, listing },
-      pitchText: `你好，我是「${listing.title}」的房东，房源已通过平台核验并公开实拍，与你的找房条件较匹配，欢迎进一步了解或约看。`,
+      pitchText: `你好，我是「${listing.title}」的房东，想向你介绍这套房，欢迎了解房况或预约看房。`,
     });
   },
   closePitchSheet(this: ChatPage) {

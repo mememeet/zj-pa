@@ -24,7 +24,8 @@ export function feedback(
   listeners.forEach((fn) => {
     fn(current);
   });
-  if (tone !== "error" && !action) timer = setTimeout(dismissFeedback, 2800);
+  const duration = action ? 7000 : tone === "error" ? 4500 : 2800;
+  timer = setTimeout(dismissFeedback, duration);
 }
 export function triggerFeedbackAction() {
   const run = currentAction;

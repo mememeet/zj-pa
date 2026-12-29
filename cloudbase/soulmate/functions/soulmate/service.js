@@ -64,7 +64,11 @@ function createService({
   }
   const sourceRpc = rpc;
   rpc = async (...args) => require("./reply").readableReplyState(await sourceRpc(...args));
-  const defaultBindings = new Map();
+  const ensureDefaultConnection = require("./agent/default-connection").createDefaultBinding({
+    rpc,
+    defaultConnection,
+    box,
+  });
   const overview = require("./overview").createOverview({
     rpc,
     complete,
@@ -72,39 +76,12 @@ function createService({
     box,
     ensureDefaultConnection,
   });
-  async function ensureDefaultConnection(owner) {
-    if (defaultBindings.has(owner)) return defaultBindings.get(owner);
-    const pending = bindDefaultConnection(owner);
-    defaultBindings.set(owner, pending);
-    try {
-      return await pending;
-    } finally {
-      defaultBindings.delete(owner);
-    }
-  }
-  async function bindDefaultConnection(owner) {
-    const config = await defaultConnection?.();
-    if (!config) return;
-    const boot = await rpc(owner, "bootstrap", {});
-    const missing = boot.assistants.filter(
-      (a) => !boot.connections.some((c) => c.assistant_ids.includes(a.id)),
-    );
-    if (!missing.length) return;
-    requireValue(config.encryptedSecret && config.settings, "默认模型连接尚未配置。");
-    box.open(config.encryptedSecret);
-    const existing = boot.connections.find(
-      (c) => c.label === config.label && c.settings.execution === "cloud",
-    );
-    const input = {
-      ...(existing ? { id: existing.id } : {}),
-      label: string(config.label || "AI模型", 40),
-      settings: { ...config.settings, execution: "cloud" },
-      secret: config.encryptedSecret,
-      assistantIds: [...new Set([...(existing?.assistant_ids || []), ...missing.map((a) => a.id)])],
-    };
-    input._fingerprint = crypto.createHash("sha256").update(JSON.stringify(input)).digest("hex");
-    await rpc(owner, "saveConnection", input, crypto.randomUUID());
-  }
+  const space = require("./agent/space").createSpace({
+    rpc,
+    complete,
+    defaultConnection,
+    box,
+  });
   const agent = runtime
     ? require("./agent-host").createAgentHost({
         rpc,
@@ -442,6 +419,7 @@ function createService({
       .update(JSON.stringify([op, arg]))
       .digest("hex");
     const call = (operation, input = arg) => rpc(owner, operation, input, requestId);
+    if (op === "space") return space.dispatch(owner, op, arg, requestId);
     if (op === "newHome") return require("./new-home").dispatch(owner, op, arg, requestId, rpc);
     if (op === "projectQuestion")
       return require("./project-guide").dispatch(owner, op, arg, requestId, rpc);
@@ -864,6 +842,7 @@ function createService({
         const thinkingMode = arg.settings.thinkingMode;
         const reasoningEffort = arg.settings.reasoningEffort;
         const maxTokens = arg.settings.maxTokens;
+        const webSearch = arg.settings.webSearch;
         if (reasoningEffort !== undefined)
           requireValue(["low", "high", "max"].includes(reasoningEffort), "推理强度无效。");
         if (maxTokens !== undefined)
@@ -871,6 +850,8 @@ function createService({
             Number.isInteger(maxTokens) && maxTokens >= 1024 && maxTokens <= 65536,
             "输出容量需在1024到65536之间。",
           );
+        if (webSearch !== undefined)
+          requireValue(typeof webSearch === "boolean", "联网搜索设置无效。");
         requireValue(!(thinkingMode && reasoningEffort), "请使用模型支持的单一种推理设置。");
         if (contextWindow !== undefined)
           requireValue(
@@ -895,6 +876,7 @@ function createService({
           ...(thinkingMode !== undefined ? { thinkingMode } : {}),
           ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
           ...(maxTokens !== undefined ? { maxTokens } : {}),
+          ...(webSearch !== undefined ? { webSearch } : {}),
         };
       }
       requireValue(

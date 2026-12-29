@@ -1,7 +1,7 @@
-<view wx:if="{{items.length}}" class="metro">
+<view wx:if="{{items.length}}" class="metro {{overview?'metro-overview':''}}">
 <button wx:if="{{!overview}}" class="metro-head" bindtap="toggle" aria-expanded="{{expanded}}">
  <sm-icon name="compass" tone="deep" size="19"/><text class="grow">项目位置与地图</text>
- <text class="sm-muted">{{expanded?'收起':'展开'}}</text>
+ <view class="metro-toggle-icon {{expanded?'is-open':''}}" aria-label="{{expanded?'收起地图':'展开地图'}}"><sm-icon name="chevron-right" tone="muted" size="16"/></view>
 </button>
 <view wx:if="{{expanded}}" class="metro-body">
  <view wx:if="{{loading}}" class="sm-caption">正在加载位置…</view>
@@ -9,16 +9,24 @@
  <view wx:elif="{{notice}}" class="sm-caption">{{notice}}</view>
  <map wx:if="{{pins.length}}" class="map {{overview?'overview-map':''}}" latitude="{{center.latitude}}" longitude="{{center.longitude}}" markers="{{pins}}" scale="{{center.scale}}" show-location="{{false}}" bindmarkertap="locate" bindcallouttap="locate" aria-label="房源或参考地铁站位置"/>
  <view wx:elif="{{!dirty && !loading && !error && !notice}}" class="sm-muted">暂无已核实的位置，可在房源详情中查看地址信息。</view>
- <block wx:if="{{overview}}">
+ <view wx:if="{{overview && rows.length}}" class="map-house-list">
   <view wx:for="{{rows}}" wx:key="index" class="map-house {{item.index===selected?'chosen':''}}">
    <button class="map-number" data-index="{{item.index}}" bindtap="choose" aria-label="定位第{{item.ord}}项" aria-pressed="{{item.index===selected}}" disabled="{{!item.start && !items[item.index].marker}}"><text>{{item.ord}}</text></button>
    <button class="map-summary grow" data-index="{{item.index}}" bindtap="openDetail">
-    <view class="grow"><view class="house-name">{{item.title}}</view><view>{{items[item.index].price}}{{items[item.index].tier?' · '+items[item.index].tier:''}}</view>
+    <view class="grow"><view class="house-name">{{item.title}}</view><view class="house-meta">{{items[item.index].price}}{{items[item.index].tier?' · '+items[item.index].tier:''}}</view>
     <view class="sm-caption">{{item.location}}</view></view><sm-icon name="chevron-right" size="15" tone="muted"/>
    </button>
   </view>
- </block>
- <button wx:if="{{pins.length}}" class="native" bindtap="openMap">在地图中查看{{overview?'第'+selectedOrd+'项位置':'位置'}}<sm-icon name="external-link" tone="deep" size="15"/></button>
- <view wx:if="{{pins.length}}" class="sm-caption">标有「地铁」的是参考站点，项目位置仅展示已核实坐标。</view>
+ </view>
+ <view wx:if="{{pins.length}}" class="metro-info-bar">
+  <view class="metro-info-note">
+   <sm-icon name="circle-alert" tone="muted" size="13"/>
+   <text>标有「地铁」为参考站点，仅展示已核实坐标</text>
+  </view>
+  <button class="metro-info-btn" bindtap="openMap" hover-class="sm-pressed">
+   <text>{{overview?'第'+selectedOrd+'项位置':'打开地图'}}</text>
+   <sm-icon name="external-link" tone="deep" size="13"/>
+  </button>
+ </view>
 </view>
 </view>

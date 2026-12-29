@@ -3,10 +3,16 @@ const { PublicError } = require("./business");
 const { overviewInstructions } = require("./overview.prompt.ts");
 const domains = [
   { id: "anjia", label: "我的安家知己", short: "安家", icon: "house", available: true },
-  { id: "play", label: "我要去玩", short: "游玩", icon: "compass", available: false },
-  { id: "work", label: "我要找工作", short: "工作", icon: "briefcase-business", available: false },
-  { id: "friends", label: "我要交友", short: "交友", icon: "heart", available: false },
-  { id: "food", label: "我要吃好吃的", short: "美食", icon: "utensils", available: false },
+  { id: "play", label: "休闲娱乐", short: "休闲娱乐", icon: "compass", available: true },
+  {
+    id: "work",
+    label: "求职招聘",
+    short: "求职招聘",
+    icon: "briefcase-business",
+    available: true,
+  },
+  { id: "friends", label: "交个朋友", short: "交个朋友", icon: "heart", available: true },
+  { id: "food", label: "美食空间", short: "美食空间", icon: "utensils", available: true },
 ];
 function requireValue(value, message = "暂时没能理解，请再说具体一点。") {
   if (!value) throw new PublicError(message);
@@ -77,6 +83,14 @@ function decisionFor(plan, context, homeText) {
   const domain = domains.find((d) => d.id === plan.domain);
   if (domain && !domain.available)
     return { kind: "notice", reply: `${domain.short}领域暂未开通。` };
+  if (domain && domain.id !== "anjia")
+    return {
+      kind: "space",
+      domain: domain.id,
+      label: domain.label,
+      text: homeText || "",
+      reply: plan.reply || `正在为你打开「${domain.label}」探索空间。`,
+    };
   const all = context.assistants;
   let found = plan.assistantIds.map((id) => all.find((a) => a.id === id));
   if (plan.action === "chat" || plan.action === "clarify")

@@ -6,6 +6,7 @@ import {
   listingText,
   matchStatusLabel,
   openPublicListingMedia,
+  resaleCard,
 } from "../../lib/broker-match";
 import { feedback } from "../../lib/feedback";
 import type { ChatPage } from "./index";
@@ -34,7 +35,16 @@ export const matchActions = {
       )
         return;
       if (!overview) {
-        this.setData({ matchLeads: null, matchSuggestions: [], matchCards: [], caseGroups: {} });
+        this.setData({
+          routeCards: [],
+          assignedBuyer: false,
+          routeBuyer: false,
+          routeSeller: false,
+          matchLeads: null,
+          matchSuggestions: [],
+          matchCards: [],
+          caseGroups: {},
+        });
         return;
       }
       const listings = overview.listings || [];
@@ -48,55 +58,18 @@ export const matchActions = {
               notice: overview.matchNotice,
             }
           : null;
-      const matchSuggestions = (overview.suggestions || []).map((item) => ({
-        ...item,
-        listingLine: listingText(item.listing),
-        demandLine: demandText(item.demand.summary),
-        reasonsText: item.reasons.join(" · "),
-      }));
-      const matchCards = (overview.matches || [])
-        .filter((m) => m.status !== "closed")
-        .slice()
-        .reverse()
-        .map((m) => {
-          const isParty = m.myRole === "buyer" || m.myRole === "seller";
-          const actions = planActions(m);
-          const canDecline =
-            isParty &&
-            m.status === "invited" &&
-            !m.billingLocked &&
-            !m.myOrderId &&
-            !actions.canWithdraw;
-          const waitingPeer = isParty && m.status === "invited" && !!m.myIntentAccepted;
-          const canOpenGroup = m.status === "open";
-          const isEnded = m.status === "declined" || m.status === "closed";
-          const statusLabel = matchStatusLabel(m);
-          return {
-            ...m,
-            listingLine: listingText(m.listing),
-            demandLine: demandText(m.demand?.summary),
-            reasonsText: (m.reasons || []).join(" · "),
-            statusLabel,
-            ...actions,
-            canDecline,
-            waitingPeer,
-            canOpenGroup,
-            isEnded,
-            canViewMedia: m.myRole !== "seller" && !!(m.listing.photoCount || m.listing.videoCount),
-          };
-        });
-      const caseGroups: Record<string, string> = {};
-      for (const card of matchCards) {
-        if (card.canOpenGroup && card.caseId)
-          caseGroups[card.caseId] = groupUrl(assistantId, card.id);
-      }
+      const leads = overview.leads || [];
       this.setData({
-        caseGroups,
+        assignedBuyer: !!overview.assigned,
+        routeCards: leads.filter((lead) => lead.route === "agent").map(resaleCard),
+        routeBuyer: leads.some((lead) => lead.route === "buyer"),
+        routeSeller: leads.some((lead) => lead.route === "seller"),
+        caseGroups: {},
         matchLeads,
-        matchSuggestions,
-        matchCards,
+        matchSuggestions: [],
+        matchCards: [],
       });
-      if (manual) feedback("已更新撮合状态", "info");
+      if (manual) feedback("已更新同城线索", "info");
     } catch (error) {
       if (
         manual &&
@@ -106,6 +79,30 @@ export const matchActions = {
         generation === this._generation
       )
         toast(error);
+    }
+  },
+  async decideResale(this: ChatPage, e: WechatMiniprogram.CustomEvent) {
+    const { id, choice } = e.currentTarget.dataset;
+    const { id: assistantId, busy, routeCards } = this.data;
+    const card = routeCards.find((item) => item.id === id);
+    if (!card || busy) return;
+    this.setData({ busy: true });
+    try {
+      await call("brokerMatch", {
+        action: "leadDecision",
+        assistantId,
+        choice,
+        leadId: id,
+        version: card.version,
+      });
+      if (this._alive && assistantId === this.data.id) await this.loadMatches();
+    } catch (error) {
+      if (this._alive && assistantId === this.data.id) {
+        toast(error);
+        await this.loadMatches();
+      }
+    } finally {
+      if (this._alive && assistantId === this.data.id) this.setData({ busy: false });
     }
   },
   openInviteSheet(this: ChatPage, e: WechatMiniprogram.CustomEvent) {

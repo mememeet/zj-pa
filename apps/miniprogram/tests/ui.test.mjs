@@ -729,6 +729,7 @@ async function detailSheet() {
 test("an open progress sheet updates the case without replacing another user's view or a form", async () => {
   const { sheet, writes } = await detailSheet();
   await sheet.open("progress");
+  assert.ok(!sheet.data.rows.some((r) => r.label === "另开买房或卖房事项"));
   const row = {
     id: "c",
     side: "buyer",

@@ -113,13 +113,8 @@ test("buyer, seller and broker complete the isolated transaction through the sam
       revision: draft.revision,
       data: { identity_confirmed: true, rights_confirmed: true, share_confirmed: true },
     });
-    const listing = (await rpc(users.ops, "reviewOpsHome")).listings[0];
-    await ops("reviewListing", {
-      id: listing.id,
-      revision: listing.revision,
-      approve: true,
-      reason: "",
-    });
+    const listing = (await state("seller")).business.list[0];
+    assert.equal(listing.status, "published");
     const demand = await business("buyer", "business", "create", {
       text: "上海宝山，预算500万以内，两居",
     });

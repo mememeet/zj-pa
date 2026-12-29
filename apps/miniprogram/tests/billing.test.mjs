@@ -511,49 +511,19 @@ test("buying a subscription never consents to a chat and an expired choice never
   );
 });
 
-test("only a currently open match links its own case to a group", async () => {
+test("three-party broker match cards and case group links are omitted in two-party mode", async () => {
   const match = { ...target, status: "open", caseId: "mine", broker: { name: "经纪人" } };
   const { page } = await load("pages/chat/index", () => ({
+    approved: true,
+    listings: [{ id: "l1", title: "测试小区", area: "浦东", rooms: "三房", price: 500 }],
+    demands: [],
+    suggestions: [{ key: "s1", listing: { id: "l1" }, demand: { demandId: "d1" }, reasons: [] }],
     matches: [match, { ...match, caseId: "other", id: "next", status: "invited" }],
   }));
-  page.data.id = "seller";
+  page.data.id = "broker";
   await page.loadMatches();
-  assert.deepEqual(structuredClone(page.data.caseGroups), {
-    mine: "/pages/group/index?assistantId=seller&matchId=target",
-  });
-  match.status = "closed";
-  await page.loadMatches("seller", page._generation, true);
   assert.deepEqual(structuredClone(page.data.caseGroups), {});
-});
-
-test("an invitation reuses the original subscription after expiry and cannot switch the locked plan", async () => {
-  const invitation = { ...target, status: "invited", broker: { name: "经纪人" }, reusedPlan: true };
-  const { page, calls } = await load("pages/chat/index", (op, input) => {
-    if (op === "brokerMatch") return { matches: [invitation] };
-    if (input.action === "status") return trial;
-    return {};
-  });
-  page.data.id = "seller";
-  await page.loadMatches();
-  await page.loadBillingStatus();
-  await page.handlePlanAction(tap({ id: target.id, kind: "broker_match", action: "choose" }));
-  page.selectBillingPlan(tap({ plan: "commission_1pm" }));
-  assert.equal(page.data.billingPlan, "subscription");
-  page.toggleBillingConsent(agree);
-  await page.confirmBillingAction();
-  assert.deepEqual(
-    calls.find((v) => v.action === "consentWithPlan"),
-    {
-      assistantId: "seller",
-      targetKind: "broker_match",
-      targetId: "target",
-      action: "consentWithPlan",
-      agreed: true,
-      mode: "subscription",
-    },
-  );
-  assert.equal(
-    calls.some((v) => v.action === "subscribeCheckout"),
-    false,
-  );
+  assert.deepEqual(structuredClone(page.data.matchSuggestions), []);
+  assert.deepEqual(structuredClone(page.data.matchCards), []);
+  assert.equal(page.data.matchLeads?.listings?.length, 1);
 });

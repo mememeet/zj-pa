@@ -1,11 +1,4 @@
-import type {
-  Asset,
-  Bootstrap,
-  CatalogItem,
-  Journey,
-  Role,
-  Thread,
-} from "@rakazo/contracts/soulmate-client";
+import type { Asset, Bootstrap, Role, Thread } from "@rakazo/contracts/soulmate-client";
 
 declare const __METRO_PREVIEW__: {
   stations: string[];
@@ -13,496 +6,12 @@ declare const __METRO_PREVIEW__: {
   plan: unknown;
   map: unknown;
 } | null;
-const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-export const fixtureIds = {
-  buyer: uuid(1),
-  seller: uuid(2),
-  broker: uuid(3),
-  second: uuid(4),
-  case: uuid(20),
-};
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+import { clone, fixtureIds, fixtureState, isIntake, uuid } from "./fixture-state";
+
+export { fixtureIds, fixtureState };
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const isIntake = (scenario: string) =>
-  scenario === "buyer-intake" || scenario === "route" || scenario.startsWith("tiers");
-export function fixtureState(scenario = "buyer") {
-  const intake = isIntake(scenario);
-  const assistants: Bootstrap["assistants"] = [
-    {
-      id: fixtureIds.buyer,
-      role: "buyer",
-      name: "宝山的两居小家",
-      facts: {
-        city: "上海",
-        budget: "500万元以内",
-        rooms: "两居",
-        area: "宝山",
-        commute: "通勤约45分钟",
-      },
-      draft: "",
-      updated_at: "2026-12-09T09:00:00Z",
-    },
-    {
-      id: fixtureIds.seller,
-      role: "seller",
-      name: "整理我的房屋",
-      facts: { city: "上海", area: "宝山" },
-      draft: "",
-      updated_at: "2026-12-09T08:00:00Z",
-    },
-    {
-      id: fixtureIds.broker,
-      role: "broker",
-      name: "陪客户安心安家",
-      facts: { city: "上海" },
-      draft: "",
-      updated_at: "2026-12-09T07:00:00Z",
-    },
-    {
-      id: fixtureIds.second,
-      role: "buyer",
-      name: "另一段安家计划",
-      facts: { city: "上海" },
-      draft: "",
-      updated_at: "2026-12-09T06:00:00Z",
-    },
-  ];
-  const boot: Bootstrap = {
-    overview: { name: scenario === "overview-first" ? "" : "小知" },
-    ...(scenario.startsWith("charter")
-      ? {
-          credit: {
-            account_id: uuid(98),
-            score: 80,
-            score_text: "80分",
-            tier: "good" as const,
-            tier_label: "信用良好",
-            status: "active" as const,
-            restricted_until: null,
-            charter_version: "v2",
-            charter_accepted: false,
-            charter_accepted_at: null,
-            regret_used: false,
-            regret_remaining: 1,
-            regret_used_at: null,
-            next_fee_multiplier: 1,
-          },
-        }
-      : {}),
-    assistants: ["empty", "overview-new"].includes(scenario) ? [] : assistants,
-    preferences: {
-      appearance:
-        scenario === "charter-dark" ||
-        scenario === "dark" ||
-        scenario === "seller-dark" ||
-        scenario === "tiers-dark"
-          ? "dark"
-          : "light",
-      lastAssistant: fixtureIds.buyer,
-      notifications: false,
-    },
-    memories:
-      scenario === "empty"
-        ? []
-        : [
-            {
-              id: uuid(10),
-              assistant_id: fixtureIds.buyer,
-              body: "喜欢采光好、安静的房子，希望有一间书房。",
-            },
-            {
-              id: uuid(11),
-              assistant_id: null,
-              body: "涉及共享资料和办理事项，先给我核对，再由我确认。",
-            },
-          ],
-    connections: [
-      {
-        id: uuid(12),
-        label: "Kimi",
-        settings: {
-          execution: "cloud",
-          baseUrl: "https://model.example/v1",
-          model: "kimi-k3",
-          contextWindow: 131072,
-          reasoningEffort: "low",
-          maxTokens: 8192,
-        },
-        assistant_ids: assistants.map((a) => a.id),
-      },
-    ],
-  };
-  const listing = {
-    id: uuid(30),
-    title: "阳光里的两居小家",
-    city: "上海",
-    area: "宝山",
-    rooms: "两居",
-    price_wan: 450,
-    facts: "南向采光，户型方正。具体房屋状况以核实结果为准。",
-    revision: 2,
-    status: "published",
-  };
-  const sharedCase: Journey = {
-    id: fixtureIds.case,
-    title: "阳光里的两居小家",
-    revision: 7,
-    side: "buyer",
-    status: scenario === "completed" ? "completed" : "active",
-    price_wan: 450,
-    data: {
-      conversation_open: true,
-      appointment: { time: "2026-12-12T02:00:00Z", place: "小区南门", status: "confirmed" },
-      terms: { version: 3, price: 450, conditions: "核实房屋情况后确认具体交割安排。" },
-      terms_buyer: true,
-      terms_seller: false,
-      handling_buyer: { mode: "self", status: "active" },
-    },
-    messages: [
-      { id: uuid(40), kind: "human", body: "你好，想先确认一下房子的采光和维护情况。" },
-      { id: uuid(41), kind: "human", body: "可以，我们约周六上午一起看看。" },
-    ],
-    evidence:
-      scenario === "completed"
-        ? [
-            { kind: "contract", reference: "本地验收合同凭据" },
-            { kind: "registration", reference: "本地验收登记凭据" },
-            { kind: "funds", reference: "本地验收资金凭据" },
-            { kind: "handover", reference: "本地验收交接凭据" },
-          ]
-        : [],
-  };
-  const threads: Record<string, Thread> = {};
-  for (const assistant of assistants) {
-    const buyer = assistant.role === "buyer";
-    threads[assistant.id] = {
-      assistant: clone(assistant),
-      messages: [
-        {
-          id: uuid(50 + assistants.indexOf(assistant)),
-          kind: "assistant",
-          body: buyer
-            ? "我们可以先从你的期待开始。\n\n你想在哪个城市买房？对预算、户型和通勤，有什么想法？"
-            : assistant.role === "seller"
-              ? "你好，我是小安。我们先把房子的情况聊清楚，再一起核对每次对接。"
-              : "你好，我是小安。我们一起整理客户的授权和事项进展，照顾好每一步。",
-          parts: [],
-        },
-      ],
-      runs: [],
-      jobs: [],
-      steps: [],
-      assets: [],
-      proposals: [],
-      business: buyer
-        ? {
-            demand: {
-              id: uuid(60 + assistants.indexOf(assistant)),
-              revision: 2,
-              fields: {
-                budget: "500万元以内",
-                rooms: "两居",
-                area: "宝山",
-                commute: "通勤约45分钟",
-              },
-              offers: [{ id: uuid(80), name: "本地验收经纪人" }],
-              handoff: { id: uuid(81), city: "上海" },
-            },
-          }
-        : assistant.role === "seller"
-          ? {
-              list: [listing],
-              questions: [
-                { id: uuid(82), title: listing.title, question: "可以补充一下房屋的维护情况吗？" },
-              ],
-            }
-          : {
-              broker: {
-                name: "本地验收经纪人",
-                city: "上海",
-                status: scenario === "broker-pending" ? "pending" : "approved",
-              },
-            },
-      journeys: {
-        cases:
-          assistant.id === fixtureIds.second
-            ? []
-            : [{ ...clone(sharedCase), side: assistant.role }],
-        brokers: [{ id: uuid(80), name: "本地验收经纪人", city: "上海" }],
-      },
-    };
-  }
-  if (scenario.startsWith("seller-")) {
-    const seller = threads[fixtureIds.seller];
-    seller.business = { list: [] };
-    seller.journeys.cases = [];
-    seller.messages = [
-      {
-        kind: "assistant",
-        id: uuid(900),
-        body: "你好，我是小安。我们先把房子的情况聊清楚。这套房在哪个城市？",
-        parts: [],
-      },
-    ];
-    if (scenario !== "seller-empty") {
-      const full = scenario !== "seller-first" && scenario !== "seller-failed";
-      seller.assistant.name = full ? "奉贤南桥三房" : "上海奉贤三房";
-      seller.messages.push(
-        { id: uuid(901), kind: "user", body: "上海奉贤的三房，450万", parts: [] },
-        { id: uuid(902), kind: "assistant", body: "奉贤哪个小区或板块？大概多少平？", parts: [] },
-      );
-      if (full)
-        seller.messages.push(
-          { id: uuid(903), kind: "user", body: "南桥、100平、三房2厅2卫，到手价", parts: [] },
-          {
-            id: uuid(904),
-            kind: "assistant",
-            body: "这套房有什么你觉得特别值得介绍的地方？",
-            parts: [],
-          },
-        );
-      seller.journeys.drafts = [
-        {
-          id: uuid(905),
-          revision: full ? 2 : 1,
-          body: {
-            intake: true,
-            city: "上海",
-            area: "奉贤",
-            rooms: "三房",
-            ...(full
-              ? {
-                  title: "上海 · 奉贤 · 南桥",
-                  rooms: "三房2厅2卫",
-                  size: "100平",
-                  netWan: 450,
-                  block: "南桥",
-                }
-              : { unclassifiedWan: 450 }),
-          },
-        },
-      ];
-      if (scenario === "seller-failed") {
-        seller.messages.push({
-          id: uuid(903),
-          kind: "user",
-          body: "南桥、100平、三房2厅2卫，到手价",
-          parts: [],
-        });
-        seller.runs = [{ id: uuid(906), status: "failed", error: "这次补充未保存，请重试。" }];
-      }
-      if (scenario === "seller-pending") {
-        seller.journeys.drafts[0].listing_id = listing.id;
-        seller.business.list = [
-          {
-            ...listing,
-            title: "上海 · 奉贤 · 南桥",
-            city: "上海",
-            area: "奉贤",
-            rooms: "三房2厅2卫",
-            facts: "100平，南北通透",
-            price_wan: 470,
-            status: "pending",
-          },
-        ];
-      }
-    }
-  }
-  if (scenario === "broker-new") threads[fixtureIds.broker].business = {};
-  const buyer = threads[fixtureIds.buyer];
-  if (!["empty", "new"].includes(scenario))
-    buyer.messages.push(
-      {
-        id: uuid(90),
-        kind: "user",
-        body: "我想在上海宝山找一套两居，预算500万元以内，最好采光好一些。",
-        parts: [],
-      },
-      {
-        id: uuid(91),
-        kind: "assistant",
-        body: "好的，我们先把这几项期待记下来：\n\n- **位置**：上海宝山\n- **预算**：500万元以内\n- **户型**：两居，关注采光\n\n接下来可以一起核对**通勤范围**和房屋情况。涉及共享需求或联系经纪人，我会先整理给你确认。",
-        parts: [],
-      },
-    );
-  if (intake) {
-    buyer.assistant.facts = {};
-    buyer.assistant.name = "宝山三房约100平";
-    buyer.business.demand = {
-      id: uuid(61),
-      revision: 3,
-      offers: [],
-      fields: {
-        city: "上海",
-        area: "宝山",
-        rooms: "三房",
-        size: "100平",
-        budget: "483万",
-        commute: "不考虑通勤",
-      },
-    };
-    buyer.journeys.cases = [];
-    buyer.messages = [
-      "你好，我是小安，会陪你一起找房。你想在哪个城市买房？",
-      "上海宝山",
-      "想要几房？面积大概多大？",
-      "三房，100平",
-      "预算大概多少？",
-      "483万，不考虑通勤",
-      "宝山有 3 条预算内的三房参考资料，已按面积接近 100 平排序。",
-    ].map((body, i) => ({
-      id: uuid(910 + i),
-      kind: i % 2 ? "user" : "assistant",
-      body,
-      parts: [],
-    }));
-  }
-  if (scenario.startsWith("service-")) {
-    const broker = threads[fixtureIds.broker];
-    broker.journeys.cases = [];
-    broker.assistant.name = "宝山经纪服务";
-    const status = scenario.slice(8);
-    const profile = { city: "上海", name: "林小安", organization: "示例房产" };
-    broker.business =
-      status === "new"
-        ? {}
-        : status === "draft"
-          ? { brokerDraft: { ...profile, area: "宝山" } }
-          : {
-              brokerDraft: { area: "宝山" },
-              broker: {
-                ...profile,
-                status,
-                review_note: status === "returned" ? "请补充有效的机构核验凭据。" : "",
-              },
-            };
-    broker.messages = [
-      "你好，我是小安。你主要在哪个城市、哪些区域提供经纪服务？",
-      "上海宝山",
-      "登记服务资料还需要姓名、所属机构和核验凭据。你的姓名和所属机构是？",
-      "林小安，示例房产",
-      "请核对服务资料，补上核验凭据后提交审核。",
-    ]
-      .slice(0, status === "new" ? 1 : 5)
-      .map((body, i) => ({
-        id: uuid(920 + i),
-        kind: i % 2 ? "user" : "assistant",
-        body,
-        parts: [],
-      }));
-  }
-  if (scenario === "long")
-    for (let i = 0; i < 24; i++)
-      buyer.messages.push({
-        id: uuid(200 + i),
-        kind: i % 2 ? "assistant" : "user",
-        body:
-          i % 2 ? "我们继续核对已保存的条件，具体信息需要以实际核实为准。" : "我想接着看看这一项。",
-        parts: [],
-      });
-  if (scenario === "proposal")
-    buyer.proposals = [
-      {
-        id: uuid(100),
-        label: "保存这条私人记忆",
-        status: "pending",
-        summary: [{ label: "仅当前知己可见", value: "我偏好采光好、安静的两居住宅。" }],
-      },
-    ];
-  if (scenario === "running") {
-    buyer.jobs = [{ id: uuid(101), kind: "chat", status: "running" }];
-    buyer.runs = [{ id: uuid(101), status: "running" }];
-    buyer.steps = [
-      {
-        job_id: uuid(101),
-        execution_id: "fixture-call",
-        tool_name: "find_properties",
-        status: "running",
-      },
-    ];
-  }
-  if (scenario === "failed") {
-    buyer.jobs = [
-      {
-        id: uuid(102),
-        kind: "buyer_demand",
-        status: "failed",
-        error: "事项整理暂未完成，请重试。",
-      },
-    ];
-    buyer.runs = [{ id: uuid(103), status: "failed", error: "网络连接中断，输入已为你保留。" }];
-  }
-  if (scenario === "markdown")
-    buyer.messages.push({
-      id: uuid(104),
-      kind: "assistant",
-      body: "## 一起核对\n\n这是一份**已保存条件**的整理，包含 `预算` 与通勤。\n\n| 项目 | 期待 |\n| --- | --- |\n| 户型 | 两居 |\n| 采光 | 南向优先 |\n\n> 信息仍需核实，由你确认下一步。\n\n```text\n预算：500万元以内\n范围：上海宝山\n```\n\n[查看来源](https://example.com/source)",
-      parts: [],
-    });
-  const catalog: CatalogItem[] = Array.from({ length: scenario === "long" ? 35 : 3 }, (_, i) => ({
-    key: `reference-${i + 1}`,
-    ...(typeof __METRO_PREVIEW__ !== "undefined" && __METRO_PREVIEW__
-      ? { station: __METRO_PREVIEW__.stations[i % 3] }
-      : {}),
-    title: intake
-      ? ["宝山花园 · 南向三房", "公园里 · 三房", "新苑 · 三房"][i]
-      : ["阳光里的两居小家", "近公园的安静住宅", "通勤方便的南向两居"][i % 3],
-    city: "上海",
-    district: "宝山",
-    bedrooms: intake ? 3 : 2,
-    price_min_wan: 430 + i * 12,
-    area_min_sqm: intake ? 100 + i * 3 : 82 + i * 3,
-    source_as_of: "2026-11-25",
-    source: { url: "https://example.com/source" },
-  }));
-  if (scenario.startsWith("tiers")) {
-    buyer.messages[5].body = "483万左右，不考虑通勤";
-    if (buyer.business.demand?.fields) buyer.business.demand.fields.budget = "483万左右";
-    buyer.messages[6].body =
-      "1 套符合条件，1 套户型待核实。还有 1 套比目标高 12 万，已单列为相近房源。";
-    for (const item of catalog) {
-      item.kind = "resale_listing";
-      item.price_min_wan = 483;
-      item.area_max_sqm = item.area_min_sqm;
-    }
-    catalog[0].fit = { tier: "match", basis: ["3房面积接近目标", "挂牌价符合目标"] };
-    catalog[1].title = "公园里 · 高层";
-    delete catalog[1].bedrooms;
-    catalog[1].fit = {
-      tier: "pending",
-      basis: ["面积接近目标", "挂牌价符合目标"],
-      missing: ["户型"],
-    };
-    catalog[2].price_min_wan = 495;
-    catalog[2].fit = {
-      tier: "similar",
-      basis: ["3房面积接近目标"],
-      reason: "挂牌价比目标高 12 万",
-    };
-  }
-  if (intake) {
-    buyer.propertyCards = {
-      messageId: buyer.messages[5].id,
-      applied: { city: "上海", district: "宝山" },
-      items: catalog.map((x, i) => ({ ...x, ord: i + 1 })),
-    };
-  }
-  if (
-    scenario === "route" &&
-    buyer.propertyCards &&
-    typeof __METRO_PREVIEW__ !== "undefined" &&
-    __METRO_PREVIEW__
-  ) {
-    const target = __METRO_PREVIEW__.target;
-    buyer.propertyCards.metroMessageId = uuid(901);
-    buyer.propertyCards.metroTarget = target;
-    buyer.messages.push(
-      { id: uuid(901), kind: "user", body: "这几套到" + target + "怎么走？", parts: [] },
-      { id: uuid(902), kind: "assistant", body: "可以按换乘次数和站数对比这三条路线。", parts: [] },
-    );
-  }
-  return { boot, threads, catalog, listing };
-}
 export function createFixtureClient(scenario = "buyer", latency = 120) {
   const state = fixtureState(scenario),
     ledger: { op: string; action?: string }[] = [],
@@ -527,17 +36,119 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
   }[] = [];
   const domains = [
     { id: "anjia", label: "我的安家知己", short: "安家", icon: "house", available: true },
-    { id: "play", label: "我要去玩", short: "游玩", icon: "compass", available: false },
+    { id: "play", label: "休闲娱乐", short: "休闲娱乐", icon: "compass", available: true },
     {
       id: "work",
-      label: "我要找工作",
-      short: "工作",
+      label: "求职招聘",
+      short: "求职招聘",
       icon: "briefcase-business",
-      available: false,
+      available: true,
     },
-    { id: "friends", label: "我要交友", short: "交友", icon: "heart", available: false },
-    { id: "food", label: "我要吃好吃的", short: "美食", icon: "utensils", available: false },
+    { id: "friends", label: "交个朋友", short: "交个朋友", icon: "heart", available: true },
+    { id: "food", label: "美食空间", short: "美食空间", icon: "utensils", available: true },
   ];
+  const spaceItems: {
+    id: string;
+    domain: string;
+    kind: "offer" | "need";
+    title: string;
+    summary: string;
+    city: string;
+    tags: string[];
+    visibility: "private" | "published";
+    status: "active" | "paused" | "archived";
+    updatedAt: string;
+  }[] = [
+    {
+      id: uuid(701),
+      domain: "play",
+      kind: "need",
+      title: "周末找西岸户外咖啡露营搭子",
+      summary: "计划周末去上海西岸梦中心逛市集、户外喝咖啡轻露营。",
+      city: "上海",
+      tags: ["西岸梦中心", "户外咖啡", "周末搭子"],
+      visibility: "private",
+      status: "active",
+      updatedAt: "2026-12-28T10:00:00Z",
+    },
+  ];
+  const spaceMessagesByDomain: Record<
+    string,
+    { id: string; kind: "user" | "assistant"; body: string; createdAt: string }[]
+  > = {
+    play: [],
+    work: [],
+    friends: [],
+    food: [],
+  };
+  const spaceRooms: {
+    id: string;
+    domain: string;
+    status: "open" | "closed";
+    myTitle: string;
+    peerTitle: string;
+    peerSummary: string;
+    peerCity: string;
+    messages: { id: string; mine: boolean; body: string; createdAt: string }[];
+    updatedAt: string;
+  }[] = [
+    {
+      id: uuid(720),
+      domain: "play",
+      status: "open",
+      myTitle: "周末找西岸户外咖啡露营搭子",
+      peerTitle: "周六徐汇滨江手冲咖啡露营局（可带装备）",
+      peerSummary: "有天幕与手冲咖啡器具，欢迎同城搭子一起聊。",
+      peerCity: "上海",
+      messages: [
+        {
+          id: uuid(721),
+          mine: false,
+          body: "你好，我周六下午也在西岸滨江带手冲装备，欢迎一起喝一杯。",
+          createdAt: "2026-12-28T10:10:00Z",
+        },
+      ],
+      updatedAt: "2026-12-28T10:10:00Z",
+    },
+  ];
+  const spaceMatches = () =>
+    spaceItems
+      .filter((i) => i.visibility === "published")
+      .map((i) => ({
+        myItemId: i.id,
+        myTitle: i.title,
+        myKind: i.kind,
+        peerItemId: uuid(710),
+        peerTitle: "周六徐汇滨江手冲咖啡露营局（可带装备）",
+        peerSummary: "同城周末轻露营，有天幕与手冲咖啡器具。",
+        peerCity: i.city || "上海",
+        peerTags: ["西岸", "露营", "手冲咖啡"],
+        peerKind: i.kind === "need" ? "offer" : "need",
+        domain: i.domain,
+        updatedAt: "2026-12-28T10:05:00Z",
+        roomId: spaceRooms[0]?.id || null,
+        roomStatus: spaceRooms[0]?.status || null,
+        score: 92,
+        reason: "同城互补供需，时间与兴趣标签高度吻合",
+      }));
+  const spaceListPayload = (domain?: string) => ({
+    items: domain ? spaceItems.filter((i) => i.domain === domain) : spaceItems,
+    matches: domain ? spaceMatches().filter((m) => m.domain === domain) : spaceMatches(),
+    rooms: (domain ? spaceRooms.filter((r) => r.domain === domain) : spaceRooms).map((r) => ({
+      id: r.id,
+      domain: r.domain,
+      status: r.status,
+      myTitle: r.myTitle,
+      peerTitle: r.peerTitle,
+      peerSummary: r.peerSummary,
+      peerCity: r.peerCity,
+      lastMessage: r.messages[r.messages.length - 1]?.body || null,
+      messageCount: r.messages.length,
+      updatedAt: r.updatedAt,
+    })),
+    messages: domain ? spaceMessagesByDomain[domain] || [] : [],
+  });
+  let directSellerVisible = false;
   const sources = () =>
     state.boot.assistants.map((a) => ({
       ...a,
@@ -563,7 +174,25 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
   ): Promise<T> {
     const writing =
       !(op === "mandates" && input.action === "list") &&
-      !["metroRoutes", "bootstrap", "state", "businessRead", "assetUrl"].includes(op);
+      !(op === "space" && ["list", "roomMessages"].includes(String(input.action || ""))) &&
+      !(op === "sellerMarket" && ["compare", "video"].includes(String(input.action || ""))) &&
+      !(
+        op === "directConnect" &&
+        ["overview", "inspectListing"].includes(String(input.action || ""))
+      ) &&
+      !(op === "brokerMatch" && input.action === "overview") &&
+      !(op === "billing" && input.action === "status") &&
+      ![
+        "metroRoutes",
+        "bootstrap",
+        "state",
+        "businessRead",
+        "assetUrl",
+        "identityStatus",
+        "systemMessages",
+        "newHome",
+        "discoveryResolve",
+      ].includes(op);
     if (writing)
       ledger.push({ op, ...(typeof input.action === "string" ? { action: input.action } : {}) });
     await pause(scenario === "loading" ? 4000 : writing ? latency * 3 : latency);
@@ -929,7 +558,212 @@ export function createFixtureClient(scenario = "buyer", latency = 120) {
       if (asset) asset.file_id = "fixture/private";
       result = asset;
     } else if (op === "assetUrl") result = { url: "fixture://private-material" };
-    else throw Error(`Unsupported local fixture operation: ${op}`);
+    else if (op === "space") {
+      const action = String(input.action || "list");
+      const domain = typeof input.domain === "string" ? input.domain : undefined;
+      if (action === "list") {
+        result = spaceListPayload(domain);
+      } else if (action === "chat") {
+        const d = domain || "play";
+        const text = String(input.text || "").trim();
+        spaceMessagesByDomain[d] ||= [];
+        const list = spaceMessagesByDomain[d];
+        const now = new Date().toISOString();
+        const reply = "已记录你的想法并同步整理到「真我空间」，确认后即可发布去匹配互补供需。";
+        list.push(
+          { id: uuid(next++), kind: "user", body: text, createdAt: now },
+          { id: uuid(next++), kind: "assistant", body: reply, createdAt: now },
+        );
+        result = { domain: d, reply, extractedItem: spaceItems[0] || null, ...spaceListPayload(d) };
+      } else if (action === "upsertItem") {
+        const now = new Date().toISOString();
+        const existing = spaceItems.find((i) => i.id === input.id);
+        const item = {
+          id: existing?.id || uuid(next++),
+          domain: String(input.domain || existing?.domain || "play"),
+          kind: (input.kind === "offer" ? "offer" : "need") as "offer" | "need",
+          title: String(input.title || existing?.title || "未命名供需"),
+          summary: String(input.summary ?? existing?.summary ?? ""),
+          city: String(input.city ?? existing?.city ?? "上海"),
+          tags: Array.isArray(input.tags) ? (input.tags as string[]) : existing?.tags || [],
+          visibility: (input.visibility === "published"
+            ? "published"
+            : existing?.visibility || "private") as "private" | "published",
+          status: "active" as const,
+          updatedAt: now,
+        };
+        if (existing) Object.assign(existing, item);
+        else spaceItems.unshift(item);
+        result = { item };
+      } else if (action === "setVisibility") {
+        const item = spaceItems.find((i) => i.id === input.id);
+        if (item) {
+          item.visibility = input.visibility === "published" ? "published" : "private";
+          item.updatedAt = new Date().toISOString();
+        }
+        result = { item };
+      } else if (action === "deleteItem") {
+        const idx = spaceItems.findIndex((i) => i.id === input.id);
+        if (idx >= 0) spaceItems.splice(idx, 1);
+        result = { deleted: true };
+      } else if (action === "connect") {
+        result = { roomId: spaceRooms[0]?.id || uuid(720) };
+      } else if (action === "roomMessages") {
+        const room = spaceRooms.find((r) => r.id === input.roomId) || spaceRooms[0];
+        result = room
+          ? {
+              room: { id: room.id, domain: room.domain, status: room.status },
+              messages: room.messages,
+            }
+          : null;
+      } else if (action === "sendMessage") {
+        const room = spaceRooms.find((r) => r.id === input.roomId) || spaceRooms[0];
+        if (room) {
+          room.messages.push({
+            id: uuid(next++),
+            mine: true,
+            body: String(input.body || ""),
+            createdAt: new Date().toISOString(),
+          });
+        }
+        result = { sent: true };
+      } else if (action === "closeRoom") {
+        const room = spaceRooms.find((r) => r.id === input.roomId);
+        if (room) room.status = "closed";
+        result = { closed: true };
+      } else {
+        result = spaceListPayload(domain);
+      }
+    } else if (op === "sellerMarket") {
+      const action = String(input.action || "");
+      if (action === "compare") {
+        result = {
+          list: [
+            {
+              title: "宝山阳光里两居（同区同室）",
+              city: "上海",
+              area: "宝山",
+              rooms: "两居",
+              price_wan: 455,
+            },
+            {
+              title: "宝山公园里南向两居",
+              city: "上海",
+              area: "宝山",
+              rooms: "两居",
+              price_wan: 465,
+            },
+            {
+              title: "宝山新苑精装两居",
+              city: "上海",
+              area: "宝山",
+              rooms: "两居",
+              price_wan: 478,
+            },
+          ],
+          catalog: [
+            {
+              key: "ref-new-1",
+              kind: "new_home_product",
+              title: "宝山新城示范盘 · 起价参考",
+              city: "上海",
+              district: "宝山",
+              bedrooms: 2,
+              price_min_wan: 520,
+            },
+          ],
+        };
+      } else if (action === "visibility") {
+        result = {
+          brokerVisible: Boolean(input.brokerVisible),
+          consentVersion: Number(input.consentVersion || 0) + 1,
+        };
+      } else if (action === "deed") {
+        result = { deedVerified: true };
+      } else if (action === "correct") {
+        result = { ok: true };
+      } else {
+        result = {};
+      }
+    } else if (op === "directConnect") {
+      const action = String(input.action || "overview");
+      const role = thread?.assistant.role || "buyer";
+      if (action === "overview") {
+        result = {
+          role,
+          demandId: thread?.business.demand?.id || "",
+          demandRevision: thread?.business.demand?.revision || 0,
+          demandSummary: thread?.business.demand?.fields || {},
+          searchPaused: false,
+          sellerVisible: directSellerVisible,
+          exactListings:
+            role === "buyer"
+              ? [
+                  {
+                    id: state.listing.id,
+                    revision: state.listing.revision,
+                    title: state.listing.title,
+                    city: state.listing.city,
+                    area: state.listing.area,
+                    rooms: state.listing.rooms,
+                    price_wan: state.listing.price_wan,
+                    facts: state.listing.facts,
+                    reasons: ["同区两居", "预算内"],
+                    relaxHints: [],
+                  },
+                ]
+              : [],
+          relaxedListings: [],
+          relaxAdvice: [],
+          myListings: role === "seller" ? thread?.business.list || [] : [],
+          buyerLeads: [],
+          connects: [],
+        };
+      } else if (action === "toggleSellerShare") {
+        directSellerVisible = Boolean(input.sellerVisible);
+        result = { sellerVisible: directSellerVisible };
+      } else if (action === "inspectListing") {
+        result = {
+          listing: state.listing,
+          report: {
+            criteriaScope: "按已保存公开条件核对 · 私人预算不外传",
+            safetyReminder:
+              "安全提醒：该房源暂未核验产权证。双方匹配开聊前需完成实名认证；进入看房或交易前，请先确认对方出示不动产权证原件并核验权属。",
+            conclusion: "与已保存硬条件较贴合，可核对价格分组与待核项后再决定是否联系卖家。",
+            budgetPrivateHint:
+              "仅自己可见：挂牌价 450 万位于你的私人预算上限以内，默认提问草稿不会带出你的预算。",
+            priceAssessment:
+              "同区同室挂牌中位数 465 万（3 条），本套挂牌 450 万；参考目录/新房起价 1 条已单列不混算。",
+            priceEvidence: {
+              sameCohort: [{ priceWan: 455 }, { priceWan: 465 }, { priceWan: 478 }],
+              otherListings: [],
+              catalogItems: [{ title: "宝山新城示范盘", priceWan: 520 }],
+            },
+            verified: ["区域与户型匹配：上海宝山 · 两居", "公开挂牌 450 万元"],
+            gaps: ["是否满五唯一及税费归属", "产权抵押与户口迁出情况", "具体可看房时段"],
+            preViewingChecklist: [
+              "现场核验不动产权证原件与产权人身份一致",
+              "核实实际采光、通风与周边噪音情况",
+              "确认车位配比、物业费及房屋维修记录",
+            ],
+            privacyNotice: "发送给卖家的草稿仅含公开核实问题，不包含你的私人预算与聊天记录。",
+            suggestedQuestion: "你好，想核实一下这套两居是否满五唯一、产权清晰，周末方便看房吗？",
+          },
+        };
+      } else {
+        result = { ok: true };
+      }
+    } else if (op === "brokerMatch") {
+      result = { approved: true, listings: [], demands: [], matchNotice: "" };
+    } else if (op === "billing") {
+      result = { active: false, canSubscribe: true };
+    } else if (op === "identityStatus") {
+      result = { realName: "unverified", authorized: false, isolated: false };
+    } else if (op === "systemMessages" || op === "markSystemMessagesRead") {
+      result = { unread_count: 0, latest_unread: null, items: [] };
+    } else if (op === "newHome" || op === "contactFeedback" || op === "discoveryResolve") {
+      result = { ok: true, items: [], submitted: true };
+    } else throw Error(`Unsupported local fixture operation: ${op}`);
     if (writing && requestId) receipts.set(requestId, clone(result));
     return clone(result) as T;
   }

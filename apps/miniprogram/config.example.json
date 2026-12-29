@@ -4,7 +4,7 @@
   "functionName": "soulmate-agent-runtime",
   "transport": "http",
   "replyStream": false,
-  "realtime": false,
+  "realtime": true,
   "region": "ap-shanghai",
   "accessKey": "your-publishable-key"
 }

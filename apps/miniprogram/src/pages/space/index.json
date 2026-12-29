@@ -1,0 +1,6 @@
+{
+  "usingComponents": {
+    "sm-bot-face": "/components/sm-bot-face/index",
+    "sm-voice": "/components/sm-voice/index"
+  }
+}

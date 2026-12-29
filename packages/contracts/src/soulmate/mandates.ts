@@ -62,8 +62,9 @@ function audience(kind: Item["kind"]) {
 }
 export function mandateStatus(item: Assignment) {
   if (item.status === "posted") return "经纪人代发";
-  if (item.status === "prepared") return item.scope === "prepare" ? "待委托人确认" : "待经纪人代发";
-  return item.scope === "prepare" ? "仅代拟" : "可代发";
+  if (item.status === "prepared")
+    return item.scope === "prepare" ? "已整理 · 待客户确认" : "已整理 · 待发布";
+  return item.scope === "prepare" ? "需客户确认发布" : "可直接代发";
 }
 
 export interface MandateCommand {
@@ -122,13 +123,13 @@ function serviceTime(value?: string | null) {
 
 export function exclusiveFacts(e?: Exclusive) {
   if (!e || e.status === "none") return [];
-  if (e.status === "awaitingBroker") return ["专属待经纪人接单"];
-  if (e.status === "awaitingPrincipal") return ["已接单", "专属待委托人确认"];
+  if (e.status === "awaitingBroker") return ["待经纪人接单"];
+  if (e.status === "awaitingPrincipal") return ["已接单", "待客户确认独家委托"];
   const period = [serviceTime(e.startedAt), serviceTime(e.endedAt || e.expiresAt)]
     .filter(Boolean)
     .join(" 至 ");
   const reasons: Record<string, string> = {
-    released: "已撤回专属",
+    released: "已取消独家委托",
     resigned: "经纪人已放弃",
     revoked: "已撤回委托",
     suspended: "经纪服务已暂停",
@@ -136,10 +137,10 @@ export function exclusiveFacts(e?: Exclusive) {
     changed: "需求已更新",
     withdrawn: "挂牌已下架",
     completed: "已成交",
-    expired: "专属已到期",
+    expired: "独家委托已到期",
   };
   const state =
-    e.status === "active" ? "72 小时专属跟进中" : reasons[e.endReason || ""] || "专属已结束";
+    e.status === "active" ? "72 小时独家跟进中" : reasons[e.endReason || ""] || "独家委托已结束";
   return [state, period && `${period}（北京时间）`].filter(Boolean);
 }
 
@@ -323,14 +324,14 @@ export function brokerMandate(item: MandatePanel["work"][number]) {
   if (item.status === "granted") {
     actions.push(
       command(
-        "整理代发摘要",
-        `我确认按委托内容整理（${preview}）。${item.scope === "prepare" ? "提交给委托人确认。" : "整理后另行发布。"}`,
+        item.kind === "buyer" ? "整理找房卡片" : "整理房源推介",
+        `我确认按委托内容整理（${preview}）。${item.scope === "prepare" ? "整理后提交给客户确认，经确认再公开展示。" : "整理后可按授权直接公开发布。"}`,
         "prepare",
         ref,
         [
           {
             key: "focus",
-            label: "首要展示内容",
+            label: "优先突出亮点",
             required: true,
             options: ["city", "area", "rooms", "price", "budget"]
               .filter((k) => item.summary[k] !== undefined)
@@ -343,8 +344,8 @@ export function brokerMandate(item: MandatePanel["work"][number]) {
   } else if (item.status === "prepared" && item.scope === "post") {
     actions.push(
       command(
-        "确认代发",
-        `我确认向${audience(item.kind)}发布本版摘要（${preview}），标注“经纪人代发”。`,
+        "确认公开发布",
+        `我确认向${audience(item.kind)}公开发布本版摘要（${preview}），标注“经纪人代发”。`,
         "post",
         ref,
       ),

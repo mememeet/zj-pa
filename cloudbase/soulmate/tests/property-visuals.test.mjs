@@ -271,4 +271,15 @@ test("card previews pair the selected layout with distinct project and location 
     visuals.cardPictures({ media, fit: { area: 100 } }).pictures.map((x) => x.file_id),
     ["front", "map"],
   );
+  // When every album photo is tagged floorplan and none matches fit.area, fall back to album photos instead of returning empty cover.
+  const floorplanOnly = [
+    { kind: "floorplan", file_id: "fp1" },
+    { kind: "floorplan", file_id: "fp2" },
+  ];
+  assert.deepEqual(
+    visuals
+      .cardPictures({ media: floorplanOnly, fit: { area: 120 } })
+      .pictures.map((x) => x.file_id),
+    ["fp1", "fp2"],
+  );
 });

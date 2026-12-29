@@ -11,6 +11,11 @@ Component({
       this._off?.();
     },
   },
+  pageLifetimes: {
+    hide() {
+      dismissFeedback();
+    },
+  },
   methods: {
     action() {
       triggerFeedbackAction();

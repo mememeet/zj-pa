@@ -68,7 +68,7 @@ Component({
           summary: confirmedSummary(a),
         })),
         overviewName: boot()?.overview?.name || overviewCache()?.name || "小知",
-        domains: overviewCache()?.domains?.filter((d) => !d.available) || [],
+        domains: overviewCache()?.domains?.filter((d) => d.id !== "anjia") || [],
         unreadSystemMessages: boot()?.system_messages?.unread_count || 0,
         creditScore: boot()?.credit?.score ?? 80,
         creditScoreText: boot()?.credit?.score_text || "80分",
@@ -85,6 +85,12 @@ Component({
     },
     total() {
       this.triggerEvent("overview");
+    },
+    openDomain(e: WechatMiniprogram.BaseEvent) {
+      const id = e.currentTarget.dataset.id as string;
+      if (!id) return;
+      this.triggerEvent("close");
+      wx.navigateTo({ url: `/pages/space/index?domain=${encodeURIComponent(id)}` });
     },
     pending(e: WechatMiniprogram.BaseEvent) {
       showNotice(this, `${e.currentTarget.dataset.label}领域暂未开通`);

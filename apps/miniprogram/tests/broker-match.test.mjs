@@ -88,11 +88,11 @@ test("multi-combination meetup helpers enforce participants, map pin and phone c
 
   assert.deepEqual(
     mod.combinationOptionsForRole("broker").map((x) => x.value),
-    ["all_three", "broker_buyer", "broker_seller"],
+    ["broker_buyer", "broker_seller"],
   );
   assert.deepEqual(
     mod.combinationOptionsForRole("buyer").map((x) => x.value),
-    ["all_three", "broker_buyer", "buyer_seller"],
+    ["broker_buyer", "buyer_seller"],
   );
 
   const meetup = {

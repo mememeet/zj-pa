@@ -1,7 +1,7 @@
 <view wx:if="{{itemKey || assigned || rows.length || error}}" class="new-home">
  <view class="heading">
   <text class="grow">{{simulation?'演练 · ':''}}新房接待</text>
-  <button class="sm-button sm-text-button sm-small" bindtap="load" disabled="{{busy}}" aria-label="刷新接待进度">{{busy?'处理中…':'刷新'}}</button>
+  <button class="sm-button sm-icon-button new-home-refresh" bindtap="load" disabled="{{busy}}" aria-label="刷新接待进度" hover-class="sm-pressed"><sm-icon name="{{busy?'loader-circle':'refresh-cw'}}" spin="{{busy}}" tone="muted" size="16"/></button>
  </view>
  <view wx:if="{{error}}" class="sm-field-error">{{error}}</view>
  <view wx:elif="{{!rows.length && !busy}}" class="sm-muted">{{assigned?'暂无待接待的咨询。':'仅供参考，暂不可咨询或约看。'}}</view>

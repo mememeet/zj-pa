@@ -2,9 +2,12 @@ import type { Role, Thread } from "@rakazo/contracts/soulmate-client";
 import { intakeSummary, privateHomes } from "@rakazo/contracts/soulmate-client";
 
 export const greetings = {
-  buyer: "你好，我陪你一起找房。请把你的需求告诉我。",
-  seller: "你好，我陪你一起卖房。请把房屋信息告诉我。",
-  broker: "你好，请告诉我你的服务范围和从业信息，我会帮你准备审核资料。",
+  buyer:
+    "你好，我是安家小安。想买哪里的房子？随便聊聊城市、预算或在意的地方就行，不用填表，聊到的我帮你记下来。",
+  seller:
+    "你好，我是安家小安。想卖哪里的房子？随便说说小区、户型、面积或预期价格就行，说多少我记多少，不急着填表。",
+  broker:
+    "你好，我是安家小安。先聊聊你在哪个城市、负责哪些片区和怎么称呼就行，不用先填表；准备提交执业认证时我再带你补齐证照。",
 };
 const labels = {
   buyer: ["找房条件", "确认保存并找房", "私人偏好（仅自己可见）", "保存到我的需求并找房"],
@@ -189,4 +192,18 @@ export function prepareIntake(role: Role, values: Values, count: number) {
   if (role === "broker" && count) return invalid("请移除附件，在审核页上传证件照片");
 
   return { text, error: "" };
+}
+
+export function sellerCompletenessHint(values: Values, attachmentCount: number): string {
+  const filled = Object.values(values).some((v) => Boolean(v?.trim())) || attachmentCount > 0;
+  if (!filled) return "";
+  const missing: string[] = [];
+  if (!values.city?.trim()) missing.push("城市");
+  if (!values.community?.trim()) missing.push("小区/地址");
+  if (!values.size?.trim()) missing.push("面积");
+  if (!values.rooms?.trim()) missing.push("户型");
+  if (!values.askingWan?.trim() && !values.netWan?.trim()) missing.push("挂牌或到手价");
+  if (!attachmentCount) missing.push("实拍照片");
+  if (missing.length < 2) return "";
+  return `如果把${missing.slice(0, 3).join("、")}等更多卖房信息给到小安，小安可以帮你更快找到合适的买家哦`;
 }

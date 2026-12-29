@@ -6,7 +6,8 @@
     "pages/group/index",
     "pages/overview/index",
     "pages/admin/index",
-    "pages/discover/index"
+    "pages/discover/index",
+    "pages/space/index"
   ],
   "window": {
     "navigationStyle": "custom",

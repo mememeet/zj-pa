@@ -8,13 +8,34 @@ export interface DirectListingItem extends MatchListing {
   relaxHints: string[];
 }
 
+export interface BuyerPriceEvidence {
+  state: string;
+  scope: string;
+  askingWan: number | null;
+  excludedSelf: boolean;
+  matchedRows: number;
+  sameCohort: Array<{ title: string; area: string; rooms: string; priceWan: number }>;
+  otherListings: Array<{ title: string; area: string; rooms: string; priceWan: number }>;
+  catalogItems: Array<{ title: string; area: string; kind: string; minWan: number }>;
+  medianWan: number | null;
+  deltaWan: number | null;
+  deltaPct: number | null;
+  summaryText: string;
+}
+
 export interface BuyerListingReport {
   score: number;
+  deedVerified?: boolean;
+  criteriaScope?: string;
+  safetyReminder?: string;
   conclusion: string;
   matchPoints: string[];
   verified: string[];
   gaps: string[];
   priceAssessment: string;
+  priceEvidence?: BuyerPriceEvidence;
+  budgetPrivateHint?: string;
+  preViewingChecklist?: string[];
   commuteNote: string;
   suggestedQuestion: string;
   privacyNotice: string;

@@ -29,7 +29,14 @@ import {
 } from "../../lib/broker-onboarding";
 import type { IdentityInfo, KycCapabilities } from "../../lib/detail-settings";
 import type { EidLaunchSession } from "../../lib/eid-kyc";
-import { cancelPendingEid, launchEidMiniProgram } from "../../lib/eid-kyc";
+import {
+  cancelPendingEid,
+  clearPendingEidSession,
+  EidGestureRequiredError,
+  launchEidMiniProgram,
+  loadPendingEidSession,
+  onEidVerifyDone,
+} from "../../lib/eid-kyc";
 import { feedback } from "../../lib/feedback";
 import { districtsForCity, normalizeRegionPicker, YEARS_OPTIONS } from "../../lib/regions";
 
@@ -46,14 +53,23 @@ function fileNameFor(slot: BrokerMaterialSlot, path: string) {
   return `${slot}.${safeExt}`;
 }
 
+function isDevRuntime(): boolean {
+  try {
+    const envVersion = wx.getAccountInfoSync?.()?.miniProgram?.envVersion;
+    return envVersion === "develop" || envVersion === "trial";
+  } catch {
+    return false;
+  }
+}
+
 function defaultCapabilities(info?: IdentityInfo | null): KycCapabilities {
   if (info?.capabilities) return info.capabilities;
   return {
-    eid: Boolean(info?.isolated),
-    phone3Elem: true,
-    phone3ElemRealtime: Boolean(info?.isolated),
+    eid: true,
+    phone3Elem: false,
+    phone3ElemRealtime: false,
     wechatPhone: false,
-    defaultMethod: info?.isolated ? "eid" : "phone_3elem",
+    defaultMethod: "eid",
   };
 }
 
@@ -70,9 +86,13 @@ Component({
     steps: ONBOARDING_STEPS,
     stepIndex: 0,
     step: "identity" as OnboardingStep,
-    kycMethod: "phone_3elem" as KycMethod,
-    eidAvailable: false,
+    kycMethod: "eid" as KycMethod,
+    eidAvailable: true,
     phoneRealtime: false,
+    wechatPhoneAvailable: false,
+    canSkipKyc: false,
+    kycBypassed: false,
+    kycPending: false,
     certTypes: CERT_TYPE_OPTIONS,
     certTypeIndex: 0,
     certTypeLabel: CERT_TYPE_OPTIONS[0].label,
@@ -87,6 +107,8 @@ Component({
     ocrSlot: "",
     verifying: false,
     verifyingLabel: "",
+    readyEidSession: null as EidLaunchSession | null,
+    pendingEidToken: "",
     submitting: false,
     kycAgreed: false,
     agreed: false,
@@ -102,9 +124,19 @@ Component({
   },
   lifetimes: {
     attached() {
+      this._unsubEidDone = onEidVerifyDone((res) => {
+        if (res.eidToken && res.verifyDone) {
+          this.setData({ pendingEidToken: res.eidToken });
+          void this.confirmPendingEid(res.eidToken);
+        }
+      });
       void this.hydrate();
     },
     detached() {
+      if (typeof this._unsubEidDone === "function") {
+        this._unsubEidDone();
+        this._unsubEidDone = null;
+      }
       cancelPendingEid();
       this.setData({ "form.idNumber": "" });
     },
@@ -160,22 +192,30 @@ Component({
         }
       }
 
-      const caps = defaultCapabilities(kycInfo);
       const kycReady = mode === "broker" && kycInfo?.realName === "verified";
+      const canSkipKyc = Boolean(kycInfo?.isolated) || isDevRuntime();
+      const kycPending = kycInfo?.realName === "pending";
       const nextForm = { ...form };
       if (kycReady) {
         if (kycInfo?.verifiedName) nextForm.name = kycInfo.verifiedName;
         if (kycInfo?.idCardValidUntil) nextForm.idCardValidUntil = kycInfo.idCardValidUntil;
       }
 
+      const savedEid = loadPendingEidSession();
       this.setData({
         form: nextForm,
         kycLoading: false,
         kycReady,
+        kycBypassed: false,
+        kycPending,
+        canSkipKyc,
         kycSummary: kycInfo,
-        eidAvailable: caps.eid,
-        phoneRealtime: Boolean(caps.phone3ElemRealtime),
-        kycMethod: caps.defaultMethod === "eid" && caps.eid ? "eid" : "phone_3elem",
+        eidAvailable: true,
+        phoneRealtime: false,
+        wechatPhoneAvailable: false,
+        kycMethod: "eid",
+        readyEidSession: null,
+        pendingEidToken: kycInfo?.realName === "verified" ? "" : savedEid?.eidToken || "",
         stepIndex: kycReady ? 1 : 0,
         step: kycReady ? "qualification" : "identity",
       });
@@ -407,6 +447,71 @@ Component({
         this.triggerEvent("kycverified", { identity });
       }
     },
+    async skipKycForDev() {
+      if (this.data.verifying || this.data.submitting || !this.data.canSkipKyc) return;
+      this.setData({ verifying: true, verifyingLabel: "正在跳过实名（联调）…", errorBanner: "" });
+      try {
+        // In isolated sandbox environments, complete sandbox eID verification on server so
+        // downstream RPCs (mandates, listings, broker apply) pass server-side KYC checks too.
+        if (this.data.kycSummary?.isolated && this.data.eidAvailable) {
+          const session = await call<EidLaunchSession>("kycEidInit", { agreed: true });
+          const launchResult = await launchEidMiniProgram(session);
+          const identity = await call<IdentityInfo>("kycEidConfirm", {
+            eidToken: launchResult.eidToken,
+          });
+          this.applyKycResult(identity);
+          return;
+        }
+        // In dev/trial mode before real eID is wired up, allow advancing directly to Step 2
+        // (for broker) or returning verified dev identity (for buyer/seller) so UI can be tested.
+        const fallbackName = this.data.form.name.trim() || "联调测试用户";
+        const devIdentity: IdentityInfo = {
+          ...(this.data.kycSummary || {
+            isolated: false,
+            presence: "unverified",
+            authorized: true,
+          }),
+          realName: "verified",
+          verifiedName: fallbackName,
+          maskedName: fallbackName,
+          maskedId: "联调已跳过实名",
+          idCardValidUntil: "长期",
+        };
+        this.setData({
+          kycBypassed: true,
+          kycPending: false,
+          "form.name": fallbackName,
+        });
+        this.applyKycResult(devIdentity);
+      } catch (err) {
+        this.setData({
+          errorBanner: err instanceof Error ? err.message : "联调跳过实名失败，请重试。",
+        });
+      } finally {
+        this.setData({ verifying: false, verifyingLabel: "" });
+      }
+    },
+    async confirmPendingEid(explicitToken?: string | WechatMiniprogram.BaseEvent) {
+      const token =
+        typeof explicitToken === "string" && explicitToken
+          ? explicitToken
+          : this.data.pendingEidToken;
+      if (!token || this.data.verifying || this.data.submitting) return;
+      this.setData({ verifying: true, verifyingLabel: "确认核验结果…", errorBanner: "" });
+      try {
+        const identity = await call<IdentityInfo>("kycEidConfirm", { eidToken: token });
+        clearPendingEidSession();
+        this.setData({ pendingEidToken: "", readyEidSession: null });
+        this.applyKycResult(identity);
+      } catch (err) {
+        this.setData({
+          errorBanner:
+            err instanceof Error ? err.message : "暂未查到核验通过结果，请重新发起刷脸。",
+        });
+      } finally {
+        this.setData({ verifying: false, verifyingLabel: "" });
+      }
+    },
     async submitIdentityStep() {
       if (
         this.data.verifying ||
@@ -421,19 +526,69 @@ Component({
       }
 
       if (this.data.kycMethod === "eid") {
+        // If a previous tap already created the EidToken and WeChat required a fresh synchronous tap,
+        // launch immediately within this click handler without awaiting any network call first.
+        const readySession = this.data.readyEidSession;
+        if (readySession) {
+          this.setData({ verifying: true, verifyingLabel: "正在跳转实人核身…", errorBanner: "" });
+          try {
+            const launchResult = await launchEidMiniProgram(readySession);
+            this.setData({
+              readyEidSession: null,
+              pendingEidToken: launchResult.eidToken,
+              verifyingLabel: "确认核验结果…",
+            });
+            const identity = await call<IdentityInfo>("kycEidConfirm", {
+              eidToken: launchResult.eidToken,
+            });
+            clearPendingEidSession();
+            this.setData({ pendingEidToken: "" });
+            this.applyKycResult(identity);
+          } catch (err) {
+            this.setData({
+              errorBanner: err instanceof Error ? err.message : "微信实人核身未完成，请重试。",
+            });
+          } finally {
+            this.setData({ verifying: false, verifyingLabel: "" });
+          }
+          return;
+        }
+
+        const errors = validateStepLocally("identity", this.data.form, this.data.materials, {
+          kycMethod: "eid",
+        });
+        if (Object.keys(errors).length) {
+          this.setData({ errors, errorBanner: Object.values(errors)[0] });
+          return;
+        }
         this.setData({ verifying: true, verifyingLabel: "拉起实人认证…", errorBanner: "" });
         try {
-          const session = await call<EidLaunchSession>("kycEidInit", { agreed: true });
+          const session = await call<EidLaunchSession>("kycEidInit", {
+            name: this.data.form.name.trim(),
+            idNumber: this.data.form.idNumber.trim().toUpperCase(),
+            agreed: true,
+          });
+          this.setData({ pendingEidToken: session.eidToken });
           const launchResult = await launchEidMiniProgram(session);
           this.setData({ verifyingLabel: "确认核验结果…" });
           const identity = await call<IdentityInfo>("kycEidConfirm", {
             eidToken: launchResult.eidToken,
           });
+          clearPendingEidSession();
+          this.setData({ pendingEidToken: "", readyEidSession: null });
           this.applyKycResult(identity);
         } catch (err) {
-          this.setData({
-            errorBanner: err instanceof Error ? err.message : "微信实人核身未完成，请重试。",
-          });
+          if (err instanceof EidGestureRequiredError) {
+            this.setData({
+              readyEidSession: err.session,
+              pendingEidToken: err.session.eidToken,
+              errorBanner: err.message,
+            });
+          } else {
+            this.setData({
+              errorBanner: err instanceof Error ? err.message : "微信实人核身未完成，请重试。",
+            });
+          }
         } finally {
           this.setData({ verifying: false, verifyingLabel: "" });
         }

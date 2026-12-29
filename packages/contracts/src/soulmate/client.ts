@@ -38,6 +38,7 @@ export interface Connection {
     thinkingMode?: "enabled" | "disabled";
     reasoningEffort?: "low" | "high" | "max";
     maxTokens?: number;
+    webSearch?: boolean;
   };
   assistant_ids: string[];
 }
@@ -388,6 +389,7 @@ export interface Listing {
   photoCount?: number;
   fit?: PropertyFit;
   brokerPosted?: boolean;
+  deedVerified?: boolean;
   id: string;
   title: string;
   city: string;
@@ -596,9 +598,11 @@ export interface OverviewSource {
   failed: number;
 }
 export interface OverviewResult {
-  kind: "route" | "summary" | "permission" | "choice" | "notice" | "chat";
+  kind: "route" | "summary" | "permission" | "choice" | "notice" | "chat" | "space";
   turnId: string;
   reply?: string;
+  domain?: string;
+  label?: string;
   assistantId?: string;
   created?: boolean;
   text?: string;

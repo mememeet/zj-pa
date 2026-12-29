@@ -47,11 +47,12 @@ test("miniprogram personal KYC uses eID half-screen or carrier 3-element flow wi
   assert.equal(form.name, "张明");
   assert.equal(form.serviceArea, "浦东");
 
-  // Step 1 (eID primary): no local form fields or ID photos required
-  assert.equal(
-    Object.keys(validateStepLocally("identity", form, {}, { kycMethod: "eid" })).length,
-    0,
-  );
+  // Step 1 (eID primary): validates name and 18-digit ID (InputType=4 1:1 face verify); no ID photos or phone
+  const eidErrors = validateStepLocally("identity", form, {}, { kycMethod: "eid" });
+  assert.ok(eidErrors.idNumber);
+  assert.equal(eidErrors.phone, undefined);
+  assert.equal(eidErrors.id_card_front, undefined);
+  assert.equal(eidErrors.id_card_back, undefined);
 
   // Step 1 (carrier 3-element fallback): validates name, 18-digit ID, 11-digit phone; no ID photos
   const idErrors = validateStepLocally("identity", form, {}, { kycMethod: "phone_3elem" });
@@ -111,7 +112,15 @@ test("miniprogram personal KYC uses eID half-screen or carrier 3-element flow wi
 
 test("eid-kyc launches half-screen eID mini program, falls back to full navigation, and resolves on App.onShow", async () => {
   const launched = [];
+  const storage = new Map();
+  let appShowCb = null;
   const wx = {
+    setStorageSync: (k, v) => storage.set(k, v),
+    getStorageSync: (k) => storage.get(k),
+    removeStorageSync: (k) => storage.delete(k),
+    onAppShow: (cb) => {
+      appShowCb = cb;
+    },
     openEmbeddedMiniProgram(opts) {
       launched.push({ kind: "embedded", opts });
       opts.success?.();
@@ -121,9 +130,10 @@ test("eid-kyc launches half-screen eID mini program, falls back to full navigati
       opts.success?.();
     },
   };
-  const { launchEidMiniProgram, handleEidAppShow } = await load("lib/eid-kyc.ts", { wx });
+  const { launchEidMiniProgram, handleEidAppShow, loadPendingEidSession, EidGestureRequiredError } =
+    await load("lib/eid-kyc.ts", { wx });
 
-  // Half-screen happy path
+  // Half-screen happy path (persists pending token and resolves strictly on scene=1038)
   const pending = launchEidMiniProgram({
     eidToken: "eid-tok-123",
     appId: "wx0e2cb0b052a91c92",
@@ -134,14 +144,24 @@ test("eid-kyc launches half-screen eID mini program, falls back to full navigati
   assert.equal(launched.length, 1);
   assert.equal(launched[0].kind, "embedded");
   assert.equal(launched[0].opts.appId, "wx0e2cb0b052a91c92");
-  assert.equal(launched[0].opts.extraData.eidToken, "eid-tok-123");
+  assert.equal(launched[0].opts.path, "pages/huiyan/index");
+  assert.equal(launched[0].opts.extraData.useHuiyan, true);
+  assert.equal(launched[0].opts.extraData.huiyanToken, "eid-tok-123");
+  assert.equal(loadPendingEidSession()?.eidToken, "eid-tok-123");
 
-  handleEidAppShow({
-    referrerInfo: { appId: "wx0e2cb0b052a91c92", extraData: { verifyDone: true } },
+  // Non-1038 onShow (e.g. camera permission popup) does not immediately abort before 1038 arrives
+  handleEidAppShow({ scene: 1001 });
+  appShowCb?.({
+    scene: 1038,
+    referrerInfo: {
+      appId: "wx0e2cb0b052a91c92",
+      extraData: { token: "eid-tok-123", verifyDone: true },
+    },
   });
   const res = await pending;
   assert.equal(res.eidToken, "eid-tok-123");
   assert.equal(res.sandbox, false);
+  assert.equal(res.verifyDone, true);
 
   // Fallback when embedded fails with unsupported error
   wx.openEmbeddedMiniProgram = (opts) =>
@@ -155,9 +175,30 @@ test("eid-kyc launches half-screen eID mini program, falls back to full navigati
   await new Promise((r) => setImmediate(r));
   assert.equal(launched.length, 2);
   assert.equal(launched[1].kind, "full");
-  handleEidAppShow({});
+  handleEidAppShow({
+    scene: 1038,
+    referrerInfo: {
+      appId: "wx0e2cb0b052a91c92",
+      extraData: { token: "eid-tok-456", verifyDone: true },
+    },
+  });
   const fallbackRes = await fallback;
   assert.equal(fallbackRes.eidToken, "eid-tok-456");
+
+  // Synchronous gesture requirement surfaces EidGestureRequiredError cleanly
+  wx.openEmbeddedMiniProgram = (opts) =>
+    opts.fail?.({ errMsg: "openEmbeddedMiniProgram:fail can only be invoked by user TAP gesture" });
+  wx.navigateToMiniProgram = (opts) =>
+    opts.fail?.({ errMsg: "navigateToMiniProgram:fail can only be invoked by user TAP gesture" });
+  await assert.rejects(
+    launchEidMiniProgram({
+      eidToken: "eid-tok-tap",
+      appId: "wx0e2cb0b052a91c92",
+      embedded: true,
+      sandbox: false,
+    }),
+    (err) => err instanceof EidGestureRequiredError && err.session.eidToken === "eid-tok-tap",
+  );
 
   // User cancel rejects cleanly without fallback
   wx.openEmbeddedMiniProgram = (opts) =>
